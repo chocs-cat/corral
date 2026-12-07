@@ -24,7 +24,7 @@ jobs:
           # Paths nothing in the checks or the build reads, as an extended
           # regex: a pull request that touches only these skips lint, test
           # and package. Never list this workflow; a change to it must run.
-          SKIP: '^(docs/|\.claude-plugin/|AGENTS\.md$|CLAUDE\.md$|CONTRIBUTING\.md$|\.agents/repokit\.toml$|\.github/dependabot\.yml$|\.github/workflows/(formula|release)\.yml$|release-please-config\.json$|\.release-please-manifest\.json$)'
+          SKIP: '^(docs/|\.claude-plugin/|AGENTS\.md$|CLAUDE\.md$|CONTRIBUTING\.md$|\.agents/(relay|repokit)\.toml$|\.github/dependabot\.yml$|\.github/workflows/(formula|release)\.yml$|release-please-config\.json$|\.release-please-manifest\.json$)'
         run: |
           if [ -z "$PR" ]; then
             echo code=true >> "$GITHUB_OUTPUT"
@@ -62,8 +62,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         python: ["3.11", "3.12", "3.13"]
+        # One macOS job: hosted macOS runners are scarce, and little of corral
+        # is specific to macOS.
+        include:
+          - os: macos-latest
+            python: "3.13"
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
