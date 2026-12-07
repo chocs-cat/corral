@@ -3,11 +3,15 @@
 Settled questions, so they aren't reopened by accident. Each entry says what
 was decided and why, and is cited from the docs and the code as `(DEC-n)`.
 
+- An entry is a choice that had real alternatives and that the maintainer
+  ruled on. Implementation details (wording, layout, internal structure) are
+  not entries: the code and its tests record them.
 - Add new entries at the end, numbered one past the greatest existing ID,
   with the month they were settled.
 - To change one, discuss it first, then edit the entry in place (don't delete
-  it): say what replaced it, when, and why, and update every doc and code site
-  that cites it. Never give a changed decision a new ID.
+  it) and add one line: "Changed YYYY-MM: … because …". Update every doc and
+  code site that cites it. Never give a changed decision a new ID, and never
+  append "clarified" paragraphs: if the wording was unclear, fix the wording.
 
 ## DEC-1: Name: corral (2026-09)
 
@@ -115,14 +119,14 @@ changelog. (Before this, a README-only change became release 0.1.1.)
 
 ## DEC-17: Roadmap in GitHub Issues (2026-09)
 
-Ideas, follow-ups and planned work are issues on the repo, not files. Agents
-file ideas as issues on their own (label `idea`), keeping them free of
-private details since the repo is public. See AGENTS.md.
+Ideas, bugs and follow-ups are issues on the repo, not files. Agents file
+ideas as issues on their own (label `idea`), keeping them free of private
+details since the repo is public. The design and delivery plan of work bigger
+than one chunk live in a local relay project file, and each chunk in its
+brief, both linking the issues they come from. See AGENTS.md.
 
-Refined in 2026-10 by DEC-23: ideas, bugs and follow-ups are still issues,
-but the design and delivery plan of work bigger than one chunk live in a
-local relay project file, and each chunk in its brief, both linking the
-issues they come from.
+Changed 2026-10: planned work moved from issues to project files and briefs,
+because changes now arrive in relay chunks (DEC-23).
 
 ## DEC-18: Checks: ruff and ty, gated merges (2026-09)
 
@@ -222,6 +226,10 @@ in a git-ignored `.relay/`: the public repo carries the pull requests, the
 docs and this log, never a chunk ID. release-please stays: a chunk pull
 request's title is the Conventional Commit it squashes to, while unit commits
 on a chunk branch keep their relay titles.
+
+Changed 2026-12: a small change whose design is settled can skip the brief
+and the separate review (`relay:quick`), unless it is risky, because three
+sessions were more than it needed.
 
 *Where:* AGENTS.md.
 
@@ -406,65 +414,12 @@ is changed in the file. Nothing is written until Save. (#21, #42)
 
 ## DEC-28: The settings screen's layout presets and shape switching (2026-10)
 
-DEC-27 names the Utility tab's presets and their panes; these are the splits
-they build, in list order, each later pane at 50% unless edited:
-
-| Preset | Panes (split, direction) |
-|---|---|
-| One pane | `main` |
-| Side by side | `left`; `right` (`left`, right) |
-| Stacked | `top`; `bottom` (`top`, down) |
-| Top and two below | `top`; `bottom_left` (`top`, down, focused); `bottom_right` (`bottom_left`, right) |
-| Left and two on the right | `left`; `top_right` (`left`, right); `bottom_right` (`top_right`, down) |
-| Grid of four | `top_left`; `bottom_left` (`top_left`, down); `top_right` (`top_left`, right); `bottom_right` (`bottom_left`, right) |
-
-Top and two below is the shorthand's shape, with its focus, so a shorthand
-file still matches it.
-
-**Matching.** A layout is a preset when it has the preset's pane names in
-order and each later pane splits the same pane in the same direction.
-Commands, sizes, `focus` and `git_only` don't count. Anything else, a
-renamed pane included, is *Custom*, offered only when the file's layout is
-one.
-
-**Switching.** Choosing a shape, a preset or *Custom* again, takes the
-shape's names, splits and directions, and for each position the current
-pane's command, size and *git only* switch; positions past the current
-pane count take the shape's own (a preset's: a plain shell at 50%, not git
-only; Custom's: the file's). Focus comes from the shape: only Top and two
-below sets one, and Custom keeps the file's. While the shape isn't switched,
-every pane keeps the `focus` it was loaded with.
-
-**The diagram** draws each pane as a box to scale, labelled with its name
-and program (or *shell*). A layout too finely split to draw at that size is
-listed as `name: command` lines instead.
+Retired 2026-12: an implementation detail; the code and its tests record it.
 
 ## DEC-29: Saving rewrites an inline table it has to restructure (2026-10)
 
-When a save has to change a table's structure (add `[[utility.panes]]` under
-an inline `utility = { … }`, or reorder, add or remove the entries of an
-inline `panes = [{ … }]` or `models = [{ … }]`), it writes that part as
-standard tables (`[utility]`, `[[utility.panes]]`, `[[models]]`), a blank
-line before each header, and the file reloads to the settings saved. An
-inline table stays inline when only its values change, as DEC-6 keeps the
-file's layout. Inline tables hold no comments, so none are lost. (#68)
+Retired 2026-12: an implementation detail; the code and its tests record it.
 
 ## DEC-30: Saving rewrites dotted keys it has to restructure (2026-10)
 
-Dotted keys are a third way to write a table: `utility.top = "yazi"`,
-`utility.panes = [{ … }]` or `harnesses.claude.command = "…"` among the
-file's bare keys, on adjacent lines or not. A table added in their place
-lands before the bare keys that follow, which then belong to it. So when a
-save has to add a table under a top-level table the file writes with dotted
-keys (`[[utility.panes]]` in place of the shorthand, a rebuilt
-`utility.panes`, a new `[harnesses.<name>]`), it first rewrites that table
-as a standard one under its own header (`[utility]`, `[harnesses]`), as
-DEC-29 does for an inline table: after the file's bare keys, with a blank
-line before the header. Every dotted line of that table moves into it, keyed
-from the header (`claude.command = …` under `[harnesses]`), and the file
-reloads to the settings saved, every bare key still top-level. A comment on
-a line of its own stays where it was; an end-of-line comment on a moved line
-is dropped, as a removed shorthand key's is. A save that adds no table
-there (a changed value, an added or removed `utility.bottom_left` or
-`utility.enabled`) leaves the dotted keys as they are, as DEC-6 keeps the
-file's layout. (#72)
+Retired 2026-12: an implementation detail; the code and its tests record it.
