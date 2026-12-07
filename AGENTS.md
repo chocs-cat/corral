@@ -159,8 +159,8 @@ the code site and in the doc that carries the rule.
 - **Gate:** `uv run pytest && uv run ruff check . && uv run ruff format --check . && uv run ty check`,
   which runs the tests, the linter, the format check and the type checker.
   It passes before every unit commit and push. CI runs these same targets,
-  on Linux and macOS with Python 3.11 to 3.13, plus a packaging check the
-  gate leaves out. A single gate command is #37.
+  on Linux with Python 3.11 to 3.13 and macOS with 3.13, plus a packaging
+  check the gate leaves out. A single gate command is #37.
 - **Gate budget:** 3 minutes. A change that pushes the gate past it makes its
   tests cheaper first.
 - **CI:** `.github/workflows/ci.yml` runs the gate on pull requests,
