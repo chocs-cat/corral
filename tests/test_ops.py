@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from corral import config, ops
-from corral.config import PRESETS, ConfigError, Pane, Utility
+from corral.config import PRESETS, ConfigError, ControlTab, Pane, Utility
 from corral.herdr import HerdrError
 from corral.ops import open_detached as real_open_detached  # before the autouse fixture
 from tests.fake_herdr import fail
@@ -645,17 +645,17 @@ class Untouchable:
 def test_fresh_refuses_inside_herdr_before_touching_it(monkeypatch, var, value):
     monkeypatch.setenv(var, value)
     with pytest.raises(ConfigError, match="inside herdr"):
-        ops.fresh(Untouchable(), confirm=Confirm(), tui_command=TUI)  # ty: ignore[invalid-argument-type]
+        ops.fresh(Untouchable(), config.Config(), confirm=Confirm(), tui_command=TUI)  # ty: ignore[invalid-argument-type]
 
 
 def test_fresh_herdr_env_other_than_1_does_not_refuse(herdr, monkeypatch):
     monkeypatch.setenv("HERDR_ENV", "0")
-    assert ops.fresh(herdr, confirm=Confirm(), tui_command=TUI).action == "reset"
+    assert ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI).action == "reset"
 
 
 def test_fresh_starts_the_server_when_it_is_not_running(herdr):
     herdr.unavailable = True
-    res = ops.fresh(herdr, confirm=Confirm(), tui_command=TUI)
+    res = ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI)
     assert res.started_server
     assert ("start_server",) in herdr.calls
     assert control_centers(herdr) == [res.workspace]
@@ -663,7 +663,7 @@ def test_fresh_starts_the_server_when_it_is_not_running(herdr):
 
 
 def test_fresh_leaves_a_running_server_alone(herdr):
-    res = ops.fresh(herdr, confirm=Confirm(), tui_command=TUI)
+    res = ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI)
     assert not res.started_server
     assert ("start_server",) not in herdr.calls
 
@@ -671,14 +671,14 @@ def test_fresh_leaves_a_running_server_alone(herdr):
 def test_fresh_server_that_wont_start_is_herdr_unavailable(herdr):
     herdr.unavailable = herdr.server_fails = True
     with pytest.raises(HerdrError) as e:
-        ops.fresh(herdr, confirm=Confirm(), tui_command=TUI)
+        ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI)
     assert e.value.code == "herdr_unavailable"
     assert herdr.ws == {}
 
 
 def test_fresh_dry_run_does_not_start_the_server(herdr):
     herdr.unavailable = True
-    res = ops.fresh(herdr, confirm=Confirm(), tui_command=TUI, dry_run=True)
+    res = ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI, dry_run=True)
     assert res.started_server
     assert ("start_server",) not in herdr.calls
     assert not herdr.available()
@@ -689,7 +689,7 @@ def test_fresh_dry_run_does_not_start_the_server(herdr):
 def test_fresh_does_not_ask_about_idle_done_or_exited_agents(herdr):
     old_workspace(herdr, "a", ("a1", "idle"), ("a2", "done"), ("a3", "exited"))
     confirm = Confirm(answer=False)
-    res = ops.fresh(herdr, confirm=confirm, tui_command=TUI)
+    res = ops.fresh(herdr, config.Config(), confirm=confirm, tui_command=TUI)
     assert confirm.calls == []
     assert res.running == []
     assert res.action == "reset"
@@ -699,7 +699,7 @@ def test_fresh_asks_once_about_working_and_blocked_agents(herdr):
     old_workspace(herdr, "a", ("a1", "idle"), ("a2", "blocked"))
     old_workspace(herdr, "b", ("b1", "working"), ("b2", "done"))
     confirm = Confirm()
-    res = ops.fresh(herdr, confirm=confirm, tui_command=TUI)
+    res = ops.fresh(herdr, config.Config(), confirm=confirm, tui_command=TUI)
     assert confirm.calls == [["a2", "b1"]]
     assert res.running == ["a2", "b1"]
     assert res.action == "reset"
@@ -707,7 +707,7 @@ def test_fresh_asks_once_about_working_and_blocked_agents(herdr):
 
 def test_fresh_declined_changes_nothing(herdr):
     old = [old_workspace(herdr, "a", ("a1", "working")), old_workspace(herdr, "b")]
-    res = ops.fresh(herdr, confirm=Confirm(answer=False), tui_command=TUI)
+    res = ops.fresh(herdr, config.Config(), confirm=Confirm(answer=False), tui_command=TUI)
     assert res.action == "cancelled"
     assert list(herdr.ws) == old
     assert control_centers(herdr) == []
@@ -718,7 +718,7 @@ def test_fresh_declined_changes_nothing(herdr):
 def test_fresh_dry_run_does_not_ask(herdr):
     old_workspace(herdr, "a", ("a1", "working"))
     confirm = Confirm()
-    res = ops.fresh(herdr, confirm=confirm, tui_command=TUI, dry_run=True)
+    res = ops.fresh(herdr, config.Config(), confirm=confirm, tui_command=TUI, dry_run=True)
     assert confirm.calls == []
     assert res.running == ["a1"]
     assert res.action == "would-reset"
@@ -726,7 +726,7 @@ def test_fresh_dry_run_does_not_ask(herdr):
 
 def test_fresh_builds_control_center(herdr, home):
     old_workspace(herdr, "a", ("a1", "idle"))
-    res = ops.fresh(herdr, confirm=Confirm(), tui_command=TUI)
+    res = ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI)
     assert list(herdr.ws) == [res.workspace]
     assert herdr.ws[res.workspace]["label"] == "Control Center"
     tabs = [i for i, t in herdr.tabs.items() if t["ws"] == res.workspace]
@@ -748,7 +748,7 @@ def test_fresh_builds_before_it_closes(herdr, monkeypatch):
         real(ws)
 
     monkeypatch.setattr(herdr, "close_workspace", recording)
-    res = ops.fresh(herdr, confirm=Confirm(), tui_command=TUI)
+    res = ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI)
     assert seen == [[res.workspace], [res.workspace]]
     assert control_centers(herdr) == [res.workspace]
 
@@ -759,7 +759,7 @@ def test_fresh_closes_every_old_workspace_an_earlier_control_center_too(herdr):
         old_workspace(herdr, "a", ("a1", "idle"), ("a2", "exited")),
         old_workspace(herdr, "b", ("b1", "done")),
     ]
-    res = ops.fresh(herdr, confirm=Confirm(), tui_command=TUI)
+    res = ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI)
     assert res.workspace not in old
     assert list(herdr.ws) == [res.workspace]
     assert [(c.workspace, c.action) for c in res.closed] == [(w, "closed") for w in old]
@@ -780,7 +780,11 @@ def test_fresh_reports_a_failed_close_and_closes_the_rest(herdr, monkeypatch):
     monkeypatch.setattr(herdr, "close_workspace", flaky)
     lines = []
     res = ops.fresh(
-        herdr, confirm=Confirm(), tui_command=TUI, report=lambda s, error=False: lines.append(s)
+        herdr,
+        config.Config(),
+        confirm=Confirm(),
+        tui_command=TUI,
+        report=lambda s, error=False: lines.append(s),
     )
     assert [x.action for x in res.closed] == ["closed", "failed", "closed"]
     assert res.closed[1].error == "can't close b"
@@ -797,7 +801,7 @@ def test_fresh_failed_build_closes_nothing(herdr, monkeypatch, step):
         raise fail("boom", f"{step} failed")
 
     monkeypatch.setattr(herdr, step, broken)
-    res = ops.fresh(herdr, confirm=Confirm(), tui_command=TUI)
+    res = ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI)
     assert all(w in herdr.ws for w in old)
     assert res.closed == []
     assert (res.action, res.error) == ("failed", f"{step} failed")
@@ -809,7 +813,7 @@ def test_fresh_failed_build_closes_nothing(herdr, monkeypatch, step):
 def test_fresh_dry_run_changes_nothing(herdr):
     old = [old_workspace(herdr, "a", ("a1", "idle")), old_workspace(herdr, "b")]
     before = (dict(herdr.ws), dict(herdr.tabs), dict(herdr.panes))
-    res = ops.fresh(herdr, confirm=Confirm(), tui_command=TUI, dry_run=True)
+    res = ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI, dry_run=True)
     assert (herdr.ws, herdr.tabs, herdr.panes) == before
     assert res.workspace == res.tab == ""
     assert [(c.workspace, c.action) for c in res.closed] == [(w, "would-close") for w in old]
@@ -817,7 +821,7 @@ def test_fresh_dry_run_changes_nothing(herdr):
 
 
 def test_fresh_with_no_workspaces(herdr):
-    res = ops.fresh(herdr, confirm=Confirm(), tui_command=TUI)
+    res = ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI)
     assert control_centers(herdr) == [res.workspace]
     assert res.closed == []
     assert res.action == "reset"
@@ -827,7 +831,14 @@ def test_fresh_reports(herdr, home, monkeypatch):
     def run(h, confirm=None, dry_run=False):
         lines = []
         report = lambda s, error=False: lines.append((s, error))  # noqa: E731
-        ops.fresh(h, confirm=confirm or Confirm(), tui_command=TUI, dry_run=dry_run, report=report)
+        ops.fresh(
+            h,
+            config.Config(),
+            confirm=confirm or Confirm(),
+            tui_command=TUI,
+            dry_run=dry_run,
+            report=report,
+        )
         return lines
 
     build = f"would build 'Control Center' in {home}, tab 'Corral' running {TUI}"
@@ -850,3 +861,140 @@ def test_fresh_reports(herdr, home, monkeypatch):
 
     monkeypatch.setattr(herdr, "rename_tab", broken)
     assert run(herdr) == [("FAILED to build 'Control Center': nope", True)]
+
+
+# --- fresh: the configured tabs (DEC-31) ---------------------------------------
+
+
+def with_tabs(*tabs: ControlTab) -> config.Config:
+    return config.Config(control_center=config.ControlCenter(tabs))
+
+
+def control_tabs(herdr, ws: str) -> list[tuple[str, str, list[str]]]:
+    """(label, folder, what ran) for each tab of the workspace, in order."""
+    return [
+        (t["label"], p["cwd"], p["ran"])
+        for i, t in herdr.tabs.items()
+        for p in herdr.panes.values()
+        if t["ws"] == ws and p["tab"] == i
+    ]
+
+
+def test_fresh_opens_the_configured_tabs_after_corral(herdr, home):
+    (home / "work").mkdir()
+    cfg = with_tabs(
+        ControlTab("Logs", command="true --follow"),
+        ControlTab(agent="opus/high"),
+        ControlTab("Shell", folder="~/work"),
+        ControlTab(agent="opus/high", folder=str(home / "work")),
+        ControlTab("Review", agent="sonnet"),
+    )
+    old = old_workspace(herdr, "a", ("claude-opus-high", "idle"))  # its name is taken
+    res = ops.fresh(herdr, cfg, confirm=Confirm(), tui_command=TUI)
+    work = str(home / "work")
+    assert control_tabs(herdr, res.workspace) == [
+        ("Corral", str(home), [TUI]),
+        ("Logs", str(home), ["true --follow"]),
+        ("Opus•high", str(home), []),
+        ("Shell", work, []),
+        ("Opus•high-2", work, []),
+        ("Review", str(home), []),
+    ]
+    assert [(t.label, t.action) for t in res.tabs] == [
+        (label, "added") for label in ("Logs", "Opus•high", "Shell", "Opus•high-2", "Review")
+    ]
+    assert herdr.focused[-1] == res.tab
+    assert old not in herdr.ws
+    assert res.action == "reset"
+
+    agents = {t.label: herdr.agents[t.pane] for t in res.tabs if t.agent}
+    assert agents["Opus•high"]["args"] == ["--model", "opus", "--effort", "high"]
+    assert agents["Review"]["args"] == ["--model", "sonnet", "--effort", "medium"]
+    assert agents["Review"]["name"] == "claude-review"
+    assert res.tabs[1].agent == agents["Opus•high"]["name"] != "claude-opus-high"
+
+
+def test_an_unnamed_agent_tab_leaves_a_later_tabs_name_alone(herdr):
+    cfg = with_tabs(ControlTab(agent="opus/high"), ControlTab("Opus•high", command="true"))
+    res = ops.fresh(herdr, cfg, confirm=Confirm(), tui_command=TUI)
+    assert [t.label for t in res.tabs] == ["Opus•high-2", "Opus•high"]
+
+
+def failing(herdr, monkeypatch, method: str, when) -> None:
+    """Make one herdr method fail for the calls `when` accepts."""
+    real = getattr(herdr, method)
+
+    def flaky(*args, **kwargs):
+        if when(*args):
+            raise fail("boom", f"{method} failed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(herdr, method, flaky)
+
+
+@pytest.mark.parametrize(
+    ("bad", "error"),
+    [
+        (ControlTab("Bad", folder="~/gone"), "no such folder: ~/gone"),
+        (ControlTab("Bad", folder="~nosuchuser/x"), "no such folder: ~nosuchuser/x"),
+        (ControlTab("Bad", agent="sol"), "did not start"),
+        (ControlTab("Bad", command="false"), "pane_run failed"),
+        (ControlTab("Bad"), "create_tab failed"),
+    ],
+    ids=["folder", "user", "agent", "run", "create"],
+)
+def test_a_configured_tab_that_fails_stops_nothing(herdr, monkeypatch, bad, error):
+    herdr.fail_start.add("codex")
+    failing(herdr, monkeypatch, "pane_run", lambda pane, cmd: cmd == "false")
+    if error == "create_tab failed":
+        failing(herdr, monkeypatch, "create_tab", lambda ws, cwd, label: label == "Bad")
+    old = old_workspace(herdr, "a", ("a1", "idle"))
+    lines = []
+    res = ops.fresh(
+        herdr,
+        with_tabs(bad, ControlTab("Good", command="true")),
+        confirm=Confirm(),
+        tui_command=TUI,
+        report=lambda s, error=False: lines.append((s, error)),
+    )
+    assert [(t.label, t.action) for t in res.tabs] == [("Bad", "failed"), ("Good", "added")]
+    assert error in res.tabs[0].error
+    assert any("FAILED Bad" in s and is_error for s, is_error in lines)
+    assert bool(res.tabs[0].pane) == (error in ("did not start", "pane_run failed"))
+    assert (res.action, res.error) == ("reset", "")
+    assert old not in herdr.ws
+    assert herdr.focused[-1] == res.tab
+
+
+def test_a_configured_command_that_is_not_installed_opens_a_shell(herdr):
+    lines = []
+    res = ops.fresh(
+        herdr,
+        with_tabs(ControlTab("Gone", command="no-such-program -x")),
+        confirm=Confirm(),
+        tui_command=TUI,
+        report=lambda s, error=False: lines.append(s),
+    )
+    assert [t.action for t in res.tabs] == ["added"]
+    assert herdr.panes[res.tabs[0].pane]["ran"] == []
+    assert any("no-such-program — not installed" in s for s in lines)
+
+
+def test_missing_program(tmp_path, home):
+    for d in (tmp_path, home):
+        (d / "run.sh").write_text("")
+        (d / "run.sh").chmod(0o755)
+    for command in ("true", "A=1 B= true", "./run.sh -x", "~/run.sh", "cd x && make", "A=1"):
+        assert ops.missing_program(command, tmp_path) == ""
+    assert ops.missing_program("A=1 nope-x --y", tmp_path) == "nope-x"
+    assert ops.missing_program("./gone.sh", tmp_path) == "./gone.sh"
+    assert ops.missing_program("~nosuchuser/x", tmp_path) == "~nosuchuser/x"
+    assert ops.missing_program('echo "open', tmp_path) == 'echo "open'
+
+
+def test_fresh_dry_run_lists_the_configured_tabs(herdr):
+    old = old_workspace(herdr, "a")
+    cfg = with_tabs(ControlTab("Logs", folder="/gone"), ControlTab(agent="opus/high"))
+    res = ops.fresh(herdr, cfg, confirm=Confirm(), tui_command=TUI, dry_run=True)
+    assert res.tabs == [ops.TabResult("Logs", "build"), ops.TabResult("Opus•high", "build")]
+    assert list(herdr.ws) == [old]

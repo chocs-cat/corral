@@ -462,6 +462,7 @@ def cmd_fresh(ctx: Ctx) -> int:
     # No need_herdr: ops.fresh starts the server when it isn't running.
     res = ops.fresh(
         ctx.herdr,
+        ctx.cfg,
         confirm=_confirm(ctx),
         tui_command=_tui_command(ctx),
         dry_run=ctx.args.fresh_dry_run,
@@ -480,7 +481,8 @@ def cmd_fresh(ctx: Ctx) -> int:
         except OSError as e:
             ctx.report(f"FAILED to attach: {e}", error=True)
             return EXIT_FAILED
-    return EXIT_OK
+    # Reached only without attaching: a failed configured tab counts then (DEC-31).
+    return EXIT_FAILED if any(t.action == "failed" for t in res.tabs) else EXIT_OK
 
 
 # --- parser -----------------------------------------------------------------

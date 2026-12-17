@@ -9,6 +9,7 @@ and returns a result dataclass that the CLI prints or dumps as JSON.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -20,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from corral import labels, tools
-from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, expand_user
+from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
 from corral.herdr import Herdr, HerdrError, Snapshot
 from corral.projects import agent_tabs, find_workspace, label_for, match_workspaces, scan
 
@@ -102,7 +103,8 @@ class FreshResult:
     action: str = ""  # reset | would-reset | cancelled | failed
     started_server: bool = False
     workspace: str = ""
-    tab: str = ""
+    tab: str = ""  # the Corral tab
+    tabs: list[TabResult] = field(default_factory=list)  # the configured ones (DEC-31)
     running: list[str] = field(default_factory=list)
     closed: list[CloseResult] = field(default_factory=list)
     error: str = ""
@@ -584,8 +586,91 @@ def close(
     return out
 
 
+# Shell words that run things but aren't programs on PATH.
+SHELL_BUILTINS = frozenset({".", "cd", "eval", "exec", "export", "source"})
+_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+
+
+def missing_program(command: str, folder: Path) -> str:
+    """The program a shell command starts with, when it isn't installed, else
+    "". `VAR=x` words before it are skipped, and a path is looked up from
+    `folder`, where the command runs. A command that can't be parsed counts
+    as missing: the shell couldn't run it either."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return command
+    prog = next((w for w in words if not _ASSIGNMENT.match(w)), "")
+    if not prog or prog in SHELL_BUILTINS:
+        return ""
+    path = prog
+    if "/" in prog:
+        path = str(folder / (expand_user(prog) or prog))
+    return "" if shutil.which(path) else prog
+
+
+def control_tab_labels(cfg: Config) -> list[str]:
+    """The labels Control Center's configured tabs get: their names, and
+    `Model•effort` for an unnamed agent, with DEC-9's "-2" when a tab has it."""
+    tabs = cfg.control_center.tabs
+    taken = [t.name for t in tabs if t.name]
+    out = []
+    for t in tabs:
+        label = t.name
+        if not label:
+            key, effort = parse_spec(t.agent)
+            label = labels.next_free(taken, cfg.model(key).display, effort)
+            taken.append(label)
+        out.append(label)
+    return out
+
+
+def build_control_tab(
+    h: Herdr, cfg: Config, ws: str, t: ControlTab, label: str, report: Report
+) -> TabResult:
+    """Open one configured Control Center tab (DEC-31). A missing folder or a
+    herdr error fails this tab only, so it never raises HerdrError; a command
+    whose program isn't installed leaves a plain shell and isn't a failure."""
+    folder = expand_user(t.folder or "~")
+    try:
+        found = folder is not None and folder.is_dir()
+    except OSError:  # a folder above it can't be read
+        found = False
+    if folder is None or not found:
+        error = f"no such folder: {t.folder or '~'}"
+        report(f"  FAILED {label} — {error}", error=True)
+        return TabResult(label, "failed", error=error)
+
+    pane = agent = ""
+    try:
+        _, pane = h.create_tab(ws, str(folder), label)
+        if t.agent:
+            key, effort = parse_spec(t.agent)
+            model = cfg.model(key)
+            agent = start_agent(
+                h,
+                labels.agent_name(model.tool, label),
+                model.tool,
+                pane,
+                cfg.agent_timeout_ms,
+                model.args_for(effort),
+            )
+        elif t.command:
+            if prog := missing_program(t.command, folder):
+                report(f"  skip   {prog} — not installed (plain shell instead)", error=True)
+            else:
+                h.pane_run(pane, t.command)
+    except HerdrError as e:
+        left = f"; pane {pane} left at a shell" if pane else ""
+        report(f"  FAILED {label} — {e.message}{left}", error=True)
+        return TabResult(label, "failed", pane=pane, error=str(e))
+    report(f"  added  {label} ({f'{agent}, {pane}' if agent else pane})")
+    return TabResult(label, "added", agent=agent, pane=pane)
+
+
 def fresh(
     h: Herdr,
+    cfg: Config,
     *,
     confirm: Callable[[list[str]], bool],
     tui_command: str,
@@ -595,11 +680,13 @@ def fresh(
     """Start herdr over with one workspace (DEC-26 steps 1-5): refuse inside
     herdr, start the server if it isn't running, read every workspace, ask
     `confirm` with the working or blocked agents' names (only when there are
-    any), build Control Center with a Corral tab running `tui_command`, then
-    close every workspace read before it. A dry run changes nothing, starts
-    no server and asks nothing."""
+    any), build Control Center with a Corral tab running `tui_command` and
+    the configured tabs (DEC-31), then close every workspace read before it.
+    A configured tab that fails is in `tabs` and stops nothing. A dry run
+    changes nothing, starts no server and asks nothing."""
     if self_workspace() or os.environ.get("HERDR_ENV") == "1":
         raise ConfigError("--fresh can't run inside herdr; run it from a plain terminal")
+    tab_labels = control_tab_labels(cfg)
     res = FreshResult(started_server=not h.available())
     snap: Snapshot | None = None
     if res.started_server and dry_run:
@@ -629,13 +716,19 @@ def fresh(
         report(
             f"would build '{CONTROL_CENTER}' in {home}, tab '{CORRAL_TAB}' running {tui_command}"
         )
+        for label in tab_labels:
+            report(f"  build  {label}")
+            res.tabs.append(TabResult(label, "build"))
     else:
         try:
             ws, tab, pane = h.create_workspace(home, CONTROL_CENTER)
             res.workspace, res.tab = ws, tab
             h.rename_tab(tab, CORRAL_TAB)
             h.pane_run(pane, tui_command)
+            for t, label in zip(cfg.control_center.tabs, tab_labels, strict=True):
+                res.tabs.append(build_control_tab(h, cfg, ws, t, label, report))
             h.focus_workspace(ws)
+            h.focus_tab(tab)
         except HerdrError as e:
             # A partly built workspace is left as it is; nothing old is closed.
             res.action, res.error = "failed", e.message
