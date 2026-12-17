@@ -115,6 +115,7 @@ corral stop "Opus•high"                 # by tab label, agent name or pane id
 corral close courses --dry-run          # what closing would take with it
 corral reveal shop/api                  # open its folder in Finder (xdg-open on Linux)
 corral ls                               # projects, workspaces, agents
+corral favorite shop/api                # mark a favorite; `corral ls --favorites` lists them
 corral models                           # the models and their effort levels
 corral harnesses upgrade                # upgrade Claude Code and Codex
 ```
@@ -151,6 +152,21 @@ folders (`node_modules`, `vendor`, `dist`, …) are skipped.
 
 Your home directory is a project too: it heads the list as `~`, and its
 workspace is labelled `~` (quote it on the command line: `corral close '~'`).
+
+### Favorites
+
+Any project can be a favorite: a top-level folder, a nested repo, a parent
+folder or `~`. `corral favorite shop/api courses` adds favorites, last, and
+`corral favorite --remove shop/api` takes one off; a target is a project label
+as `corral ls` lists it, or the project's folder. `corral ls` marks favorites
+with `★` without moving them, and `corral ls --favorites` lists only them.
+
+Favorites are the config file's `favorites` list, in the order they are
+shown, so they follow your config to other machines. Each is an absolute or
+`~` path; one that matches no project here (not cloned, under another root)
+is ignored, and `corral favorite --remove` takes its path to clean it up.
+Changing them rewrites only that list in the file, never a `--root` you gave
+for the session. Reorder them by editing the file.
 
 ### TUI keys
 
@@ -194,6 +210,7 @@ scan_depth = 3
 nested_folders = false              # also list plain nested folders
 default_agents = ["sonnet/medium"]
 hide_models = ["5.6-sol"]           # built-in models you don't want offered
+favorites = ["~/Code/shop/api", "~"]  # favorite projects, in order
 
 [[utility.panes]]                   # the utility tab, built in this order
 name = "top"

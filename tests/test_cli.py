@@ -610,3 +610,12 @@ def test_ls_favorites_composes_with_open(run, herdr, root, capsys):
     capsys.readouterr()
     assert run("ls", "--json", "--favorites", "--open") == 0
     assert [p["project"] for p in json.loads(capsys.readouterr().out)["projects"]] == ["courses"]
+
+
+def test_the_help_covers_favorites(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["favorite", "--help"])
+    assert "--remove" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        cli.main(["ls", "--help"])
+    assert "--favorites" in capsys.readouterr().out

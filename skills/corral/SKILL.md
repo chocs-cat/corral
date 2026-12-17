@@ -29,12 +29,14 @@ target failed, `2` usage or config error, `3` herdr not running.
 ```sh
 corral ls --json            # every project: path, branch, workspace, agent tabs
 corral ls --open --json     # only projects that have a workspace
+corral ls --favorites --json  # only the user's favorite projects
 corral models --json        # model keys, tools, effort levels
 corral tools --json         # the utility tab's programs: installed?, how to install
 corral harnesses --json     # Claude Code and Codex: installed and latest version, upgrade command
 ```
 
-In `ls` output each project has `workspace: null` or
+In `ls` output each project has `favorite` (true for the user's favorite
+projects, not for the folders inside a favorite parent), and `workspace: null` or
 `{id, label, status, tabs, agents: [{label, status, pane_id, name, kind}]}`.
 Agent `status` is herdr's `idle` / `working` / `blocked` / `done` / `unknown`,
 or `exited` for an agent tab whose agent has gone. `other_workspaces` lists
@@ -137,6 +139,27 @@ It opens a window on the user's desktop: on Linux it needs a graphical
 session, and on macOS over SSH it opens Finder on the Mac's own screen. Use
 it only when the user asks to see a folder.
 
+## Favorites
+
+```sh
+corral favorite shop/api courses --json     # mark favorites, appended last
+corral favorite --remove shop/api --json    # unmark one
+```
+
+A target is a project label as `ls` lists it (`shop/api`, `~`), else a
+directory path (`~` expanded, relative paths from the current directory).
+Adding a folder `ls` doesn't list fails. `--remove` also takes the path of a
+`favorites` entry that matches no project (a deleted or uncloned folder).
+Neither needs herdr, and neither moves anything in `ls`, which keeps its
+order and marks favorites `★` in text.
+
+The result is `{favorites, results}`: `favorites` is the config's list after
+the change, as written, and each result is `{target, project, path, action,
+error}`, with `action` `added`, `removed`, `unchanged` (already so) or
+`failed`. Any failed target exits 1; the others still apply. When the config
+file can't be read or written, the targets that would have changed fail and
+the file is left alone. Mark favorites only when the user asks.
+
 ## Configuration
 
 `corral config path` prints the file location: `$CORRAL_CONFIG`, else
@@ -145,7 +168,11 @@ on macOS too. `corral config init` writes a commented starter file, and
 `corral config show` prints the settings in effect. The root can also come
 from `--root` or `$CORRAL_ROOT`. `scan_depth` sets how deep below each
 top-level folder `ls` looks for nested repos, and `nested_folders = true`
-also lists the plain folders there. People can also change every setting
+also lists the plain folders there. `favorites` is the list of favorite
+projects, in order, as absolute or `~` paths (`favorites = ["~/Code/shop/api"]`,
+a top-level key, so above the first table); a relative entry exits 2, and one
+that matches no project is ignored. `corral favorite` changes it, and
+`corral config show` prints it as written. People can also change every setting
 from the TUI's settings screen (press `,`), so point a user there rather than
 hand-editing the file for them unless they ask.
 
