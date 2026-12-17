@@ -480,3 +480,52 @@ them; nothing is written until Save. Refusing the change, or leaving a plain
 shell in the agent's place, would have made the two lists behave differently.
 A model is gone only when its key is no longer offered: deleting a custom
 model that replaced a built-in brings the built-in back, and its tabs stay.
+
+## DEC-32: Favorites are a list in the config, shown above the projects (2026-12)
+
+`favorites` is a top-level list of folders, in the order they are shown:
+`favorites = ["~/Code/shop/api", "~/notes"]`. Any project corral lists can be
+one: a top-level folder, a nested one, a parent folder or `~`. Being a
+favorite doesn't add a folder to the projects (#98).
+
+**In the config file, as paths.** Favorites follow the config to other
+machines, like every other setting; a separate state file would have kept the
+TUI from changing `config.toml`, but left them on one machine. Each entry is
+an absolute or `~` path, compared with projects after resolving symlinks, so
+changing the root or using `--root` never points one at another project. A
+relative entry, or one that isn't text, is a config error (exit 2). One that
+matches no listed project (not cloned here, another root, pruned) isn't: it
+shows nowhere, and stays in the file until it is removed. A repeated entry
+counts once.
+
+**Adding or removing one changes only that list.** corral re-reads the file
+and saves it with the new list (DEC-6), so a `--root` override is never
+written (DEC-5) and edits made meanwhile are kept. A new favorite goes last.
+When the file can't be read or written, corral says so and the favorites
+don't change.
+
+**The TUI shows each project once.** Favorites have their own section above
+the normal list, which `~` still heads unless it is a favorite. A favorite
+is a row of its own there, under its full label (`shop/api`), and leaves its
+usual place; a parent folder brings its tree, less any folder in it that is
+itself a favorite. Keeping favorites in both places, or only sorting them
+first, was turned down: one makes the list longer and shows agents twice, the
+other drags a nested favorite's whole parent to the top. The section keeps
+the user's own order, changed with keys in the TUI, and an open workspace
+doesn't move a favorite. With no favorites, the list looks as it did before.
+
+**The CLI.** `corral favorite TARGET...` adds favorites and
+`corral favorite --remove TARGET...` removes them; reordering is for the TUI
+or the file. A target is a project label as `ls` lists it, else a directory
+path (`~/…` expanded, relative to the current directory). Adding one that
+isn't a listed project fails. `--remove` also takes the path of an entry that
+matches no project, so a deleted folder's can be cleaned up. Neither needs
+herdr. With `--json` the result is `{favorites, results}`: the list after the
+change, and for each target `{target, project, path, action, error}`, with
+`action` one of `added`, `removed`, `unchanged` (already so) or `failed`.
+Any failed target exits 1; the others still apply.
+
+`corral ls` keeps its order, so scripts that read it keep working: it marks
+favorites, `--favorites` lists only them, and in `--json` every project has
+`favorite`, true for the projects in the list and not for what is inside
+them. `corral config show --json` prints `favorites` whole, in order. (#97)
