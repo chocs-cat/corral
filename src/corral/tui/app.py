@@ -127,6 +127,9 @@ class CorralApp(App):
         Binding("s", "stop", "Stop"),
         Binding("x", "close_ws", "Close WS"),
         Binding("r", "reveal", "Reveal"),
+        Binding("f", "favorite", "Favorite"),
+        Binding("K,shift+up", "move_favorite(-1)", "Move up", show=False),
+        Binding("J,shift+down", "move_favorite(1)", "Move down", show=False),
         Binding("slash", "filter", "Filter"),
         Binding("g", "rescan", "Refresh"),
         Binding("U", "upgrades", "Upgrades"),
@@ -159,6 +162,7 @@ class CorralApp(App):
         self.filter_text = ""
         self.self_ws = ops.self_workspace()
         self.scanned = False
+        self.favorites_lock = asyncio.Lock()
 
     # layout
 
@@ -212,8 +216,9 @@ class CorralApp(App):
     # App bindings apply on every screen, so without this, `x` pressed in a
     # dialog or in Settings would act on the project list behind it.
     MAIN_SCREEN_ACTIONS = frozenset(
-        {"open", "add_agent", "utility", "stop", "close_ws", "reveal", "filter",
-         "rescan", "clear_filter", "upgrades", "settings", "quit"}
+        {"open", "add_agent", "utility", "stop", "close_ws", "reveal", "favorite",
+         "move_favorite", "filter", "rescan", "clear_filter", "upgrades", "settings",
+         "quit"}
     )  # fmt: skip
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
@@ -275,6 +280,12 @@ class CorralApp(App):
     @work(exclusive=True, group="scan")
     async def action_rescan(self) -> None:
         tree = await asyncio.to_thread(projects.scan, self.cfg)
+        # Pick up favorites changed elsewhere (`corral favorite`, an editor):
+        # only that key, so the session's root override stays (DEC-5).
+        with contextlib.suppress(ConfigError):  # a file that won't load: keep ours
+            file_cfg = await asyncio.to_thread(config.load_file, self.config_path)
+            if file_cfg.path:  # and no file at all, too
+                self.cfg.favorites = file_cfg.favorites
         self.favs = await asyncio.to_thread(ops.favorite_projects, self.cfg, tree)
         self.ptree = tree
         self.scanned = True
@@ -775,6 +786,44 @@ class CorralApp(App):
             self.notify(res.error, title=f"Couldn't reveal {p.rel}", severity="error", markup=False)
         else:
             log.write(Text("  done", style="green"))
+
+    # favorites (DEC-32)
+
+    def action_favorite(self) -> None:
+        if p := self.current():
+            self.save_favorites(p.rel, None)
+
+    def action_move_favorite(self, step: int) -> None:
+        p = self.current()
+        if p and p.rel in self.favs:
+            self.save_favorites(p.rel, step)
+
+    @work(group="favorites")
+    async def save_favorites(self, rel: str, step: int | None) -> None:
+        """Add or remove `rel` as a favorite (`step` None), or move it a place
+        (`step` -1 or 1), saving the file's list off the event loop. A failed
+        save is reported and changes nothing; the cursor follows the row."""
+        async with self.favorites_lock:  # one save at a time, in key order
+            if step is None:
+                remove = rel in self.favs
+                res = await asyncio.to_thread(
+                    ops.favorite, self.cfg, [rel], remove=remove, path=self.config_path
+                )
+            else:
+                res = await asyncio.to_thread(
+                    ops.move_favorite, self.cfg, rel, step, path=self.config_path, tree=self.ptree
+                )
+            r = res.results[0]
+            if r.action == "failed":
+                self.notify(r.error, title=f"Couldn't change {rel}", severity="error", markup=False)
+                return
+            if r.action == "unchanged":
+                return
+            self.cfg.favorites = tuple(res.favorites)
+            self.favs = await asyncio.to_thread(ops.favorite_projects, self.cfg, self.ptree)
+        with contextlib.suppress(NoMatches):  # the app quit while saving
+            self.render_table()
+            self.move_to(rel)
 
 
 def _git_dirty_count(path: Path) -> int:

@@ -1,11 +1,16 @@
 """Drive the TUI headlessly against the fake herdr."""
 
+import json
+import os
+
+import pytest
 from textual.widgets import DataTable, Input, RichLog
 from textual.widgets._header import HeaderTitle
 
-from corral import ops
+from corral import cli, config, ops
 from corral.tui.app import AgentPicker, Confirm, CorralApp, FixedHeader
-from tests.tui_helpers import settle
+from tests.fake_herdr import FakeHerdr
+from tests.tui_helpers import settle, wait_for
 
 B = "•"
 
@@ -150,11 +155,12 @@ async def test_main_screen_keys_do_nothing_behind_a_dialog(herdr, cfg):
         await pilot.press("a")
         await pilot.pause(0.2)
         assert isinstance(app.screen, AgentPicker)
-        await pilot.press("x", "s", "q")
+        await pilot.press("x", "s", "f", "K", "q")
         await pilot.pause(0.3)
         assert isinstance(app.screen, AgentPicker)
         assert app.is_running
         assert ws in herdr.ws
+        assert app.favs == []
 
 
 async def test_reveal_opens_the_folder_on_every_kind_of_row(mac, herdr, cfg, root, home, opener):
@@ -253,3 +259,75 @@ async def test_favorites_have_a_section_and_each_project_shows_once(herdr, cfg, 
         await settle(pilot, app)
         # open workspaces don't move favorites; scratch sorts first below them
         assert rows(app) == [*favs, "scratch", "Archive", "cSolveWordle", "MCPs"]
+
+
+@pytest.fixture
+def fav_file(tmp_path, root, monkeypatch):
+    """A config file the TUI's favorites keys save to, which `corral`
+    (cli.main) reads too."""
+    f = tmp_path / "config.toml"
+    f.write_text(f'root = "{root}"\n')
+    monkeypatch.delenv("CORRAL_ROOT", raising=False)
+    monkeypatch.setenv("CORRAL_CONFIG", str(f))
+    monkeypatch.setattr(cli, "Herdr", lambda: FakeHerdr())
+    return f
+
+
+def fav_app(herdr, f):
+    return CorralApp(config.load(f), herdr, config_path=f)
+
+
+async def press_on(pilot, app, rel, *keys, until):
+    app.move_to(rel)
+    await pilot.press(*keys)
+    await wait_for(pilot, until)
+
+
+async def test_favorite_keys_toggle_and_move_and_save(herdr, root, fav_file, capsys):
+    app = fav_app(herdr, fav_file)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        app.expanded.add("shop")
+        app.render_table()
+        # a top-level, a nested and a parent folder holding it
+        await press_on(pilot, app, "courses", "f", until=lambda: app.favs == ["courses"])
+        await press_on(pilot, app, "shop/api", "f", until=lambda: len(app.favs) == 2)
+        await press_on(pilot, app, "shop", "f", until=lambda: len(app.favs) == 3)
+        assert app.favs == ["courses", "shop/api", "shop"]
+        assert rows(app)[:4] == ["courses", "shop/api", "shop", "shop/web-app"]
+        await press_on(pilot, app, "shop", "K", until=lambda: app.favs[1] == "shop")
+        assert app.current_rel() == "shop"  # the cursor follows the row
+        await press_on(pilot, app, "courses", "J", until=lambda: app.favs[0] == "shop")
+        assert app.current_rel() == "courses"
+        await press_on(pilot, app, "shop/api", "f", until=lambda: len(app.favs) == 2)
+        assert rows(app)[:4] == ["shop", "shop/api", "shop/web-app", "courses"]  # back in shop
+        # `corral favorite` from another shell shows after a rescan
+        assert cli.main(["favorite", "MCPs"]) == 0
+        await press_on(pilot, app, "courses", "g", until=lambda: "MCPs" in app.favs)
+    want = (str(root / "shop"), str(root / "courses"), str(root / "MCPs"))
+    assert config.load_file(fav_file).favorites == want
+    capsys.readouterr()
+    assert cli.main(["ls", "--favorites", "--json"]) == 0
+    listed = json.loads(capsys.readouterr().out)["projects"]
+    assert [p["project"] for p in listed] == ["courses", "MCPs", "shop"]  # ls keeps its order
+    app = fav_app(herdr, fav_file)  # the next session shows the saved order
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        assert rows(app)[:3] == ["shop", "courses", "MCPs"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+async def test_a_favorite_that_cant_be_saved_is_reported(herdr, root, fav_file, monkeypatch):
+    app = fav_app(herdr, fav_file)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(kw.get("title")))
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        fav_file.parent.chmod(0o500)
+        try:
+            await press_on(pilot, app, "courses", "f", until=lambda: bool(notes))
+        finally:
+            fav_file.parent.chmod(0o700)
+        assert notes == ["Couldn't change courses"]
+        assert app.favs == []
+        assert "courses" not in rows(app)[:1]
