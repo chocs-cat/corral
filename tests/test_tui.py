@@ -266,7 +266,8 @@ def fav_file(tmp_path, root, monkeypatch):
     """A config file the TUI's favorites keys save to, which `corral`
     (cli.main) reads too."""
     f = tmp_path / "config.toml"
-    f.write_text(f'root = "{root}"\n')
+    # utility commands that certainly exist: no "isn't installed" notice
+    f.write_text(f'root = "{root}"\n\n[utility]\ntop = "true"\nbottom_right = "true"\n')
     monkeypatch.delenv("CORRAL_ROOT", raising=False)
     monkeypatch.setenv("CORRAL_CONFIG", str(f))
     monkeypatch.setattr(cli, "Herdr", lambda: FakeHerdr())
