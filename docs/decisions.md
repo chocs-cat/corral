@@ -472,3 +472,11 @@ In `--fresh --json`, `tabs` holds a result per configured tab in the shape
 show --json` prints `control_center` as `{tabs: [{name, command, agent,
 folder}]}`. The settings screen's Control Center tab edits the list: adding,
 changing, removing and reordering tabs.
+
+**A tab goes with its model.** Hiding or deleting a model in the settings
+screen removes the Control Center tabs that run it from the list, with a
+notice, as it removes default agent tabs, and renaming a model's key updates
+them; nothing is written until Save. Refusing the change, or leaving a plain
+shell in the agent's place, would have made the two lists behave differently.
+A model is gone only when its key is no longer offered: deleting a custom
+model that replaced a built-in brings the built-in back, and its tabs stay.
