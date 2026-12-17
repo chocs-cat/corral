@@ -1,6 +1,6 @@
 """The operations behind every command: build a workspace, open an
 agent tab, stop agents, close workspaces, reveal a folder in the file
-manager, start herdr over with one workspace.
+manager, start herdr over with one workspace, mark favorite projects.
 
 Each takes a Herdr (real or fake), reports progress lines through `report`,
 and returns a result dataclass that the CLI prints or dumps as JSON.
@@ -19,10 +19,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from corral import labels, tools
+from corral import config, labels, tools
 from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
 from corral.herdr import Herdr, HerdrError, Snapshot
-from corral.projects import agent_tabs, find_workspace, label_for, match_workspaces, scan
+from corral.projects import Tree, agent_tabs, find_workspace, label_for, match_workspaces, scan
 
 Report = Callable[..., None]  # report(line, error=False)
 
@@ -107,6 +107,25 @@ class FreshResult:
     running: list[str] = field(default_factory=list)
     closed: list[CloseResult] = field(default_factory=list)
     error: str = ""
+
+
+@dataclass
+class FavoriteResult:
+    target: str
+    project: str = ""  # the project's label, when the target is one
+    path: str = ""
+    action: str = ""  # added | removed | unchanged | failed
+    error: str = ""
+
+
+@dataclass
+class FavoritesResult:
+    favorites: list[str] = field(default_factory=list)  # the list after the change
+    results: list[FavoriteResult] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return all(r.action != "failed" for r in self.results)
 
 
 # --- agent start, with herdr's two sharp edges handled ------------------------
@@ -829,4 +848,117 @@ def _open_folder(
         report(f"opened {res.path}{suffix}")
     else:
         report(f"would open {res.path}: {shlex.join(res.command)}{suffix}")
+    return res
+
+
+# --- favorites (DEC-32) --------------------------------------------------------
+
+
+def _real(path: str | Path) -> Path | None:
+    """path with ~ expanded and symlinks resolved, relative to the current
+    directory; None for an unknown ~user (#50) or a link loop."""
+    p = expand_user(path)
+    try:
+        return p.resolve() if p is not None else None
+    except (OSError, RuntimeError):
+        return None
+
+
+def _by_path(tree: Tree) -> dict[Path, str]:
+    """Each project's resolved path -> its label."""
+    out: dict[Path, str] = {}
+    for rel, p in tree.nodes.items():
+        if (real := _real(p.path)) is not None:
+            out.setdefault(real, rel)
+    return out
+
+
+def favorite_projects(cfg: Config, tree: Tree) -> list[str]:
+    """The labels of the scanned projects that are favorites, in the list's
+    order, each once. An entry that matches no project is skipped (DEC-32)."""
+    by_path = _by_path(tree)
+    out: list[str] = []
+    for entry in cfg.favorites:
+        rel = by_path.get(real) if (real := _real(entry)) is not None else None
+        if rel is not None and rel not in out:
+            out.append(rel)
+    return out
+
+
+def favorite(
+    cfg: Config,
+    targets: list[str],
+    *,
+    remove: bool = False,
+    path: Path | None = None,
+    report: Report = _quiet,
+) -> FavoritesResult:
+    """Add favorites, or with `remove` remove them (DEC-32). A target is a
+    project label in the scan, else a directory path (~ expanded, relative to
+    the current directory); `remove` also takes the path of an entry that
+    matches no project, and removes every entry that matches. A new favorite
+    goes last, as a ~ or absolute path. The file at `path` (default: the
+    config's) is re-read and saved with only `favorites` changed, so a
+    session's root override is never written (DEC-5) and edits made since
+    loading are kept. When it can't be read or written, every target that
+    would have changed fails and the file is untouched. One failed target
+    doesn't stop the others. No herdr."""
+    path = path or cfg.path or config.config_path()
+    tree = scan(cfg)
+    by_path = _by_path(tree)
+    try:
+        file_cfg: Config | None = config.load_file(path)
+        load_error = ""
+    except ConfigError as e:
+        file_cfg, load_error = None, str(e)
+    before = list(file_cfg.favorites if file_cfg else cfg.favorites)
+    entries = list(before)
+    res = FavoritesResult()
+    for target in targets:
+        r = FavoriteResult(target)
+        res.results.append(r)
+        real = _real(tree.nodes[target].path if target in tree.nodes else target)
+        project = by_path.get(real) if real is not None else None
+        r.project, r.path = project or "", str(real or "")
+        matching = [e for e in entries if e == target or (real and _real(e) == real)]
+        if real is None and not matching:  # ~nosuchuser (#50)
+            r.action, r.error = "failed", "no such user"
+            continue
+        if remove:
+            if matching:
+                entries = [e for e in entries if e not in matching]
+                r.action = "removed"
+            elif project is not None:
+                r.action = "unchanged"
+            else:
+                r.action, r.error = "failed", "not a project corral lists, or a favorite"
+        elif project is None:
+            r.action, r.error = "failed", "not a project corral lists"
+        elif matching:
+            r.action = "unchanged"
+        else:
+            entries.append(config.tilde(tree.nodes[project].path))
+            r.action = "added"
+    changed = [r for r in res.results if r.action in ("added", "removed")]
+    error = load_error
+    if changed and not error and file_cfg is not None:
+        file_cfg.favorites = tuple(entries)
+        try:
+            config.save(file_cfg, path)
+        except ConfigError as e:
+            error = str(e)
+    if changed and error:
+        for r in changed:
+            r.action, r.error = "failed", error
+        entries = before
+    res.favorites = entries
+    for r in res.results:
+        name = r.project or r.path or r.target
+        if r.action == "failed":
+            report(f"FAILED '{r.target}' — {r.error}", error=True)
+        elif r.action == "unchanged":
+            state = "a favorite" if not remove else "not a favorite"
+            report(f"{name}: already {state}")
+        else:
+            report(f"{r.action} {name}")
     return res
