@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from corral import ops
+from corral import config, ops
 from corral.config import PRESETS, ConfigError, Pane, Utility
 from corral.herdr import HerdrError
 from corral.ops import open_detached as real_open_detached  # before the autouse fixture
@@ -633,7 +633,7 @@ def old_workspace(herdr, label: str, *agents: tuple[str, str]) -> str:
 
 
 def control_centers(herdr) -> list[str]:
-    return [i for i, w in herdr.ws.items() if w["label"] == ops.FRESH_WORKSPACE]
+    return [i for i, w in herdr.ws.items() if w["label"] == config.CONTROL_CENTER]
 
 
 class Untouchable:
@@ -755,7 +755,7 @@ def test_fresh_builds_before_it_closes(herdr, monkeypatch):
 
 def test_fresh_closes_every_old_workspace_an_earlier_control_center_too(herdr):
     old = [
-        old_workspace(herdr, ops.FRESH_WORKSPACE),
+        old_workspace(herdr, config.CONTROL_CENTER),
         old_workspace(herdr, "a", ("a1", "idle"), ("a2", "exited")),
         old_workspace(herdr, "b", ("b1", "done")),
     ]

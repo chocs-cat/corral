@@ -450,6 +450,29 @@ def reshape(current: tuple[Pane, ...], target: tuple[Pane, ...]) -> tuple[Pane, 
     return tuple(out)
 
 
+# Control Center (DEC-26): the workspace `corral --fresh` builds, and its fixed
+# first tab. Not "~", so it belongs to no project.
+CONTROL_CENTER = "Control Center"
+CORRAL_TAB = "Corral"
+
+
+@dataclass(frozen=True)
+class ControlTab:
+    """One extra tab of Control Center (DEC-31), "" for a key that isn't set.
+    It runs `command` or an `agent` ("model[/effort]"), or is a plain shell
+    with neither. `folder` is as written, checked only when the tab is built."""
+
+    name: str = ""
+    command: str = ""
+    agent: str = ""
+    folder: str = ""
+
+
+@dataclass(frozen=True)
+class ControlCenter:
+    tabs: tuple[ControlTab, ...] = ()
+
+
 @dataclass
 class Config:
     root: Path = field(default_factory=lambda: Path("~/Code").expanduser())
@@ -460,6 +483,7 @@ class Config:
     refresh_seconds: float = 3.0
     agent_timeout_ms: int = 60000
     utility: Utility = field(default_factory=Utility)
+    control_center: ControlCenter = ControlCenter()
     harnesses: dict[str, HarnessSettings] = field(default_factory=_default_harnesses)
     builtin_models: tuple[ModelSpec, ...] = field(default_factory=lambda: builtin_models())
     custom_models: tuple[ModelSpec, ...] = ()  # the file's [[models]]
@@ -641,6 +665,50 @@ def _panes(value) -> tuple[Pane, ...]:
     return tuple(panes)
 
 
+def _control_tab(t: dict) -> ControlTab:
+    """A [[control_center.tabs]] entry's values; blank ones are unset."""
+    name, command, agent, folder = (
+        str(t.get(k, "")) for k in ("name", "command", "agent", "folder")
+    )
+    return ControlTab(name.strip(), command if command.strip() else "", agent.strip(), folder)
+
+
+def _control_center(table: dict, cfg: Config) -> ControlCenter:
+    """[[control_center.tabs]], checked in list order (DEC-31). `cfg` already
+    has its models."""
+    value = table.get("tabs", [])
+    if not isinstance(value, list):
+        raise ConfigError("control_center.tabs: expected an array of tables")
+    tabs: list[ControlTab] = []
+    for i, t in enumerate(value):
+        where = f"control_center.tabs[{i}]"
+        if not isinstance(t, dict):
+            raise ConfigError(f"{where}: expected a table")
+        for key in ("name", "command", "agent", "folder"):
+            if key in t:
+                _expect(t, key, str, f"{where}.")
+        tab = _control_tab(t)
+        if tab.name:
+            where += f" '{tab.name}'"
+        if tab.command and tab.agent:
+            raise ConfigError(f"{where}: set command or agent, not both")
+        if tab.agent:
+            try:
+                cfg.model(tab.agent.partition("/")[0])
+            except ConfigError as e:
+                raise ConfigError(f"{where}: agent: {e}") from None
+        elif not tab.name:
+            raise ConfigError(f"{where}: name is required unless the tab runs an agent")
+        if tab.name == CORRAL_TAB:
+            raise ConfigError(f"{where}: name: '{CORRAL_TAB}' is taken by corral's own tab")
+        if tab.name and any(other.name == tab.name for other in tabs):
+            raise ConfigError(f"{where}: name: another tab has it; expected a unique name")
+        if tab.folder and not tab.folder.startswith(("/", "~")):
+            raise ConfigError(f"{where}: folder: expected an absolute or ~ path")
+        tabs.append(tab)
+    return ControlCenter(tuple(tabs))
+
+
 def from_dict(data: dict) -> Config:
     cfg = Config()
     if "root" in data:
@@ -715,6 +783,8 @@ def from_dict(data: dict) -> Config:
 
     for spec in cfg.default_agents:
         cfg.model(spec.partition("/")[0])  # fail early on a bad default
+    if "control_center" in data:
+        cfg.control_center = _control_center(_expect(data, "control_center", dict), cfg)
     return cfg
 
 
@@ -1052,6 +1122,13 @@ nested_folders = false
 # Agent tabs a new workspace gets, as "model/effort" specs.
 default_agents = ["sonnet/medium"]
 
+# Built-in models come from the agent CLIs installed here, each with its own
+# effort levels: Claude Code's aliases (opus, sonnet, fable, haiku and any
+# other its --help names) and the models `codex debug models` lists, or
+# corral's packaged list when one can't say. `corral models` lists them.
+# Hide the ones you don't want:
+# hide_models = ["5.6-sol", "terra"]
+
 # How often the TUI polls herdr, and how long to wait for an agent to start.
 refresh_seconds = 3.0
 agent_timeout_ms = 60000
@@ -1093,19 +1170,27 @@ direction = "right"
 percent = 65
 git_only = true
 
+# Control Center, the workspace `corral --fresh` opens: the tabs it gets after
+# its Corral tab, in this order. Each runs a shell `command` or an `agent`
+# (a "model/effort" spec), or is a plain shell with neither. `name` is the
+# tab's label, required unless it runs an agent. `folder` is where it starts,
+# an absolute or ~ path; without it, your home directory. Changes apply at the
+# next `corral --fresh`.
+#
+# [[control_center.tabs]]
+# name = "Monitor"
+# command = "btop"
+#
+# [[control_center.tabs]]
+# agent = "opus/high"
+# folder = "~/Code"
+
 # Upgrading the agent CLIs: `corral harnesses upgrade`, or the settings
 # screen's Harnesses tab. corral upgrades Claude Code and Codex the way each
 # was installed (Homebrew, npm, or its own `update` command); `command`
 # replaces the upgrade command corral works out.
 # [harnesses.claude]
 # command = "claude update"
-
-# Built-in models come from the agent CLIs installed here, each with its own
-# effort levels: Claude Code's aliases (opus, sonnet, fable, haiku and any
-# other its --help names) and the models `codex debug models` lists, or
-# corral's packaged list when one can't say. `corral models` lists them.
-# Hide the ones you don't want:
-# hide_models = ["5.6-sol", "terra"]
 
 # Custom models, added to the built-ins; one with a built-in's key replaces
 # it. `tool` is the herdr agent kind (claude, codex, gemini, opencode, ...).

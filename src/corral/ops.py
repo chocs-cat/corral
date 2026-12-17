@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from corral import labels, tools
-from corral.config import Config, ConfigError, expand_user
+from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, expand_user
 from corral.herdr import Herdr, HerdrError, Snapshot
 from corral.projects import agent_tabs, find_workspace, label_for, match_workspaces, scan
 
@@ -95,10 +95,6 @@ class RevealResult:
     command: list[str] = field(default_factory=list)
     action: str = ""  # opened | would-open | failed
     error: str = ""
-
-
-FRESH_WORKSPACE = "Control Center"  # DEC-26: not "~", so it belongs to no project
-FRESH_TAB = "Corral"
 
 
 @dataclass
@@ -631,21 +627,21 @@ def fresh(
     home = str(Path.home())
     if dry_run:
         report(
-            f"would build '{FRESH_WORKSPACE}' in {home}, tab '{FRESH_TAB}' running {tui_command}"
+            f"would build '{CONTROL_CENTER}' in {home}, tab '{CORRAL_TAB}' running {tui_command}"
         )
     else:
         try:
-            ws, tab, pane = h.create_workspace(home, FRESH_WORKSPACE)
+            ws, tab, pane = h.create_workspace(home, CONTROL_CENTER)
             res.workspace, res.tab = ws, tab
-            h.rename_tab(tab, FRESH_TAB)
+            h.rename_tab(tab, CORRAL_TAB)
             h.pane_run(pane, tui_command)
             h.focus_workspace(ws)
         except HerdrError as e:
             # A partly built workspace is left as it is; nothing old is closed.
             res.action, res.error = "failed", e.message
-            report(f"FAILED to build '{FRESH_WORKSPACE}': {e.message}", error=True)
+            report(f"FAILED to build '{CONTROL_CENTER}': {e.message}", error=True)
             return res
-        report(f"built {ws} '{FRESH_WORKSPACE}' -> {home}")
+        report(f"built {ws} '{CONTROL_CENTER}' -> {home}")
 
     ids = [w.id for w in snap.workspaces] if snap else []
     if ids:

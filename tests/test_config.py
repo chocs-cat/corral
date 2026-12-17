@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import tomllib
 from dataclasses import replace
@@ -519,3 +520,104 @@ def test_reshape_keeps_commands_sizes_and_switches_by_position():
 
     back = config.reshape(PRESET["side"].panes, PRESET["top_two"].panes)
     assert [p.name for p in back if p.focus] == ["bottom_left"]
+
+
+# --- [[control_center.tabs]] (DEC-31) ----------------------------------------
+
+
+def control_tabs(text: str) -> tuple[config.ControlTab, ...]:
+    return config.from_dict(tomllib.loads(text)).control_center.tabs
+
+
+def test_each_kind_of_control_center_tab_loads():
+    tabs = control_tabs("""
+[[control_center.tabs]]
+name = "Logs"
+command = "tail -f x"
+folder = "~/logs"
+color = "red"  # an unknown key is ignored
+
+[[control_center.tabs]]
+agent = "opus/high"
+
+[[control_center.tabs]]
+agent = "opus/high"
+name = "Review"
+command = ""
+
+[[control_center.tabs]]
+name = "Shell"
+folder = "~nosuchuser/x"
+
+[[control_center.tabs]]
+agent = "opus/high"
+""")
+    assert tabs == (
+        config.ControlTab("Logs", command="tail -f x", folder="~/logs"),
+        config.ControlTab(agent="opus/high"),
+        config.ControlTab("Review", agent="opus/high"),
+        config.ControlTab("Shell", folder="~nosuchuser/x"),
+        config.ControlTab(agent="opus/high"),
+    )
+
+
+def test_a_control_center_agent_can_be_a_custom_model():
+    gem = '[[models]]\nkey = "gem"\ntool = "gemini"\ndisplay = "Gemini"\n'
+    assert control_tabs('[[control_center.tabs]]\nagent = "gem"\n' + gem)[0].agent == "gem"
+
+
+@pytest.mark.parametrize("text", ["", "[control_center]\n", "control_center.tabs = []\n"])
+def test_no_control_center_tabs(text):
+    assert control_tabs(text) == ()
+
+
+@pytest.mark.parametrize(
+    ("tabs", "msg"),
+    [
+        ('{ command = "x" }', r"tabs\[0\]: name is required"),
+        ('{ name = " " }', r"tabs\[0\]: name is required"),
+        ('{ name = "a", command = "x", agent = "opus" }', r"\[0\] 'a': set command or agent"),
+        ('{ name = "a" }, { name = "a" }', r"\[1\] 'a': name: .* unique"),
+        ('{ name = "Corral" }', r"\[0\] 'Corral': name: .*taken"),
+        ('{ name = "a", folder = "x/y" }', r"\[0\] 'a': folder: expected an absolute or ~"),
+        ('{ agent = "nope/high" }', r"\[0\]: agent: unknown model 'nope'"),
+        ('{ name = "a", command = 3 }', r"\[0\]\.command: expected str"),
+        ('{ name = "a", folder = true }', r"\[0\]\.folder: expected str"),
+        ("1", r"\[0\]: expected a table"),
+    ],
+)
+def test_bad_control_center_tabs(tabs, msg):
+    with pytest.raises(ConfigError, match=msg):
+        control_tabs(f"control_center.tabs = [{tabs}]")
+
+
+def test_bad_control_center_tables():
+    with pytest.raises(ConfigError, match=r"tabs: expected an array"):
+        control_tabs('control_center.tabs = "x"')
+    with pytest.raises(ConfigError, match="control_center: expected"):
+        control_tabs("control_center = 1")
+
+
+# --- the documented examples (#86) -------------------------------------------
+
+
+def test_the_template_examples_load_when_uncommented():
+    text = re.sub(r"^# (?=\[|[a-z_]+ = )", "", config.DEFAULT_TOML, flags=re.M)
+    cfg = config.from_dict(tomllib.loads(text))
+    assert "third_party" in cfg.prune
+    assert cfg.hide_models == {"5.6-sol", "terra"}
+    assert cfg.utility == config.Utility()
+    assert cfg.control_center.tabs == (
+        config.ControlTab("Monitor", command="btop"),
+        config.ControlTab(agent="opus/high", folder="~/Code"),
+    )
+    assert cfg.harnesses["claude"].command == "claude update"
+    assert cfg.model("gem").efforts == ("default",)
+
+
+def test_the_readme_example_loads():
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    cfg = config.from_dict(tomllib.loads(readme.split("```toml\n")[1].split("```")[0]))
+    assert cfg.hide_models == {"5.6-sol"}
+    assert cfg.utility == config.Utility()
+    assert cfg.model("gem").efforts == ("low", "high")
