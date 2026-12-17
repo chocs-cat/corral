@@ -620,4 +620,18 @@ def test_the_readme_example_loads():
     cfg = config.from_dict(tomllib.loads(readme.split("```toml\n")[1].split("```")[0]))
     assert cfg.hide_models == {"5.6-sol"}
     assert cfg.utility == config.Utility()
+    assert cfg.control_center.tabs == (
+        config.ControlTab("Notes", command="nvim todo.md", folder="~/notes"),
+        config.ControlTab(agent="opus/high"),
+    )
     assert cfg.model("gem").efforts == ("low", "high")
+
+
+def test_the_skills_control_center_example_loads():
+    skill = Path(__file__).parent.parent / "skills" / "corral" / "SKILL.md"
+    text = skill.read_text(encoding="utf-8").split("```toml\n")[1].split("```")[0]
+    assert control_tabs(text) == (
+        config.ControlTab("Monitor", command="btop"),
+        config.ControlTab(agent="opus/high"),
+        config.ControlTab("Notes", folder="~/notes"),
+    )

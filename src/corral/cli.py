@@ -520,7 +520,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--fresh",
         action="store_true",
         help="start over: start herdr if needed, open a Control Center workspace running "
-        "corral, close every other workspace, attach",
+        "corral and the tabs the config lists, close every other workspace, attach",
     )
     p.add_argument(
         "-y",

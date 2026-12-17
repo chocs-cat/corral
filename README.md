@@ -128,8 +128,9 @@ command (`corral --root ~/Work ls`).
 
 `corral --fresh`, run from a plain terminal, starts herdr over. It starts the
 herdr server if it isn't running, builds a `Control Center` workspace in your
-home directory with one `Corral` tab running the TUI, closes every other
-workspace, and attaches to herdr with Control Center focused. When an agent
+home directory with a `Corral` tab running the TUI, followed by any tabs you
+[configure](#control-centers-tabs), closes every other workspace, and
+attaches to herdr with Control Center focused. When an agent
 is working or blocked, it names them and asks before changing anything;
 `--yes` skips the question. With `--json`, or no terminal to ask on, it
 can't ask, so it stops there (exit 1) unless `--yes` is given. `--dry-run` shows what it would do and changes
@@ -213,6 +214,14 @@ direction = "right"
 percent = 65
 git_only = true                     # a plain shell outside a git repo
 
+[[control_center.tabs]]             # a tab `corral --fresh` opens after Corral
+name = "Notes"
+command = "nvim todo.md"
+folder = "~/notes"                  # default: your home directory
+
+[[control_center.tabs]]
+agent = "opus/high"                 # an agent instead of a command
+
 [[models]]                          # a custom model; any herdr agent kind
 key = "gem"
 tool = "gemini"
@@ -249,6 +258,28 @@ commands, sizes and switches by position. A layout from the file that is none
 of the six shows as *Custom*: its commands, sizes and switches are editable
 there, and its shape is changed in the file. Saving keeps the older keys
 while the layout fits them; otherwise it writes `[[utility.panes]]`.
+
+### Control Center's tabs
+
+`[[control_center.tabs]]` lists the tabs `corral --fresh` opens in Control
+Center after its `Corral` tab, in that order. Each is one pane that runs a
+shell `command` or an `agent` (a `model/effort` spec, as in
+`default_agents`), not both; with neither, it's a plain shell. `name` is the
+tab's label: it must be unique, can't be `Corral`, and is required unless the
+tab runs an agent, which is otherwise labelled `Opus•high`. `folder` is where
+the tab starts, an absolute or `~` path; without it, your home directory. An
+entry that breaks these rules is a config error, and corral exits with status
+2.
+
+The list applies at the next `corral --fresh`; a Control Center that's
+already open doesn't change. When a tab can't be opened (its folder is gone,
+its agent doesn't start), corral says so, opens the rest and finishes
+starting over; it exits with status 1 if it doesn't attach to herdr. A
+command whose program isn't installed opens a plain shell.
+
+The list is edited in the file for now. The settings screen doesn't show it;
+saving there keeps it, and refuses to hide, rename or delete a model one of
+its tabs uses.
 
 ### Models
 

@@ -18,6 +18,9 @@ models are the file's [[models]]; one with a built-in's key replaces it, and
 
 [harnesses.<name>] can set the command that upgrades Claude Code (`claude`)
 or Codex (`codex`); corral.harnesses does the upgrading.
+
+[[control_center.tabs]] lists the tabs `corral --fresh` opens after Control
+Center's Corral tab (DEC-31); corral.ops builds them.
 """
 
 from __future__ import annotations

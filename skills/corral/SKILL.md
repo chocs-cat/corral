@@ -98,8 +98,9 @@ live in these workspaces.
 ## Starting fresh
 
 `corral --fresh` is the user's reset button: it closes every workspace and
-leaves one, `Control Center`, with a `Corral` tab running the TUI. Don't run
-it. It refuses inside herdr, and it would close everything, yours included.
+leaves one, `Control Center`, with a `Corral` tab running the TUI and then the
+tabs the config lists (`[[control_center.tabs]]`, under *Configuration*).
+Don't run it. It refuses inside herdr, and it would close everything, yours included.
 When the user wants to start over, tell them to run `corral --fresh` from a
 plain terminal (`--dry-run` first shows what it would close). Control Center
 belongs to no project: `corral ls --json` lists it under `other_workspaces`.
@@ -144,9 +145,9 @@ on macOS too. `corral config init` writes a commented starter file, and
 `corral config show` prints the settings in effect. The root can also come
 from `--root` or `$CORRAL_ROOT`. `scan_depth` sets how deep below each
 top-level folder `ls` looks for nested repos, and `nested_folders = true`
-also lists the plain folders there. People can also change every setting from
-the TUI's settings screen (press `,`), so point a user there rather than
-hand-editing the file for them unless they ask.
+also lists the plain folders there. People can also change every setting but
+Control Center's tabs from the TUI's settings screen (press `,`), so point a
+user there rather than hand-editing the file for them unless they ask.
 
 `[[utility.panes]]` lists the utility tab's panes in the order they're
 built: each has a `name` and a `command` (`""` is a plain shell), and every
@@ -168,6 +169,39 @@ corral would install them;
 `corral tools install [yazi|lazygit]` installs them with Homebrew, pacman or
 go. It installs software on the user's machine (pacman runs under sudo), so
 ask before running it.
+
+`[[control_center.tabs]]` lists the tabs `corral --fresh` opens in Control
+Center after its `Corral` tab, in order. When the user asks for one, edit the
+file:
+
+```toml
+[[control_center.tabs]]        # a command
+name = "Monitor"
+command = "btop"
+
+[[control_center.tabs]]        # an agent, labelled Opus•high
+agent = "opus/high"
+
+[[control_center.tabs]]        # a plain shell in a folder
+name = "Notes"
+folder = "~/notes"
+```
+
+- `command` (a shell command) or `agent` (a `model[/effort]` spec), never
+  both; with neither, the tab is a plain shell. One pane per tab.
+- `name` is the label: unique, not `Corral`, and required unless the tab runs
+  an agent. Unnamed agent tabs of the same spec get `-2`, `-3`.
+- `folder` is an absolute or `~` path, the home directory when absent. It is
+  checked only when the tab is opened, so make sure it exists.
+- Append entries at the end of the file. Above top-level keys such as `root`,
+  they would take those keys in: a key below a table header belongs to it.
+
+Check the edit with `corral config show --json`: a bad entry exits 2 with a
+message naming it, else `control_center` is `{"tabs": [{"name", "command",
+"agent", "folder"}, …]}`, `""` for an unset key. It applies the next time the
+user runs `corral --fresh`, which you don't run; an open Control Center
+doesn't change. A tab that can't be opened then is reported and doesn't stop
+the rest, and a program that isn't installed leaves a plain shell.
 
 `corral harnesses upgrade [claude|codex]` upgrades Claude Code and Codex, each
 the way it was installed (`brew upgrade`, `npm install -g`, or its own
