@@ -595,3 +595,175 @@ def test_a_changed_dotted_harness_command_stays_dotted(tmp_path, monkeypatch):
 
     text = save_text(tmp_path, DOTTED_HARNESS, claude)
     assert text == DOTTED_HARNESS.replace("claude --y", "claude upgrade")
+
+
+# --- [[control_center.tabs]] (DEC-31) ----------------------------------------
+
+Tab = config.ControlTab
+AGENT = '{ agent = "opus/high" }'
+
+CONTROL_FORMS = {
+    "tables": """\
+root = "~/Code"
+
+# for logs
+[[control_center.tabs]]  # first
+name = "Logs"   # its label
+command = "tail -f x"
+
+# for reviews
+[[control_center.tabs]]
+agent = "opus/high"
+color = "red"
+
+# for writing
+[[control_center.tabs]]
+agent = "opus/high"
+# the writer
+
+# the upgrade command
+[harnesses.claude]
+command = "claude update"
+""",
+    "array": f"""\
+[control_center]
+tabs = [
+    # for logs
+    {{ name = "Logs", command = "tail -f x" }},
+    # for reviews
+    {AGENT},  # not {AGENT}
+    # for writing
+    {AGENT},  # the writer
+]
+
+# the upgrade command
+[harnesses.claude]
+command = "claude update"
+""",
+    "inline": f"""\
+control_center = {{ tabs = [{{ name = "Logs", command = "tail -f x" }}, {AGENT}, {AGENT}] }}
+# the upgrade command
+harnesses.claude.command = "claude update"
+scan_depth = 2
+""",
+    "dotted": f"""\
+control_center.tabs = [{{ name = "Logs", command = "tail -f x" }}, {AGENT}, {AGENT}]
+# the upgrade command
+harnesses.claude.command = "claude update"
+scan_depth = 2
+""",
+    "split": """\
+[[control_center.tabs]]
+name = "Logs"
+command = "tail -f x"
+
+# the upgrade command
+[harnesses.claude]
+command = "claude update"
+
+[[control_center.tabs]]
+agent = "opus/high"
+
+[[control_center.tabs]]
+agent = "opus/high"
+""",
+}
+
+TAB_CHANGES = {
+    "added": lambda t: (*t, Tab("New", command='say "hi"', folder="~/x")),
+    "added-unnamed": lambda t: (Tab(agent="opus/high"), *t),
+    "changed": lambda t: (replace(t[0], command="", agent="sonnet"), t[1], t[2]),
+    "folder-set": lambda t: (t[0], t[1], replace(t[2], folder="/srv")),
+    "reordered": lambda t: t[::-1],
+    "reordered-and-changed": lambda t: (replace(t[2], folder="/srv"), t[0], t[1]),
+    "removed": lambda t: (t[0], t[2]),
+    "emptied": lambda t: (),
+}
+
+
+def with_tabs(change):
+    def edit(c: config.Config) -> None:
+        c.control_center = config.ControlCenter(change(c.control_center.tabs))
+
+    return edit
+
+
+@pytest.mark.parametrize("change", TAB_CHANGES.values(), ids=TAB_CHANGES)
+@pytest.mark.parametrize("text", CONTROL_FORMS.values(), ids=CONTROL_FORMS)
+def test_control_center_changes_reload_from_every_form(tmp_path, text, change):
+    out = save_text(tmp_path, text, with_tabs(change))
+    assert "# the upgrade command\n" in out
+    assert ("control_center" in out) == (change is not TAB_CHANGES["emptied"])
+
+
+@pytest.mark.parametrize("text", CONTROL_FORMS.values(), ids=CONTROL_FORMS)
+def test_saving_other_settings_keeps_the_control_center_tabs(tmp_path, text):
+    assert save_text(tmp_path, text, lambda c: None) == text
+
+    def others(c: config.Config) -> None:
+        to_grid(c)
+        c.scan_depth = 5
+        c.hide_models = frozenset({"sol"})
+        c.harnesses["codex"] = config.HarnessSettings("codex --up")
+
+    save_text(tmp_path, text, others)
+
+
+@pytest.mark.parametrize("form", ["tables", "array"])
+def test_control_center_tabs_keep_their_own_comments(tmp_path, form):
+    text = save_text(tmp_path, CONTROL_FORMS[form], with_tabs(lambda t: (t[2], t[0], t[1])))
+    notes = ["# for writing", "# the writer", "# for logs", "# for reviews", "# the upgrade"]
+    assert sorted(notes, key=text.index) == notes
+    assert "\n\n\n" not in text
+
+    # Of two tabs with the same spec, the one removed takes its comments.
+    text = save_text(tmp_path, CONTROL_FORMS[form], with_tabs(lambda t: (t[0], t[2])))
+    assert "# for reviews" not in text
+    assert all(n in text for n in ("# for logs", "# for writing", "# the writer", "# the upgrade"))
+
+
+def test_changing_a_control_center_tab_changes_only_its_lines(tmp_path):
+    text = CONTROL_FORMS["tables"]
+    out = save_text(tmp_path, text, with_tabs(lambda t: (t[0], replace(t[1], folder="/srv"), t[2])))
+    assert out == text.replace('color = "red"\n', 'color = "red"\nfolder = "/srv"\n')
+
+
+def test_saving_twice_from_one_config_matches_the_file_as_it_is_now(tmp_path):
+    f = tmp_path / "c.toml"
+    f.write_text(CONTROL_FORMS["tables"])
+    c = config.load_file(f)
+    logs, review, _ = c.control_center.tabs
+    c.control_center = config.ControlCenter((review, logs))
+    config.save(c, f)
+    c.control_center = config.ControlCenter((logs, replace(review, folder="/srv")))
+    config.save(c, f)
+    text = f.read_text()
+    assert text.index("# for logs") < text.index('"Logs"') < text.index("# for reviews")
+    assert config.load_file(f).control_center == c.control_center
+
+
+@pytest.mark.parametrize("text", [HAND_WRITTEN, 'root = "~/Code"', "", config.DEFAULT_TOML])
+def test_the_first_control_center_tabs_come_under_one_comment(tmp_path, text):
+    f = tmp_path / "c.toml"
+    f.write_text(text)
+    new = Tab("New", command="x")
+    for tabs in ((new,), (Tab(agent="opus"), new), (), (new,)):
+        c = config.load_file(f)
+        c.control_center = config.ControlCenter(tabs)
+        config.save(c, f)
+        assert config.load_file(f).control_center.tabs == tabs
+        assert f.read_text().count(config.TABS_COMMENT) == (1 if tabs else 0)
+    assert f.read_text().startswith(text)
+    assert f.read_text().endswith(
+        config.TABS_COMMENT + '[[control_center.tabs]]\nname = "New"\ncommand = "x"\n'
+    )
+
+
+def test_a_tab_whose_model_is_hidden_is_refused_before_writing(tmp_path):
+    f = tmp_path / "c.toml"
+    f.write_text(CONTROL_FORMS["tables"])
+    c = config.load_file(f)
+    c.hide_models = frozenset({"opus"})
+    with pytest.raises(ConfigError, match=r"control_center\.tabs\[1\]: agent: unknown model"):
+        config.save(c, f)
+    assert f.read_text() == CONTROL_FORMS["tables"]

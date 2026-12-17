@@ -67,6 +67,8 @@ def saved(path: Path) -> dict:
 async def test_save_applies_root_and_utility(app, cfg_path, tmp_path):
     other = tmp_path / "Work"
     (other / "alpha" / ".git").mkdir(parents=True)
+    control = '\n# every morning\n[[control_center.tabs]]\nagent = "opus/high"\n'
+    cfg_path.write_text(cfg_path.read_text() + control)
     async with app.run_test(size=(160, 50)) as pilot:
         s = await open_settings(pilot, app)
         s.query_one("#root", Input).value = str(other)
@@ -84,6 +86,7 @@ async def test_save_applies_root_and_utility(app, cfg_path, tmp_path):
     assert data["root"] == str(other)
     assert data["utility"]["top"] == "htop"
     assert cfg_path.read_text().startswith("# mine\n")
+    assert cfg_path.read_text().endswith(control)  # not on the screen, but kept
 
 
 async def test_nested_folders_switch_rescans_and_saves(app, cfg_path, tmp_path):

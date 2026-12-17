@@ -35,7 +35,7 @@ from pathlib import Path
 
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
-from tomlkit.items import InlineTable, Null, Whitespace
+from tomlkit.items import AoT, Array, InlineTable, Null, Table, Whitespace
 
 EFFORT = "{effort}"
 
@@ -460,17 +460,29 @@ CORRAL_TAB = "Corral"
 class ControlTab:
     """One extra tab of Control Center (DEC-31), "" for a key that isn't set.
     It runs `command` or an `agent` ("model[/effort]"), or is a plain shell
-    with neither. `folder` is as written, checked only when the tab is built."""
+    with neither. `folder` is as written, checked only when the tab is built.
+    `origin` is where the file has it and what it said when loaded, so `save`
+    can tell which entry an edited copy (dataclasses.replace) came from."""
 
     name: str = ""
     command: str = ""
     agent: str = ""
     folder: str = ""
+    origin: tuple[int, ControlTab] | None = field(default=None, compare=False, repr=False)
+
+    def data(self) -> dict[str, str]:
+        return {k: getattr(self, k) for k in TAB_KEYS}
+
+
+TAB_KEYS = ("name", "command", "agent", "folder")
 
 
 @dataclass(frozen=True)
 class ControlCenter:
     tabs: tuple[ControlTab, ...] = ()
+
+    def data(self) -> dict:
+        return {"tabs": [t.data() for t in self.tabs]}
 
 
 @dataclass
@@ -667,9 +679,7 @@ def _panes(value) -> tuple[Pane, ...]:
 
 def _control_tab(t: dict) -> ControlTab:
     """A [[control_center.tabs]] entry's values; blank ones are unset."""
-    name, command, agent, folder = (
-        str(t.get(k, "")) for k in ("name", "command", "agent", "folder")
-    )
+    name, command, agent, folder = (str(t.get(k, "")) for k in TAB_KEYS)
     return ControlTab(name.strip(), command if command.strip() else "", agent.strip(), folder)
 
 
@@ -684,7 +694,7 @@ def _control_center(table: dict, cfg: Config) -> ControlCenter:
         where = f"control_center.tabs[{i}]"
         if not isinstance(t, dict):
             raise ConfigError(f"{where}: expected a table")
-        for key in ("name", "command", "agent", "folder"):
+        for key in TAB_KEYS:
             if key in t:
                 _expect(t, key, str, f"{where}.")
         tab = _control_tab(t)
@@ -705,7 +715,7 @@ def _control_center(table: dict, cfg: Config) -> ControlCenter:
             raise ConfigError(f"{where}: name: another tab has it; expected a unique name")
         if tab.folder and not tab.folder.startswith(("/", "~")):
             raise ConfigError(f"{where}: folder: expected an absolute or ~ path")
-        tabs.append(tab)
+        tabs.append(replace(tab, origin=(i, tab)))
     return ControlCenter(tuple(tabs))
 
 
@@ -825,6 +835,7 @@ def to_data(cfg: Config) -> dict:
         "harnesses": {name: {"command": h.command} for name, h in sorted(cfg.harnesses.items())},
         "models": [_model_data(m) for m in cfg.custom_models],
         "hide_models": sorted(cfg.hide_models),
+        "control_center": cfg.control_center.data(),
     }
     if cfg.prune != DEFAULT_PRUNE:
         if cfg.prune > DEFAULT_PRUNE:
@@ -1047,6 +1058,254 @@ def _put_utility(doc, u: Utility) -> None:
     table["panes"][-1].value.body.extend(trailing)
 
 
+# Above the list the first time `save` adds one to a file.
+TABS_COMMENT = """\
+# Control Center's tabs after Corral, opened by `corral --fresh`. Keys: name,
+# command or agent ("model/effort"), folder (absolute or ~; default: home).
+"""
+# Stands for the list while it is rebuilt: TOML text can't hold a NUL.
+TABS_MARK = "\0control_center.tabs\0"
+# Likewise for the comment above the list's first entry, when it is that entry's.
+FIRST_MARK = "\0above the first\0"
+
+
+def _match_tabs(old: list[ControlTab], new: tuple[ControlTab, ...]) -> list[int | None]:
+    """For each new tab, the index of the file's entry it came from: where it
+    was loaded from, while that entry still says the same, else an entry
+    with the same values, else one with the same name (or unnamed agent)."""
+    out: list[int | None] = [None] * len(new)
+    free = dict(enumerate(old))
+
+    def same_place(tab: ControlTab, i: int) -> bool:
+        return tab.origin is not None and tab.origin[0] == i and tab.origin[1] == old[i]
+
+    def same_name(tab: ControlTab, i: int) -> bool:
+        return (tab.name, tab.name or tab.agent) == (old[i].name, old[i].name or old[i].agent)
+
+    for same in (same_place, lambda tab, i: tab == old[i], same_name):
+        for n, tab in enumerate(new):
+            if out[n] is None and (i := next((i for i in free if same(tab, i)), None)) is not None:
+                out[n] = i
+                del free[i]
+    return out
+
+
+def _put_tab(table, tab: ControlTab) -> None:
+    """Update one entry's keys, leaving out the unset ones; keys that aren't
+    corral's stay."""
+    now = _control_tab({k: _plain(table[k]) for k in TAB_KEYS if k in table})
+    for k, v in tab.data().items():
+        if v == getattr(now, k):
+            continue
+        if v:
+            table[k] = v
+        else:
+            del table[k]
+
+
+def _tab_lines(tab: ControlTab) -> list[str]:
+    return [f"{k} = {tomlkit.item(v).as_string()}" for k, v in tab.data().items() if v]
+
+
+def _cut_trailing(table) -> tuple[str, str]:
+    """Remove the comments and blank lines after a table's last key. Returns
+    the table's own, up to the first blank line, and the rest, which leads
+    into whatever follows the table; with no blank line, all of it does."""
+    body = table.value.body
+    lines: list[str] = []
+    while body and body[-1][0] is None:
+        lines[:0] = body.pop()[1].as_string().splitlines(keepends=True)
+    blank = next((n for n, line in enumerate(lines) if not line.strip()), 0)
+    return "".join(lines[:blank]), "".join(lines[blank:])
+
+
+def _rebuild_tables(
+    tables: list, tabs: tuple[ControlTab, ...], match: list[int | None], ends: dict[int, str]
+) -> str:
+    """The [[control_center.tabs]] text for `tabs`, one blank line apart,
+    each reused entry with its comments, inside it and above it. A comment
+    above the first entry may be about the whole list: it is the entry's own,
+    and FIRST_MARK stands for it, when another entry has one above it too.
+    `ends` has the comments of each run's last entry (by id), already cut
+    from it."""
+    own, above = [], [""]
+    for t in tables:
+        inside, after = (ends[id(t)], "") if id(t) in ends else _cut_trailing(t)
+        own.append(inside)
+        above.append(after.strip("\n") + "\n" if after.strip() else "")
+    if any(above):
+        above[0] = FIRST_MARK
+    entries = []
+    for tab, i in zip(tabs, match, strict=True):
+        if i is None:
+            entries.append("\n".join(["[[control_center.tabs]]", *_tab_lines(tab), ""]))
+            continue
+        t = tables[i]
+        _put_tab(t, tab)
+        head = f"{above[i]}[[control_center.tabs]]{t.trivia.comment_ws}{t.trivia.comment}\n"
+        body = t.value.as_string().rstrip("\n") + "\n"
+        entries.append(head + body + (own[i].rstrip("\n") + "\n" if own[i] else ""))
+    if any(above) and 0 not in match:
+        entries.insert(0, FIRST_MARK)  # its entry is gone, and it goes too
+    return "\n".join(entries)
+
+
+def _rebuild_array(array, tabs: tuple[ControlTab, ...], match: list[int | None]) -> str:
+    """The same for a `tabs = [{…}, …]` array, which stays one: on one line
+    if it was and has no comments, else an entry per line."""
+    text = array.as_string()
+    items = list(array)
+    above: list[list[str]] = [[]]  # comment lines above each entry, then above the "]"
+    beside: list[str] = []  # the comment after each entry on its line
+    pos, end, entry_end = 1, len(text) - 1, 0
+    while pos < end:
+        if text[pos] == "#":
+            stop = text.index("\n", pos)
+            comment = text[pos:stop].rstrip()
+            on_entry_line = beside and not above[-1] and "\n" not in text[entry_end:pos]
+            if on_entry_line:
+                beside[-1] = comment
+            else:
+                above[-1].append(comment)
+            pos = stop
+        elif text[pos] in " \t\r\n,":
+            pos += 1
+        else:
+            pos += len(items[len(beside)].as_string())
+            entry_end = pos
+            beside.append("")
+            above.append([])
+    rows = []
+    for tab, i in zip(tabs, match, strict=True):
+        if i is None:
+            rows.append(([], "{ " + ", ".join(_tab_lines(tab)) + " }", ""))
+        else:
+            _put_tab(items[i], tab)
+            rows.append((above[i], items[i].as_string().strip(), beside[i]))
+    if "\n" not in text:
+        return "[" + ", ".join(entry for _, entry, _ in rows) + "]"
+    lines = []
+    for comments, entry, comment in rows:
+        lines += [*comments, f"{entry}," + (f"  {comment}" if comment else "")]
+    return "\n    ".join(["[", *lines, *above[-1]]) + "\n]"
+
+
+def _put_control_center(doc, data: dict, tabs: tuple[ControlTab, ...]) -> str | None:
+    """Write the Control Center tabs in the file's form (DEC-31): tables or
+    an array, edited in place while the entries and their order stay, else
+    rebuilt around the comments of the entries that remain. `data` is what
+    the file says. Returns None, or the text that replaces TABS_MARK in the
+    dumped document (at its end when the mark isn't there)."""
+    section = data.get("control_center")
+    raw = section.get("tabs") if isinstance(section, dict) else None
+    raw = raw if isinstance(raw, list) and all(isinstance(t, dict) for t in raw) else []
+    old = [_control_tab(t) for t in raw]
+    if old == list(tabs):
+        return None
+    match = _match_tabs(old, tabs)
+    in_place = match == list(range(len(old)))
+
+    # [[control_center.tabs]] can be split by other tables: then it, and
+    # control_center, are in the document more than once.
+    owners = [
+        (n, item)
+        for n, (k, item) in enumerate(doc.body)
+        if k is not None and k.key == "control_center"
+    ]
+    spots = [
+        (n, owner, m, item)
+        for n, owner in owners
+        if isinstance(owner, Table | InlineTable)
+        for m, (k, item) in enumerate(owner.value.body)
+        if k is not None and k.key == "tabs"
+    ]
+    tables = [t for *_, item in spots if isinstance(item, AoT) for t in item.body]
+
+    if tables and in_place:
+        for t, tab in zip(tables, tabs, strict=True):
+            own, rest = _cut_trailing(t)
+            _put_tab(t, tab)
+            t.value.body.append((None, Whitespace(own + rest)))
+        return None
+
+    if tables:
+        # What follows each run of entries leads into the next section, so it
+        # stays where it is; at the file's end, it is the last entry's own.
+        ends: dict[int, str] = {}
+        follows: list[str] = []
+        for n, _, _, aot in spots:
+            last = aot.body[-1]  # ty: ignore[missing-attribute]
+            own, rest = _cut_trailing(last)
+            if rest and not own and n == len(doc.body) - 1 and rest.strip() and rest[0] != "\n":
+                own, rest = rest, ""
+            ends[id(last)] = own
+            follows.append(rest)
+        text = _rebuild_tables(tables, tabs, match, ends)
+        for at, ((n, owner, m, _), rest) in enumerate(zip(spots, follows, strict=True)):
+            mark = Whitespace(("" if at else TABS_MARK) + rest)
+            above = owner.value.body[:m]
+            if not tabs and all(isinstance(i, Whitespace | Null) for _, i in above):
+                doc.body[n] = (None, mark)  # and an empty [control_center] goes too
+            else:
+                owner.value.body[m] = (None, mark)
+        return text
+
+    if not tabs:  # an array, emptied
+        n, owner, m, _ = spots[0]
+        del owner["tabs"]
+        if not any(k is not None for k, _ in owner.value.body):
+            rest = "" if isinstance(owner, InlineTable) else owner.value.as_string()
+            doc.body[n] = (None, Whitespace(rest.lstrip("\n")))
+        return None
+
+    if spots:
+        _, owner, _, array = spots[0]
+        if in_place and isinstance(array, Array):
+            for t, tab in zip(list(array), tabs, strict=True):
+                _put_tab(t, tab)
+            return None
+        array = array if isinstance(array, Array) and old else tomlkit.array()
+        owner["tabs"] = tomlkit.value(_rebuild_array(array, tabs, match))
+        return None
+    if owners and isinstance(owners[0][1], InlineTable):
+        owners[0][1]["tabs"] = tomlkit.value(_rebuild_array(tomlkit.array(), tabs, match))
+        return None
+    return _rebuild_tables([], tabs, match, {})
+
+
+def _place_tabs(text: str, tabs: str) -> str:
+    """The dumped document with the rebuilt tabs where TABS_MARK is, else at
+    the end under a comment naming their keys."""
+    before, mark, after = text.partition(TABS_MARK)
+    if not mark:
+        before = before.rstrip("\n") + "\n\n" if before.strip() else ""
+        return before + ("" if TABS_COMMENT in before else TABS_COMMENT) + tabs
+    if FIRST_MARK in tabs:
+        lines = before.splitlines(keepends=True)
+        n = len(lines)
+        while n and lines[n - 1].lstrip().startswith("#"):
+            n -= 1
+        comment = "".join(lines[n:])
+        about_list = TABS_COMMENT if comment.startswith(TABS_COMMENT) else ""
+        before = "".join(lines[:n]) + about_list
+        gone = tabs.startswith(FIRST_MARK) and not tabs.startswith(FIRST_MARK + "[[")
+        tabs = (
+            tabs.removeprefix(FIRST_MARK).lstrip("\n")
+            if gone
+            else tabs.replace(FIRST_MARK, comment.removeprefix(about_list))
+        )
+    if not tabs:
+        before = before.removesuffix(TABS_COMMENT)
+        if not before or before.endswith("\n\n"):
+            after = after.lstrip("\n")
+        return before + after
+    if tabs.startswith("#") and before and not before.endswith("\n\n"):
+        before += "\n"  # a comment above an entry, not more of what is above the list
+    if after.strip() and not after.startswith("\n"):
+        after = "\n" + after
+    return before + tabs + after
+
+
 def save(cfg: Config, path: Path) -> None:
     """Write cfg to path, keeping the file's comments and layout.
 
@@ -1059,7 +1318,8 @@ def save(cfg: Config, path: Path) -> None:
     try:
         text = path.read_text(encoding="utf-8") if path.is_file() else DEFAULT_TOML
         doc = tomlkit.parse(text)
-    except (OSError, TOMLKitError) as e:
+        in_file = tomllib.loads(text)
+    except (OSError, TOMLKitError, tomllib.TOMLDecodeError) as e:
         raise ConfigError(f"{path}: {e}") from e
     defaults = to_data(Config())
     for key in ("prune", "prune_extra"):
@@ -1076,6 +1336,8 @@ def save(cfg: Config, path: Path) -> None:
                 _put_tables(doc, "models", value, "key", {})
         elif key == "utility":
             _put_utility(doc, cfg.utility)
+        elif key == "control_center":
+            continue  # below: it leaves TABS_MARK in doc
         elif isinstance(value, dict) and isinstance(doc.get(key), dict):
             default = defaults.get(key, {})
             if _dotted(doc, key) and _adds_table(doc[key], value, default):
@@ -1087,11 +1349,21 @@ def save(cfg: Config, path: Path) -> None:
             doc[key] = _new_table(value, defaults.get(key, {}))
         elif _plain(doc.get(key)) != value:
             doc[key] = value
+    new_tabs = _put_control_center(doc, in_file, cfg.control_center.tabs)
+    text = tomlkit.dumps(doc)
+    if new_tabs is not None:
+        text = _place_tabs(text, new_tabs)
+    try:
+        written = to_data(from_dict(tomllib.loads(text)))
+    except (tomllib.TOMLDecodeError, ConfigError) as e:
+        raise ConfigError(f"{path}: not saved, the result wouldn't load: {e}") from e
+    if written != to_data(from_dict(data)):
+        raise ConfigError(f"{path}: not saved, the result wouldn't say the same settings")
     target = path.resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".corral-tmp")
     try:
-        tmp.write_text(tomlkit.dumps(doc), encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8")
         tmp.replace(target)
     except OSError as e:
         tmp.unlink(missing_ok=True)

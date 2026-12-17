@@ -391,7 +391,7 @@ def cmd_config(ctx: Ctx) -> int:
             "refresh_seconds": cfg.refresh_seconds,
             "agent_timeout_ms": cfg.agent_timeout_ms,
             "utility": asdict(cfg.utility),
-            "control_center": asdict(cfg.control_center),
+            "control_center": cfg.control_center.data(),
             "harnesses": {k: asdict(v) for k, v in cfg.harnesses.items()},
             "models": [asdict(m) for m in cfg.models],
             "hide_models": sorted(cfg.hide_models),
