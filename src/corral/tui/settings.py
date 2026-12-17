@@ -1584,6 +1584,9 @@ class SettingsScreen(Screen[Config | None]):
             cfg = self.collect()
             if not cfg.root.is_dir():
                 raise ConfigError(f"project root: {config.tilde(cfg.root)} is not a folder")
+            # Favorites aren't edited here: keep the file's as they are now,
+            # so a `corral favorite` or a TUI key since opening survives (#101).
+            cfg.favorites = config.load_file(self.path).favorites
             config.save(cfg, self.path)
             saved = config.load_file(self.path)
         except ConfigError as e:

@@ -962,3 +962,61 @@ def favorite(
         else:
             report(f"{r.action} {name}")
     return res
+
+
+def move_favorite(
+    cfg: Config,
+    project: str,
+    step: int,
+    *,
+    path: Path | None = None,
+    tree: Tree | None = None,
+) -> FavoritesResult:
+    """Move the favorite `project` (a label in the scan) one place up
+    (`step` -1) or down (+1) among the favorites shown, saving the list the
+    way `favorite` does (DEC-32, DEC-6): the file is re-read and only
+    `favorites` changes; entries that match no project keep their places.
+    The one result's action is `moved`, `unchanged` (already at that end:
+    nothing is written) or `failed` (not a favorite, or the file can't be
+    read or written: the list is unchanged). No herdr."""
+    path = path or cfg.path or config.config_path()
+    tree = tree or scan(cfg)
+    res = FavoritesResult()
+    r = FavoriteResult(project, project=project if project in tree.nodes else "")
+    res.results.append(r)
+    try:
+        file_cfg = config.load_file(path)
+    except ConfigError as e:
+        res.favorites = list(cfg.favorites)
+        r.action, r.error = "failed", str(e)
+        return res
+    entries = list(file_cfg.favorites)
+    res.favorites = entries
+    # Each entry's project, None for one that isn't shown (no match, or a
+    # repeat of an earlier entry's).
+    by_path = _by_path(tree)
+    shown: list[str | None] = []
+    for e in entries:
+        rel = by_path.get(real) if (real := _real(e)) is not None else None
+        shown.append(rel if rel is not None and rel not in shown else None)
+    if project not in shown:
+        r.action, r.error = "failed", "not a favorite"
+        return res
+    i = shown.index(project)
+    j = i + step
+    while 0 <= j < len(shown) and shown[j] is None:
+        j += step
+    if not 0 <= j < len(shown):
+        r.action = "unchanged"
+        return res
+    moved = list(entries)
+    moved[i], moved[j] = moved[j], moved[i]
+    file_cfg.favorites = tuple(moved)
+    try:
+        config.save(file_cfg, path)
+    except ConfigError as e:
+        r.action, r.error = "failed", str(e)
+        return res
+    res.favorites = moved
+    r.action = "moved"
+    return res

@@ -797,3 +797,16 @@ async def test_the_screen_shows_names_literally_and_lists_what_it_cant_draw(
         await show_tab(pilot, s, "tab-utility")
         listed = str(s.query_one("#util-diagram").render())
         assert listed == "\n".join(f"p{i}: shell" for i in range(6))
+
+
+async def test_saving_keeps_favorites_added_while_the_screen_was_open(app, cfg_path, root):
+    async with app.run_test(size=(160, 50)) as pilot:
+        s = await open_settings(pilot, app)
+        assert ops.favorite(app.cfg, ["courses"], path=cfg_path).ok  # from another shell
+        s.query_one("#scan-depth", Input).value = "2"
+        await pilot.press("ctrl+s")
+        await settle(pilot, app)
+        assert not isinstance(app.screen, SettingsScreen)
+        assert app.cfg.favorites == (str(root / "courses"),)
+    assert saved(cfg_path)["favorites"] == [str(root / "courses")]
+    assert saved(cfg_path)["scan_depth"] == 2

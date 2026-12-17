@@ -146,3 +146,68 @@ def test_an_unwritable_file_changes_nothing(cfg, cfg_file, root):
     assert res.results[0].error
     assert res.favorites == []
     assert cfg_file.read_text() == before
+
+
+def move(cfg, f, project, step):
+    res = ops.move_favorite(cfg, project, step, path=f)
+    return res, res.results[0].action
+
+
+def test_moving_a_favorite_up_and_down_among_those_shown(cfg, cfg_file, root):
+    gone = str(root / "gone")  # matches no project: keeps its place
+    write(cfg_file, cfg, [str(root / "courses"), gone, str(root / "shop"), "~"])
+    res, action = move(cfg, cfg_file, "shop", -1)
+    assert action == "moved"
+    want = [str(root / "shop"), gone, str(root / "courses"), "~"]
+    assert res.favorites == want
+    assert config.load_file(cfg_file).favorites == tuple(want)
+    _, action = move(cfg, cfg_file, "courses", 1)
+    assert action == "moved"
+    assert config.load_file(cfg_file).favorites == (
+        str(root / "shop"),
+        gone,
+        "~",
+        str(root / "courses"),
+    )
+
+
+def test_at_an_end_or_not_a_favorite_nothing_is_written(cfg, cfg_file, root):
+    write(cfg_file, cfg, [str(root / "courses"), str(root / "shop"), str(root / "gone")])
+    before = cfg_file.read_text()
+    assert move(cfg, cfg_file, "courses", -1)[1] == "unchanged"
+    assert move(cfg, cfg_file, "shop", 1)[1] == "unchanged"  # past it only the unmatched entry
+    res, action = move(cfg, cfg_file, "MCPs", 1)
+    assert (action, res.results[0].error) == ("failed", "not a favorite")
+    assert cfg_file.read_text() == before
+
+
+def test_moving_keeps_a_root_override_out_of_the_file(cfg, cfg_file, root):
+    cfg_file.write_text(f'root = "~/Elsewhere"  # mine\nfavorites = ["{root / "courses"}", "~"]\n')
+    session = config.load(cfg_file, root=str(root))
+    _res, action = move(session, cfg_file, "~", -1)
+    assert action == "moved"
+    assert (
+        cfg_file.read_text()
+        == f'root = "~/Elsewhere"  # mine\nfavorites = ["~", "{root / "courses"}"]\n'
+    )
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+def test_moving_in_an_unwritable_or_broken_file_changes_nothing(cfg, cfg_file, root):
+    entries = [str(root / "courses"), str(root / "shop")]
+    write(cfg_file, cfg, entries)
+    before = cfg_file.read_text()
+    cfg_file.parent.chmod(0o500)
+    try:
+        res, action = move(cfg, cfg_file, "shop", -1)
+    finally:
+        cfg_file.parent.chmod(0o700)
+    assert action == "failed"
+    assert res.results[0].error
+    assert res.favorites == entries
+    assert cfg_file.read_text() == before
+    cfg_file.write_text("favorites = [\n")
+    res, action = move(replace(cfg, favorites=tuple(entries)), cfg_file, "shop", -1)
+    assert action == "failed"
+    assert str(cfg_file) in res.results[0].error
+    assert res.favorites == entries
