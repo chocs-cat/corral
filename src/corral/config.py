@@ -21,6 +21,10 @@ or Codex (`codex`); corral.harnesses does the upgrading.
 
 [[control_center.tabs]] lists the tabs `corral --fresh` opens after Control
 Center's Corral tab (DEC-31); corral.ops builds them.
+
+`favorites` lists favorite projects as absolute or ~ paths, kept as written
+(DEC-32); corral.ops matches them against the scanned projects and changes
+the list.
 """
 
 from __future__ import annotations
@@ -504,6 +508,7 @@ class Config:
     builtin_models: tuple[ModelSpec, ...] = field(default_factory=lambda: builtin_models())
     custom_models: tuple[ModelSpec, ...] = ()  # the file's [[models]]
     hide_models: frozenset[str] = frozenset()  # built-ins not offered
+    favorites: tuple[str, ...] = ()  # absolute or ~ paths, as written (DEC-32)
     path: Path | None = None  # file it was loaded from, if any
 
     @property
@@ -809,7 +814,25 @@ def from_dict(data: dict) -> Config:
         cfg.model(spec.partition("/")[0])  # fail early on a bad default
     if "control_center" in data:
         cfg.control_center = _control_center(_expect(data, "control_center", dict), cfg)
+    if "favorites" in data:
+        cfg.favorites = _favorites(_expect(data, "favorites", list))
     return cfg
+
+
+def is_favorite_entry(entry: str) -> bool:
+    """Whether a favorites entry is an absolute or ~ path (DEC-32)."""
+    return entry.startswith("~") or Path(entry).is_absolute()
+
+
+def _favorites(entries: list) -> tuple[str, ...]:
+    """The favorites list as written: absolute or ~ paths (DEC-32). An entry
+    that matches no project is fine; corral.ops ignores it."""
+    for i, e in enumerate(entries):
+        if not isinstance(e, str):
+            raise ConfigError(f"favorites[{i}]: expected a path as text, got {e!r}")
+        if not is_favorite_entry(e):
+            raise ConfigError(f"favorites[{i}]: {e!r} is relative; use an absolute or ~ path")
+    return tuple(entries)
 
 
 # --- writing -----------------------------------------------------------------
@@ -850,6 +873,7 @@ def to_data(cfg: Config) -> dict:
         "models": [_model_data(m) for m in cfg.custom_models],
         "hide_models": sorted(cfg.hide_models),
         "control_center": cfg.control_center.data(),
+        "favorites": list(cfg.favorites),
     }
     if cfg.prune != DEFAULT_PRUNE:
         if cfg.prune > DEFAULT_PRUNE:
@@ -1418,6 +1442,12 @@ default_agents = ["sonnet/medium"]
 # How often the TUI polls herdr, and how long to wait for an agent to start.
 refresh_seconds = 3.0
 agent_timeout_ms = 60000
+
+# Favorite projects, in the order they are shown: absolute or ~ paths of
+# folders corral lists (a project, a nested one, a parent folder or ~).
+# `corral ls` marks them; `corral favorite DIR` adds one and
+# `corral favorite --remove DIR` removes it.
+# favorites = ["~/Code/shop/api", "~/notes"]
 
 # The utility tab, the first tab of every workspace: its panes, in the order
 # they are built. The first pane is the tab's own; each later one splits an

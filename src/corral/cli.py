@@ -395,6 +395,7 @@ def cmd_config(ctx: Ctx) -> int:
             "harnesses": {k: asdict(v) for k, v in cfg.harnesses.items()},
             "models": [asdict(m) for m in cfg.models],
             "hide_models": sorted(cfg.hide_models),
+            "favorites": list(cfg.favorites),
         }
         print(json.dumps(shown, indent=2, ensure_ascii=False))
     return EXIT_OK

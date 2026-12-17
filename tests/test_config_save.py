@@ -767,3 +767,82 @@ def test_a_tab_whose_model_is_hidden_is_refused_before_writing(tmp_path):
     with pytest.raises(ConfigError, match=r"control_center\.tabs\[1\]: agent: unknown model"):
         config.save(c, f)
     assert f.read_text() == CONTROL_FORMS["tables"]
+
+
+# --- favorites (DEC-32) --------------------------------------------------------
+
+FAVORITE_FORMS = {
+    "standard": """\
+# mine
+root = "~/Code"
+favorites = ["~/Code/shop/api", "/srv/notes"]  # top first
+
+[utility]
+top = "nnn"
+""",
+    "inline": """\
+root = "~/Code"
+favorites = ["~/Code/shop/api", "/srv/notes"]
+utility = { top = "nnn" }
+""",
+    "dotted": """\
+root = "~/Code"
+favorites = ["~/Code/shop/api", "/srv/notes"]
+utility.top = "nnn"
+""",
+    "tables-last": """\
+favorites = ["~/Code/shop/api", "/srv/notes"]
+
+[[control_center.tabs]]
+name = "Logs"
+command = "tail -f x"
+""",
+}
+FAVORITE_CHANGES = {
+    "added": ("~/Code/shop/api", "/srv/notes", "~"),
+    "removed": ("/srv/notes",),
+    "reordered": ("/srv/notes", "~/Code/shop/api"),
+    "emptied": (),
+}
+
+
+@pytest.mark.parametrize("new", FAVORITE_CHANGES.values(), ids=FAVORITE_CHANGES)
+@pytest.mark.parametrize("text", FAVORITE_FORMS.values(), ids=FAVORITE_FORMS)
+def test_favorites_changes_reload_from_every_form(tmp_path, text, new):
+    f = tmp_path / "c.toml"
+    f.write_text(text)
+    c = config.load_file(f)
+    c.favorites = new
+    config.save(c, f)
+    out = f.read_text()
+    again = config.load_file(f)
+    assert again.favorites == new
+    assert config.to_data(again) == config.to_data(c)
+    other = [line for line in text.splitlines() if not line.startswith("favorites")]
+    assert [line for line in out.splitlines() if not line.startswith("favorites")] == other
+
+
+@pytest.mark.parametrize("text", FAVORITE_FORMS.values(), ids=FAVORITE_FORMS)
+def test_favorites_saved_unchanged_stay_byte_identical(tmp_path, text):
+    f = tmp_path / "c.toml"
+    f.write_text(text.replace('"/srv/notes"]', '"/srv/notes", "~/Code/shop/api"]'))  # a repeat
+    before = f.read_text()
+    config.save(config.load_file(f), f)
+    assert f.read_text() == before
+
+
+@pytest.mark.parametrize("text", [HAND_WRITTEN, 'root = "~/Code"\n', ""])
+def test_a_first_favorite_is_a_top_level_key(tmp_path, text):
+    f = tmp_path / "c.toml"
+    f.write_text(text)
+    c = config.load_file(f)
+    config.save(c, f)
+    assert f.read_text() == text  # no favorites: saves as before
+    c.favorites = ("~/Code/shop/api",)
+    config.save(c, f)
+    out = f.read_text()
+    assert 'favorites = ["~/Code/shop/api"]' in out
+    assert config.load_file(f).favorites == ("~/Code/shop/api",)
+    if "[" in text:
+        assert out.index("favorites") < out.index("[utility]")
+    assert out.replace('favorites = ["~/Code/shop/api"]\n', "") == text

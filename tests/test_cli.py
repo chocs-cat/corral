@@ -517,3 +517,30 @@ def test_help_mentions_fresh(run, capsys):
     assert e.value.code == 0
     out = capsys.readouterr().out
     assert all(flag in out for flag in ("--fresh", "--yes", "--dry-run"))
+
+
+@pytest.mark.parametrize(
+    ("value", "says"),
+    [
+        ('["shop/api"]', "favorites[0]: 'shop/api' is relative"),
+        ('["~/x", 3]', "favorites[1]: expected a path as text"),
+        ('""', "favorites: expected list"),
+    ],
+)
+def test_a_bad_favorites_entry_is_a_config_error(run, tmp_path, capsys, value, says):
+    cfg = tmp_path / "c.toml"
+    cfg.write_text(f"favorites = {value}\n")
+    assert run("--config", str(cfg), "config", "show", "--json") == cli.EXIT_USAGE
+    assert says in capsys.readouterr().err
+
+
+def test_config_show_prints_favorites_as_written(run, tmp_path, capsys):
+    cfg = tmp_path / "c.toml"
+    cfg.write_text('favorites = ["~/b", "/nowhere/a", "~/b", "~nosuchuser/x"]\n')
+    assert run("--config", str(cfg), "config", "show", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["favorites"] == [
+        "~/b",
+        "/nowhere/a",
+        "~/b",
+        "~nosuchuser/x",
+    ]

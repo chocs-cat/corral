@@ -613,6 +613,7 @@ def test_the_template_examples_load_when_uncommented():
     )
     assert cfg.harnesses["claude"].command == "claude update"
     assert cfg.model("gem").efforts == ("default",)
+    assert cfg.favorites == ("~/Code/shop/api", "~/notes")
 
 
 def test_the_readme_example_loads():
