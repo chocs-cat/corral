@@ -1446,7 +1446,8 @@ agent_timeout_ms = 60000
 # Favorite projects, in the order they are shown: absolute or ~ paths of
 # folders corral lists (a project, a nested one, a parent folder or ~).
 # `corral ls` marks them; `corral favorite DIR` adds one and
-# `corral favorite --remove DIR` removes it.
+# `corral favorite --remove DIR` removes it. The TUI lists them first:
+# `f` adds or removes one there, and `K` / `J` reorder them.
 # favorites = ["~/Code/shop/api", "~/notes"]
 
 # The utility tab, the first tab of every workspace: its panes, in the order

@@ -160,6 +160,12 @@ error}`, with `action` `added`, `removed`, `unchanged` (already so) or
 file can't be read or written, the targets that would have changed fail and
 the file is left alone. Mark favorites only when the user asks.
 
+The TUI shows favorites in a section of their own above the other projects,
+in the list's order. The CLI has no command to reorder them: the user does
+that in the TUI (`K` / `J` on a favorite) or in the config file. The TUI also
+marks and unmarks them with `f`, and picks up `corral favorite` changes on
+its next refresh.
+
 ## Configuration
 
 `corral config path` prints the file location: `$CORRAL_CONFIG`, else

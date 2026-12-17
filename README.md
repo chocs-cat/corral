@@ -166,7 +166,18 @@ shown, so they follow your config to other machines. Each is an absolute or
 `~` path; one that matches no project here (not cloned, under another root)
 is ignored, and `corral favorite --remove` takes its path to clean it up.
 Changing them rewrites only that list in the file, never a `--root` you gave
-for the session. Reorder them by editing the file.
+for the session.
+
+In the TUI, favorites have their own section at the top of the list, marked
+`★`, in the list's order and under their full labels (`shop/api`). Each
+project shows once: a favorite leaves its usual place, and a favorite parent
+folder brings its tree, less any folder in it that is a favorite itself. An
+open workspace doesn't move a favorite. Press `f` to make the selected project
+a favorite or stop it being one, and `K` / `J` (or shift+↑ / shift+↓) to move
+a favorite up or down; the order is saved to the file, so `corral ls
+--favorites` and your next session agree. A refresh (`g`) picks up changes
+made with `corral favorite` or an editor. The CLI doesn't reorder: use the
+TUI or edit the file.
 
 ### TUI keys
 
@@ -178,6 +189,8 @@ for the session. Reorder them by editing the file.
 | `s` | stop running agents (pick them) |
 | `x` | close the workspace: shows what goes with it, runs on `y` |
 | `r` | reveal: open the folder in Finder (xdg-open on Linux), with or without a workspace |
+| `f` | make the project a favorite, or stop it being one |
+| `K` `J` (shift+↑ ↓) | move a favorite up or down in the favorites section |
 | `→` `←` space | unfold / fold / toggle the tree |
 | `/` `g` `q` | filter, refresh, quit |
 | `U` | upgrades: Claude Code's and Codex's versions, and upgrading them |
