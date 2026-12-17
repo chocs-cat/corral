@@ -8,6 +8,7 @@
     corral close WS... ...      close whole workspaces
     corral reveal [TARGET]      open a folder in the file manager
     corral ls ...               projects, their workspaces and agents
+    corral favorite [--remove] TARGET...   mark or unmark favorite projects
     corral models               the models and their effort levels
     corral tools [install]      the utility tab's programs; install yazi/lazygit
     corral harnesses [upgrade]  Claude Code and Codex: versions; upgrade them
@@ -166,10 +167,11 @@ def cmd_ls(ctx: Ctx) -> int:
 
     paired = projects.match_workspaces(tree, snap) if snap else {}
     matched = {w.id for w in paired.values()}
+    favorites = set(ops.favorite_projects(cfg, tree))  # DEC-32
     rows: list[dict[str, Any]] = []
     for rel, p in tree.nodes.items():
         ws = paired.get(rel)
-        if a.open and not ws:
+        if (a.open and not ws) or (a.favorites and rel not in favorites):
             continue
         entry = {
             "project": rel,
@@ -177,6 +179,7 @@ def cmd_ls(ctx: Ctx) -> int:
             "depth": p.depth,
             "is_repo": p.is_repo,
             "branch": p.branch,
+            "favorite": rel in favorites,
             "workspace": None,
         }
         if ws and snap:
@@ -221,20 +224,35 @@ def cmd_ls(ctx: Ctx) -> int:
 
     if not herdr_ok:
         print("(herdr not reachable -- workspace columns empty)", file=sys.stderr)
+    mark = " ★"  # a favorite (DEC-32)
     width = max(
-        (len("  " * r["depth"] + r["project"].rsplit("/", 1)[-1]) for r in rows), default=10
+        (
+            len("  " * r["depth"] + r["project"].rsplit("/", 1)[-1] + mark * r["favorite"])
+            for r in rows
+        ),
+        default=10,
     )
     for r in rows:
         name = "  " * r["depth"] + r["project"].rsplit("/", 1)[-1] + ("" if r["is_repo"] else "/")
+        name += mark * r["favorite"]
         w = r["workspace"]
         ws = f"{w['id']:<5}" if w else "-    "
         agents = "  ".join(
             f"{labels.short(t['label'])}:{t['status']}" for t in (w["agents"] if w else [])
         )
         print(f"{name:<{width + 1}}  {ws}  {r['branch'][:20]:<20}  {agents}".rstrip())
-    if others and not a.open:
+    if others and not (a.open or a.favorites):
         print("\nother workspaces: " + ", ".join(f"{o['id']} '{o['label']}'" for o in others))
     return EXIT_OK
+
+
+def cmd_favorite(ctx: Ctx) -> int:
+    a = ctx.args
+    # No need_herdr: favorites are config, not workspaces (DEC-32).
+    path = Path(a.config).expanduser() if a.config else config.config_path()
+    res = ops.favorite(ctx.cfg, a.target, remove=a.remove, path=path, report=ctx.report)
+    ctx.emit(res)
+    return EXIT_OK if res.ok else EXIT_FAILED
 
 
 def cmd_models(ctx: Ctx) -> int:
@@ -625,9 +643,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rv.set_defaults(func=cmd_reveal)
 
-    ls = sub.add_parser("ls", parents=[common], help="projects, workspaces and agents")
+    ls = sub.add_parser(
+        "ls",
+        parents=[common],
+        help="projects, workspaces and agents",
+        description="List the projects under the root, in order, with their workspaces "
+        "and agents; favorites are marked ★. Works without herdr running.",
+    )
     ls.add_argument("--open", action="store_true", help="only projects with a workspace")
+    ls.add_argument("--favorites", action="store_true", help="only favorite projects")
     ls.set_defaults(func=cmd_ls)
+
+    fv = sub.add_parser(
+        "favorite",
+        parents=[common],
+        help="mark or unmark favorite projects",
+        description="Add projects to the config's `favorites` list, last, or with --remove "
+        "take them off it. TARGET is a project label as `ls` lists it, else a directory "
+        "(~ expanded, relative to the current directory); --remove also takes the path of "
+        "an entry that matches no project. Only `favorites` in the config file changes. "
+        "Works without herdr running.",
+    )
+    fv.add_argument("target", nargs="+")
+    fv.add_argument("--remove", action="store_true", help="unmark them instead")
+    fv.set_defaults(func=cmd_favorite)
 
     md = sub.add_parser("models", parents=[common], help="list the models and their effort levels")
     md.set_defaults(func=cmd_models)
