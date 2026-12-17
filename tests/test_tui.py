@@ -1,6 +1,6 @@
 """Drive the TUI headlessly against the fake herdr."""
 
-from textual.widgets import DataTable, RichLog
+from textual.widgets import DataTable, Input, RichLog
 from textual.widgets._header import HeaderTitle
 
 from corral import ops
@@ -221,3 +221,35 @@ async def test_reveal_does_nothing_behind_another_screen(mac, herdr, cfg, opener
         await pilot.pause(0.3)
         assert len(app.screen_stack) > 1
         assert not app.check_action("reveal", ())
+
+
+async def test_favorites_have_a_section_and_each_project_shows_once(herdr, cfg, root):
+    # a nested, a top-level, a parent holding a favorite, and ~ (DEC-32)
+    cfg.favorites = (str(root / "shop" / "api"), str(root / "courses"), str(root / "shop"), "~")
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        favs = ["shop/api", "courses", "shop", "~"]
+        assert rows(app) == [*favs, "Archive", "cSolveWordle", "MCPs", "scratch"]
+        table = app.query_one("#projects", DataTable)
+        assert table.get_cell("shop/api", "project").plain == "★   shop/api"
+        assert table.get_cell("cSolveWordle", "project").plain == "    cSolveWordle"
+        assert table.get_cell("shop", "project").plain.endswith("shop · 1 repo")
+        app.move_to("shop")
+        await pilot.press("right")  # unfolds without the favorite inside
+        assert rows(app)[:5] == [*favs[:3], "shop/web-app", "~"]
+        await pilot.press("left")
+        assert rows(app)[:4] == favs
+        app.query_one("#filter", Input).value = "o"  # matches in both sections
+        await pilot.pause()
+        assert rows(app) == [*favs[:3], "shop/web-app", "cSolveWordle"]
+        app.action_clear_filter()
+        app.move_to("shop/api")
+        await pilot.press("o")  # actions work on a favorite row
+        await settle(pilot, app)
+        assert [w["label"] for w in herdr.ws.values()] == ["shop/api"]
+        app.move_to("scratch")
+        await pilot.press("o")
+        await settle(pilot, app)
+        # open workspaces don't move favorites; scratch sorts first below them
+        assert rows(app) == [*favs, "scratch", "Archive", "cSolveWordle", "MCPs"]

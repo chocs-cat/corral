@@ -151,6 +151,7 @@ class CorralApp(App):
         self.config_path = config_path or cfg.path or config.config_path()
         self.root_override = root_override
         self.ptree = Tree(cfg.root, {}, [])
+        self.favs: list[str] = []  # the favorites shown, in the list's order (DEC-32)
         self.state: dict[str, NodeState] = {}
         self.expanded: set[str] = set()
         self.auto_expanded: set[str] = set()  # unfolded once for an open workspace
@@ -252,6 +253,7 @@ class CorralApp(App):
         self.cfg = saved
         self.sub_title = config.tilde(saved.root)
         self.ptree = Tree(saved.root, {}, [])
+        self.favs = []
         self.state = {}
         self.expanded.clear()
         self.auto_expanded.clear()
@@ -272,7 +274,9 @@ class CorralApp(App):
 
     @work(exclusive=True, group="scan")
     async def action_rescan(self) -> None:
-        self.ptree = await asyncio.to_thread(projects.scan, self.cfg)
+        tree = await asyncio.to_thread(projects.scan, self.cfg)
+        self.favs = await asyncio.to_thread(ops.favorite_projects, self.cfg, tree)
+        self.ptree = tree
         self.scanned = True
         await self._refresh_herdr()
 
@@ -295,7 +299,7 @@ class CorralApp(App):
         self.state = state
         # Unfold down to each open workspace -- once, so a manual fold sticks.
         for rel in state:
-            for a in tree.ancestors(rel):
+            for a in self.shown_ancestors(rel):
                 if a not in self.auto_expanded:
                     self.auto_expanded.add(a)
                     self.expanded.add(a)
@@ -307,20 +311,47 @@ class CorralApp(App):
 
     # tree
 
+    # Favorites (DEC-32) have a section of their own above the normal list:
+    # each is a row there and leaves its usual place, so a project is shown
+    # once. The helpers below see the tree as shown: a favorite's subtree
+    # hangs under it, not under its parent.
+
+    def shown_children(self, rel: str) -> list[str]:
+        return [c for c in self.node(rel).children if c not in self.favs]
+
+    def shown_parent(self, rel: str) -> str:
+        return "" if rel in self.favs else self.node(rel).parent
+
+    def shown_ancestors(self, rel: str) -> list[str]:
+        """The rows above `rel` in its tree, nearest first, up to its top row."""
+        out, a = [], self.shown_parent(rel)
+        while a:
+            out.append(a)
+            a = self.shown_parent(a)
+        return out
+
+    def shown_descendants(self, rel: str) -> list[str]:
+        out, stack = [], self.shown_children(rel)
+        while stack:
+            c = stack.pop()
+            out.append(c)
+            stack.extend(self.shown_children(c))
+        return out
+
     def subtree_open(self, rel: str) -> int:
         own = 1 if self.st(rel).ws else 0
-        return own + sum(self.subtree_open(c) for c in self.node(rel).children)
+        return own + sum(self.subtree_open(c) for c in self.shown_children(rel))
 
     def below(self, p: Project) -> str:
         """What a folded node holds: its repos, or with none (plain nested
-        folders, DEC-24) its folders."""
-        if p.repos_below:
-            return f"{p.repos_below} repo{'s' if p.repos_below != 1 else ''}"
-        n = len(self.ptree.descendants(p.rel))
-        return f"{n} folder{'s' if n != 1 else ''}"
+        folders, DEC-24) its folders; a favorite inside counts in its own row."""
+        kids = self.shown_descendants(p.rel)
+        if repos := sum(1 for c in kids if self.node(c).is_repo):
+            return f"{repos} repo{'s' if repos != 1 else ''}"
+        return f"{len(kids)} folder{'s' if len(kids) != 1 else ''}"
 
     def visible_set(self) -> set[str] | None:
-        """With a filter: matches, their ancestors and their subtrees."""
+        """With a filter: matches, the rows above them and their subtrees."""
         needle = self.filter_text.lower()
         if not needle:
             return None
@@ -328,30 +359,30 @@ class CorralApp(App):
         for rel in self.ptree.nodes:
             if needle in rel.lower():
                 keep.add(rel)
-                keep.update(self.ptree.ancestors(rel))
-                keep.update(self.ptree.descendants(rel))
+                keep.update(self.shown_ancestors(rel))
+                keep.update(self.shown_descendants(rel))
         return keep
 
     def rows(self) -> list[tuple[Project, str]]:
         keep = self.visible_set()
-        tops = [t for t in self.ptree.tops if keep is None or t in keep]
-        # ~ first, then projects with open workspaces
+        favs = [f for f in self.favs if keep is None or f in keep]
+        tops = [t for t in self.ptree.tops if t not in self.favs and (keep is None or t in keep)]
+        # ~ first, then projects with open workspaces; favorites keep their order
         tops.sort(key=lambda t: (not self.node(t).is_home, not self.subtree_open(t), t.lower()))
         out: list[tuple[Project, str]] = []
 
-        def walk(rel: str, guides: str, last: bool) -> None:
-            p = self.node(rel)
-            prefix = "" if p.depth == 0 else guides + ("└─ " if last else "├─ ")
-            out.append((p, prefix))
+        def walk(rel: str, guides: str, last: bool, top: bool) -> None:
+            prefix = "" if top else guides + ("└─ " if last else "├─ ")
+            out.append((self.node(rel), prefix))
             if keep is None and rel not in self.expanded:
                 return
-            kids = [c for c in p.children if keep is None or c in keep]
-            below = "" if p.depth == 0 else guides + ("   " if last else "│  ")
+            kids = [c for c in self.shown_children(rel) if keep is None or c in keep]
+            below = "" if top else guides + ("   " if last else "│  ")
             for i, c in enumerate(kids):
-                walk(c, below, i == len(kids) - 1)
+                walk(c, below, i == len(kids) - 1, False)
 
-        for t in tops:
-            walk(t, "", True)
+        for t in favs + tops:
+            walk(t, "", True, True)
         return out
 
     def render_table(self) -> None:
@@ -368,14 +399,20 @@ class CorralApp(App):
             else:
                 dot = Text("○", style="dim")
 
-            name = Text(prefix, style="dim")
-            folded = bool(p.children) and not (filtering or p.rel in self.expanded)
-            if p.children:
+            fav = p.rel in self.favs
+            # with favorites, a gutter for their star; without, the list as before
+            name = Text(("★ " if fav else "  ") if self.favs else "", style="yellow")
+            name.append(prefix, style="dim")
+            has_kids = bool(self.shown_children(p.rel))
+            folded = has_kids and not (filtering or p.rel in self.expanded)
+            if has_kids:
                 name.append("▸ " if folded else "▾ ", style="dim")
-            elif p.depth == 0:
+            elif not prefix:
                 name.append("  ")
             style = "bold" if s.ws else ("" if p.is_repo else "italic")
-            name.append(p.name + ("" if p.is_repo or p.is_home else "/"), style=style)
+            # a favorite goes by its full label: it may be nested (DEC-32)
+            label = p.rel if fav else p.name
+            name.append(label + ("" if p.is_repo or p.is_home else "/"), style=style)
             if folded:
                 name.append(f" · {self.below(p)}", style="dim")
                 n_open = self.subtree_open(p.rel) - (1 if s.ws else 0)
@@ -423,10 +460,11 @@ class CorralApp(App):
 
     def expand_current(self) -> None:
         p = self.current()
-        if not p or not p.children:
+        kids = self.shown_children(p.rel) if p else []
+        if not p or not kids:
             return
         if self.filter_text or p.rel in self.expanded:
-            self.move_to(p.children[0])
+            self.move_to(kids[0])
         else:
             self.expanded.add(p.rel)
             self.render_table()
@@ -435,15 +473,15 @@ class CorralApp(App):
         p = self.current()
         if not p:
             return
-        if p.children and p.rel in self.expanded and not self.filter_text:
+        if self.shown_children(p.rel) and p.rel in self.expanded and not self.filter_text:
             self.expanded.discard(p.rel)
             self.render_table()
-        elif p.parent:
-            self.move_to(p.parent)
+        elif parent := self.shown_parent(p.rel):
+            self.move_to(parent)
 
     def toggle_current(self) -> None:
         p = self.current()
-        if not p or not p.children or self.filter_text:
+        if not p or not self.shown_children(p.rel) or self.filter_text:
             return
         self.expanded.symmetric_difference_update({p.rel})
         self.render_table()
@@ -488,7 +526,7 @@ class CorralApp(App):
             t.append(f"git repo{nested}\n")
         else:
             t.append("folder (not a repo)\n", style="dim")
-        if p.children:
+        if self.shown_children(p.rel):
             t.append(f"nested   {self.below(p)} below\n")
         if p.is_repo:
             dirty = await asyncio.to_thread(_git_dirty_count, p.path)
