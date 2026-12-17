@@ -980,16 +980,56 @@ def test_a_configured_command_that_is_not_installed_opens_a_shell(herdr):
     assert any("no-such-program — not installed" in s for s in lines)
 
 
-def test_missing_program(tmp_path, home):
-    for d in (tmp_path, home):
+# Commands from #89: valid in a shell, though their first word is on no PATH.
+RUNNABLE = [
+    "A=1 env",
+    "~/run.sh",
+    "./run.sh",
+    "cd sub && ./run.sh",
+    "while true; do date; done",
+    "true;x",
+]
+
+
+def scripts(*folders: Path) -> None:
+    for d in folders:
         (d / "run.sh").write_text("")
         (d / "run.sh").chmod(0o755)
-    for command in ("true", "A=1 B= true", "./run.sh -x", "~/run.sh", "cd x && make", "A=1"):
-        assert ops.missing_program(command, tmp_path) == ""
-    assert ops.missing_program("A=1 nope-x --y", tmp_path) == "nope-x"
-    assert ops.missing_program("./gone.sh", tmp_path) == "./gone.sh"
-    assert ops.missing_program("~nosuchuser/x", tmp_path) == "~nosuchuser/x"
-    assert ops.missing_program('echo "open', tmp_path) == 'echo "open'
+
+
+def test_up_runs_any_command_that_could_run(herdr, cfg, root, home):
+    scripts(root / "courses", home)  # ./run.sh is the project's, not corral's
+    panes = [Pane("p0", RUNNABLE[0])]
+    panes += [Pane(f"p{i}", c, "p0", "down", 50) for i, c in enumerate(RUNNABLE) if i]
+    panes.append(Pane("gone", "A=1 ./gone.sh", "p0", "down", 50))
+    cfg.utility = Utility(True, tuple(panes))
+    lines: list[str] = []
+    ops.up(
+        herdr, cfg, root / "courses", no_agent=True, report=lambda s, error=False: lines.append(s)
+    )
+    assert [p["ran"] for p in herdr.panes.values()] == [*([c] for c in RUNNABLE), []]
+    assert [s for s in lines if "skip" in s] == [
+        "  skip   ./gone.sh — not installed (plain shell instead)"
+    ]
+
+
+def test_fresh_runs_any_command_that_could_run(herdr, home, monkeypatch):
+    scripts(home)
+    real = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda n, *a, **k: None if n == "yazi" else real(n))
+    tabs = [ControlTab(f"t{i}", c) for i, c in enumerate([*RUNNABLE, "B=2 yazi ."])]
+    lines: list[str] = []
+    res = ops.fresh(
+        herdr,
+        with_tabs(*tabs),
+        confirm=Confirm(),
+        tui_command=TUI,
+        report=lambda s, error=False: lines.append(s),
+    )
+    assert [herdr.panes[t.pane]["ran"] for t in res.tabs] == [*([c] for c in RUNNABLE), []]
+    assert [s for s in lines if "skip" in s] == [
+        "  skip   yazi — not installed (plain shell instead; corral tools install yazi)"
+    ]
 
 
 def test_fresh_dry_run_lists_the_configured_tabs(herdr):

@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 
 from corral import tools
-from corral.config import Config, Utility
+from corral.config import Config, Pane, Utility
 
 
 @pytest.fixture
@@ -41,10 +41,83 @@ def runs(monkeypatch, path):
     return calls
 
 
-def test_program():
-    assert tools.program("lazygit -p .") == "lazygit"
-    assert tools.program("") is None
-    assert tools.program("'unclosed") is None
+@pytest.mark.parametrize(
+    ("command", "prog"),
+    [
+        ("lazygit -p .", "lazygit"),
+        ("A=1 B= C='x y' D=\"$HOME\" lazygit", "lazygit"),
+        ("btop; zsh", "btop"),
+        ("ls|less", "ls"),
+        ("ls>out", "ls"),
+        ("'my prog' x", "my prog"),
+        ("~/my\\ bin/x -v", "~/my bin/x"),
+        ("'~/x'", "./~/x"),
+        ("A=1 \\\n  ./dev.sh", "./dev.sh"),
+        ("prog '$x' *.md", "prog"),
+    ],
+)
+def test_first_program(command, prog):
+    assert tools.first_program(command) == prog
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "",
+        "A=1",
+        "A=1; nope",
+        "cd web && npm run dev",
+        "set -x",
+        "while true; do date; sleep 5; done",
+        "for f in *; do echo $f; done",
+        "if true; then date; fi",
+        "{ ls; }",
+        "(ls)",
+        "! ls",
+        "[ -f x ] && ls",
+        "[[ -f x ]] && ls",
+        "$EDITOR todo.md",
+        '"$HOME/bin/x"',
+        "$(which ls) -l",
+        "`which ls` -l",
+        'A="$(date "+%s x")" nope',
+        "A=$(date) nope",
+        "A=(1 2) nope",
+        "> out nope",
+        "2>/dev/null nope",
+        "f() { ls; }; f",
+        "f () { ls; }; f",
+        "# a note",
+        "./*.sh",
+    ],
+)
+def test_shell_syntax_has_no_program_to_look_up(command, tmp_path):
+    assert tools.first_program(command) == ""
+    assert tools.missing_program(command, tmp_path) == ""
+
+
+def test_missing_program_looks_paths_up_from_the_folder(tmp_path, home):
+    for d in (tmp_path, home):
+        (d / "run.sh").write_text("")
+        (d / "run.sh").chmod(0o755)
+    for command in ("env", "A=1 B= env", "./run.sh -x", "~/run.sh", f"{home}/run.sh"):
+        assert tools.missing_program(command, tmp_path) == ""
+    assert tools.missing_program("A=1 nope-x --y", tmp_path) == "nope-x"
+    assert tools.missing_program("nope-x;ls", tmp_path) == "nope-x"
+    assert tools.missing_program("./gone.sh", tmp_path) == "./gone.sh"
+    assert tools.missing_program("~nosuchuser/x", tmp_path) == "~nosuchuser/x"
+    assert tools.missing_program('echo "open', tmp_path) == 'echo "open'
+
+
+def test_status_lists_only_programs_that_dont_depend_on_the_project(home):
+    (home / "dash").write_text("")
+    (home / "dash").chmod(0o755)
+    commands = ["A=1 lazygit", "./dev.sh", "bin/x", "cd web && x", "$EDITOR", "~/dash", "'open"]
+    panes = [Pane(f"p{i}", c) for i, c in enumerate(commands)]
+    rows = {s.name: s for s in tools.status(Config(utility=Utility(True, tuple(panes))))}
+    assert list(rows) == ["yazi", "lazygit", "~/dash"]
+    assert rows["lazygit"].panes == ["p0"]
+    assert rows["~/dash"].path == str(home / "dash")
 
 
 def test_status_lists_known_tools_then_other_pane_programs(path):

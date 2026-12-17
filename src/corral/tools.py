@@ -1,18 +1,112 @@
-"""The programs the utility tab runs: what they do, whether they're
-installed, and installing the ones corral knows (yazi and lazygit, the
-defaults) with whichever package manager is at hand.
+"""The programs the panes corral builds run: telling which program a command
+starts and whether it's installed, and installing the ones corral knows (yazi
+and lazygit, the utility tab's defaults) with whichever package manager is at
+hand.
 
-The CLI (`corral tools`) and the TUI's settings screen both use this."""
+corral.ops, the CLI (`corral tools`) and the TUI's settings screen use this."""
 
 from __future__ import annotations
 
+import re
 import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import IO
 
-from corral.config import Config, program
+from corral.config import Config, expand_user
+
+# Words a shell runs itself, so never looked up on PATH: the keywords and
+# builtins of sh, bash, zsh and fish (a pane runs the user's own shell).
+SHELL_WORDS = frozenset(
+    """
+    if then else elif fi for foreach while until do done case esac select
+    function time coproc repeat end switch begin and or not nocorrect noglob
+    . : alias autoload bg bind bindkey break builtin caller cd chdir command
+    compgen complete compopt continue declare dirs disable disown echo emulate
+    enable eval exec exit export false fc fg float functions getopts hash help
+    history integer jobs kill let limit local logout mapfile popd print printf
+    pushd pwd read readarray readonly rehash return sched set setopt shift
+    shopt source suspend test times trap true type typeset ulimit umask
+    unalias unfunction unhash unlimit unset unsetopt wait whence where which
+    zmodload zstyle abbr argparse block contains count emit fish_add_path
+    funced funcsave math path random set_color status string
+    """.split()  # noqa: SIM905
+)
+_ESCAPE = re.compile(r"\\.", re.DOTALL)
+# The parts of a shell word: bare text, an escaped character, a quoted string.
+_PART = re.compile(r"""[^\s;&|<>()'"\\]+|\\.|'[^']*'|"(?:[^"\\]|\\.)*["]""", re.DOTALL)
+_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
+_SUBSTITUTION = re.compile(r"\$[({]|`")
+# In bare text: globs and braces anywhere, and what starts a comment, a
+# negation, a job or one of zsh's `=name` and `~+` expansions.
+_SYNTAX = re.compile(r"[*?\[{}]")
+_SYNTAX_START = re.compile(r"[#!%=]|~[-+\d]")
+
+
+def first_program(command: str) -> str:
+    """The program a shell command plainly starts with, a name or a path
+    (`~` unexpanded), after any `VAR=x`; "" when there is none to look up: an
+    empty command, shell syntax, a shell's own word or a variable.
+    ValueError when the command can't be parsed."""
+    shlex.split(command)
+    command = command.replace("\\\n", "")  # a continued line
+    pos = 0
+    while True:
+        while pos < len(command) and command[pos] in " \t":
+            pos += 1
+        start, parts = pos, []
+        while m := _PART.match(command, pos):
+            parts.append(m.group())
+            pos = m.end()
+        word = command[start:pos]
+        if not _ASSIGNMENT.match(word):
+            break
+        if _SUBSTITUTION.search(word):
+            return ""  # may hold spaces and quotes of its own
+    rest = command[pos:]
+    if (
+        not word
+        or rest.lstrip(" \t").startswith("(")
+        or (word.isdigit() and rest[:1] in ("<", ">"))
+    ):
+        return ""  # an operator, a function's definition, a redirection
+    if word in SHELL_WORDS or _SYNTAX_START.match(word):
+        return ""
+    for part in parts:
+        if part[0] not in "'\\" and re.search(r"[$`]", _ESCAPE.sub("", part)):
+            return ""
+        if part[0] not in "'\"\\" and _SYNTAX.search(part):
+            return ""
+    name = shlex.split(word)[0]
+    if name.startswith("~") and word[0] != "~":
+        return f"./{name}"  # quoted, so not the home directory
+    return name
+
+
+def is_relative(prog: str) -> bool:
+    """Whether a program is a path that depends on the folder it runs in."""
+    return "/" in prog and not prog.startswith(("/", "~"))
+
+
+def find_program(prog: str, folder: Path | None = None) -> str | None:
+    """Where a program from `first_program` is, or None: a name on PATH, a
+    path as the shell would find it from `folder`."""
+    if "/" in prog:
+        prog = str((folder or Path()) / (expand_user(prog) or prog))
+    return shutil.which(prog)
+
+
+def missing_program(command: str, folder: Path) -> str:
+    """The program that keeps a command from running in `folder`, or "" when
+    it could run. Only a name or path that plainly isn't there counts (#89);
+    a command that can't be parsed counts whole, as no shell could run it."""
+    try:
+        prog = first_program(command)
+    except ValueError:
+        return command
+    return prog if prog and not find_program(prog, folder) else ""
 
 
 @dataclass(frozen=True)
@@ -87,17 +181,22 @@ def status_of(name: str, panes: list[str] | None = None) -> ToolStatus:
         summary=tool.summary if tool else "",
         detail=tool.detail if tool else "",
         homepage=tool.homepage if tool else "",
-        path=shutil.which(name),
+        path=find_program(name),
         panes=panes or [],
         install=list(r.argv) if r else None,
     )
 
 
 def status(cfg: Config) -> list[ToolStatus]:
-    """The tools corral knows, then any other program a utility pane runs."""
+    """The tools corral knows, then any other program a utility pane runs,
+    unless it is a path that depends on the project."""
     used: dict[str, list[str]] = {t.name: [] for t in TOOLS}
     for pane in cfg.utility.panes:
-        if prog := program(pane.command):
+        try:
+            prog = first_program(pane.command)
+        except ValueError:
+            continue
+        if prog and not is_relative(prog):
             used.setdefault(prog, []).append(pane.name)
     return [status_of(name, panes) for name, panes in used.items()]
 

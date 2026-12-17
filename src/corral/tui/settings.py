@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import re
 import shlex
-import shutil
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -91,15 +90,21 @@ def _seconds(ms: int) -> str:
 
 
 def command_status(cmd: str) -> Text:
-    """How a utility pane command will run: a plain shell, the program found
-    on PATH, or a shell because the program is missing."""
+    """How a utility pane command will run: a plain shell, the program found,
+    a shell because the program is missing, or as written when there's no
+    telling from here."""
     if not cmd.strip():
         return Text("plain shell", style="dim")
-    prog = tools.program(cmd)
-    if not prog:
+    try:
+        prog = tools.first_program(cmd)
+    except ValueError:
         return Text("✗ can't parse this command", style="red")
+    if not prog:
+        return Text("runs as written, in your shell", style="dim")
+    if tools.is_relative(prog):
+        return Text(f"runs {prog} from the project's folder, if it's there", style="dim")
     tool = tools.known(prog)
-    found = shutil.which(prog)
+    found = tools.find_program(prog)
     if found:
         return Text.assemble(
             (f"✓ {config.tilde(Path(found))}", "green"),
@@ -109,6 +114,16 @@ def command_status(cmd: str) -> Text:
         (f"✗ {prog} is not installed -- a plain shell instead", "yellow"),
         (" (install it below)", "yellow") if tool else "",
     )
+
+
+def command_name(cmd: str) -> str:
+    """A pane's command in a few characters: its program, or the command on
+    one line when it doesn't plainly start with one."""
+    try:
+        prog = tools.first_program(cmd)
+    except ValueError:
+        prog = ""
+    return prog or " ".join(cmd.split()) or "shell"
 
 
 # A border cell's character from the sides it joins: up, down, left, right.
@@ -159,7 +174,7 @@ def layout_diagram(panes: tuple[Pane, ...], w: int = 44, h: int = 10) -> str | N
     for p in panes:
         x0, y0, x1, y1 = rects[p.name]
         width, height = x1 - x0 - 1, y1 - y0 - 1
-        label = [p.name, tools.program(p.command) or "shell"][: 1 if height == 1 else 2]
+        label = [p.name, command_name(p.command)][: 1 if height == 1 else 2]
         top = y0 + 1 + (height - len(label)) // 2
         for k, text in enumerate(label):
             grid[top + k][x0 + 1 : x1] = text[:width].center(width)

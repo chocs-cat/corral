@@ -191,6 +191,13 @@ def test_tools_names_the_panes_by_their_names(run, tmp_path, capsys, monkeypatch
     text = capsys.readouterr().out
     assert "runs in the files pane" in text
     assert "runs in the git pane" in text
+    # Shell syntax and a project's own script are no program to list (#89).
+    one = '[[utility.panes]]\nname = "main"\ncommand = "{}"\n'
+    for command, listed in (("cd web && x", []), ("./dev.sh", []), ("A=1 btop", ["btop"])):
+        cfg.write_text(one.format(command))
+        assert run("--config", str(cfg), "tools", "--json") == 0
+        rows = json.loads(capsys.readouterr().out)["tools"]
+        assert [t["name"] for t in rows if t["panes"]] == listed
 
 
 def test_reveal_json(run, root, mac, opener, capsys):
