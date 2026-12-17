@@ -79,8 +79,9 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          brew tap chocs-cat/tap
-          brew audit --strict chocs-cat/tap/corral-herdr
+          # The README's command, first: installing by full name taps the repo
+          # and trusts the formula, which Homebrew needs before it audits one.
           brew install chocs-cat/tap/corral-herdr
+          brew audit --strict chocs-cat/tap/corral-herdr
           test "$(corral --version)" = "corral $VERSION"
           brew test chocs-cat/tap/corral-herdr
