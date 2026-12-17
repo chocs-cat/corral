@@ -315,16 +315,18 @@ to open the rest. In order, it:
    run that would have to ask but can't: no terminal on stdin, or
    `--json`, without `--yes`.
 4. **Builds the new workspace first**: labelled `Control Center`, in the
-   home directory, with one tab labelled `Corral` whose pane runs corral's
-   TUI, then focuses it. Building before closing means herdr is never left
-   with no workspace, and a build that fails closes nothing (exit 1).
+   home directory, with a first tab labelled `Corral` whose pane runs
+   corral's TUI, then the configured tabs (DEC-31), and focuses `Corral`.
+   Building before closing means herdr is never left with no workspace. When
+   the workspace or its `Corral` tab can't be built, nothing is closed
+   (exit 1); a configured tab that fails doesn't stop the run (DEC-31).
 5. **Closes every other workspace** read in step 3, by id, an earlier
    Control Center included. A close that fails is reported and the rest
    still close; the run exits 1.
 6. **Attaches**: when stdin and stdout are terminals and `--json` isn't
    given, corral replaces itself with `herdr`, so the terminal shows the
-   session with Control Center focused. Otherwise, or when a step failed,
-   it reports the result and exits.
+   session with Control Center focused. Otherwise, or when a step failed
+   (a configured tab aside), it reports the result and exits.
 
 The `Corral` tab runs `corral` from PATH, else the running interpreter with
 `-m corral`. It gets `--root` when this run's root was overridden (`--root`
@@ -342,11 +344,15 @@ it under `other_workspaces`.
 whether the server would start, the workspace it would build and the
 workspaces it would close. `--yes` and `--dry-run` without `--fresh`, and
 `--fresh` with a command, are usage errors (exit 2). The `--json` result is
-one object, `{action, started_server, workspace, tab, running, closed,
+one object, `{action, started_server, workspace, tab, tabs, running, closed,
 error}`: `action` is `reset`, `would-reset`, `cancelled` or `failed`;
-`workspace` and `tab` are the new ids (`""` in a dry run); `running` names
+`workspace` and `tab` are the new ids (`""` in a dry run), `tab` being the
+`Corral` tab's; `tabs` holds a result per configured tab; `running` names
 the working or blocked agents; `closed` holds a `close` result per
 workspace. There is no TUI key for it, and agents don't run it. (#56)
+
+Changed 2026-12: Control Center also gets the tabs the config lists
+(DEC-31), because people want more than corral open after starting over.
 
 ## DEC-27: The utility tab is a list of panes; a pane can be git-only (2026-10)
 
@@ -423,3 +429,46 @@ Retired 2026-12: an implementation detail; the code and its tests record it.
 ## DEC-30: Saving rewrites dotted keys it has to restructure (2026-10)
 
 Retired 2026-12: an implementation detail; the code and its tests record it.
+
+## DEC-31: Control Center's extra tabs come from the config (2026-12)
+
+`[[control_center.tabs]]` lists the tabs `corral --fresh` adds to Control
+Center after the `Corral` tab, in order. Each has one pane and these keys:
+
+- `command`: a shell command to run, or `agent`: a `model[/effort]` spec as
+  in `default_agents`. Setting both is a config error; with neither, the tab
+  is a plain shell.
+- `name`: the tab's label. Required unless the tab runs an agent, whose
+  label defaults to the usual `Model•effort` (DEC-9). Names are unique, and
+  `Corral` is taken.
+- `folder`: where the tab starts, an absolute or `~` path; the home
+  directory when absent.
+
+An entry that breaks these rules, or names an unknown model, is a config
+error (exit 2). A folder that doesn't exist isn't: it is checked when the tab
+is built, so a removed project can't stop every corral command. No list
+means only the `Corral` tab, as before.
+
+**The `Corral` tab is fixed.** It is always there, first and focused, and
+isn't in the list, so no setting can leave Control Center without corral.
+
+**One pane per tab.** Pane layouts like the utility tab's (DEC-27) were left
+out: they would make the format and the settings screen much bigger.
+
+**The list applies to the next `--fresh`.** Saving it changes nothing in
+herdr, and no command opens Control Center on its own or adds tabs to one
+that is already open.
+
+**A configured tab that fails doesn't stop the reset.** When its agent
+doesn't start, its folder is missing or herdr refuses it, the failure is
+reported, the tab (if it was created) is left at a plain shell, the old
+workspaces still close and corral still attaches. Stopping instead would let
+one slow shell after a reboot block the fresh start. When corral doesn't
+attach, the run exits 1. A command whose program isn't installed opens a
+plain shell and isn't a failure, as in the utility tab (DEC-20).
+
+In `--fresh --json`, `tabs` holds a result per configured tab in the shape
+`corral tab` uses, and a failed one leaves `action` at `reset`. `corral config
+show --json` prints `control_center` as `{tabs: [{name, command, agent,
+folder}]}`. The settings screen's Control Center tab edits the list: adding,
+changing, removing and reordering tabs.
