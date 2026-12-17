@@ -608,18 +608,24 @@ def control_tab_labels(cfg: Config) -> list[str]:
     return out
 
 
+def start_folder(folder: str) -> Path | None:
+    """The folder a Control Center tab's `folder` names (DEC-31), home when
+    it is unset, or None when it isn't there."""
+    path = expand_user(folder or "~")
+    try:
+        return path if path is not None and path.is_dir() else None
+    except OSError:  # a folder above it can't be read
+        return None
+
+
 def build_control_tab(
     h: Herdr, cfg: Config, ws: str, t: ControlTab, label: str, report: Report
 ) -> TabResult:
     """Open one configured Control Center tab (DEC-31). A missing folder or a
     herdr error fails this tab only, so it never raises HerdrError; a command
     whose program isn't installed leaves a plain shell and isn't a failure."""
-    folder = expand_user(t.folder or "~")
-    try:
-        found = folder is not None and folder.is_dir()
-    except OSError:  # a folder above it can't be read
-        found = False
-    if folder is None or not found:
+    folder = start_folder(t.folder)
+    if folder is None:
         error = f"no such folder: {t.folder or '~'}"
         report(f"  FAILED {label} — {error}", error=True)
         return TabResult(label, "failed", error=error)

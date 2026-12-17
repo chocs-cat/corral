@@ -1,0 +1,225 @@
+"""The settings screen's Control Center tab (DEC-31)."""
+
+from pathlib import Path
+
+import pytest
+from textual.widgets import Button, DataTable, Input, Select, Static, TabbedContent
+
+from corral import config, ops
+from corral.config import ControlTab
+from corral.tui.app import AgentPicker, Confirm, CorralApp
+from corral.tui.settings import ControlTabEditor, PathSuggester, SettingsScreen
+from tests.tui_helpers import settle, wait_for
+
+TABS = """
+[[control_center.tabs]]
+name = "Logs"  # the noisy one
+command = "env"
+
+# mornings
+[[control_center.tabs]]
+agent = "opus/high"
+folder = "~"
+"""
+
+
+@pytest.fixture
+def cfg_path(tmp_path, root, monkeypatch) -> Path:
+    monkeypatch.delenv("CORRAL_ROOT", raising=False)
+    p = tmp_path / "config.toml"
+    p.write_text(f'root = "{root}"\n\n[utility]\ntop = ""\nbottom_right = ""\n')
+    return p
+
+
+def app_with(herdr, path: Path, more: str = "") -> CorralApp:
+    path.write_text(path.read_text() + more)
+    return CorralApp(config.load(path), herdr, config_path=path)
+
+
+async def open_tab(pilot, app) -> SettingsScreen:
+    await settle(pilot, app)
+    await pilot.press("comma")
+    await wait_for(pilot, lambda: isinstance(app.screen, SettingsScreen))
+    await settle(pilot, app)
+    s = app.screen
+    s.query_one(TabbedContent).active = "tab-control"
+    await wait_for(pilot, lambda: bool(s.query_one("#control-table").size.height))
+    return s
+
+
+async def editor(pilot, app, s: SettingsScreen, button: str) -> ControlTabEditor:
+    s.query_one(f"#control-{button}", Button).press()
+    await wait_for(pilot, lambda: isinstance(app.screen, ControlTabEditor))
+    await wait_for(pilot, lambda: bool(app.screen.query("#c-cancel")))
+    return app.screen
+
+
+async def fill(pilot, e: ControlTabEditor, runs: str = "", **fields: str) -> None:
+    if runs:
+        e.query_one("#c-runs", Select).value = runs
+    for name, value in fields.items():
+        e.query_one(f"#c-{name}", Input).value = value
+    await pilot.pause()
+
+
+async def accept(pilot, app, s: SettingsScreen) -> None:
+    await pilot.press("ctrl+s")
+    await wait_for(pilot, lambda: app.screen is s)
+
+
+async def press(pilot, s: SettingsScreen, button: str) -> None:
+    s.query_one(f"#control-{button}", Button).press()
+    await pilot.pause()
+
+
+def table(s: SettingsScreen) -> list[list[str]]:
+    t = s.query_one("#control-table", DataTable)
+    return [[c.plain for c in t.get_row_at(i)] for i in range(t.row_count)]
+
+
+def shown(screen, selector: str) -> str:
+    return str(screen.query_one(selector, Static).render())
+
+
+async def save(pilot, app) -> None:
+    await pilot.press("ctrl+s")
+    await wait_for(pilot, lambda: not isinstance(app.screen, SettingsScreen))
+
+
+async def test_a_list_made_in_the_screen_is_what_fresh_builds(herdr, cfg_path, root, home):
+    app = app_with(herdr, cfg_path)
+    async with app.run_test(size=(140, 50)) as pilot:
+        s = await open_tab(pilot, app)
+        assert [r[0] for r in table(s)] == ["Corral"]
+        assert s.query_one("#control-edit", Button).disabled  # Corral is fixed
+
+        e = await editor(pilot, app, s, "add")
+        await fill(pilot, e, command="env --x", name="Monitor", folder=str(root / "courses"))
+        assert shown(e, "#c-command-status").startswith("✓")
+        await accept(pilot, app, s)
+
+        e = await editor(pilot, app, s, "add")
+        await fill(pilot, e, runs="agent")
+        assert e.query_one("#c-name", Input).placeholder == "Sonnet•medium"
+        e.query_one("#c-agent-pick", Button).press()
+        await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
+        app.screen.dismiss("opus/high")
+        await wait_for(pilot, lambda: shown(e, "#c-agent") == "Opus•high")
+        await accept(pilot, app, s)
+
+        e = await editor(pilot, app, s, "add")
+        await fill(pilot, e, runs="shell", name="Notes")
+        await accept(pilot, app, s)
+        await press(pilot, s, "up")
+        await press(pilot, s, "up")
+        assert [r[:2] for r in table(s)[1:]] == [
+            ["Notes", "plain shell"],
+            ["Monitor", "env --x"],
+            ["Opus•high", "opus/high"],
+        ]
+        assert "control_center" not in cfg_path.read_text()  # nothing written until Save
+        await save(pilot, app)
+
+    cfg = config.load_file(cfg_path)
+    courses = str(root / "courses")
+    assert cfg.control_center.tabs == (
+        ControlTab("Notes"),
+        ControlTab("Monitor", "env --x", folder=courses),
+        ControlTab(agent="opus/high"),
+    )
+    res = ops.fresh(herdr, cfg, confirm=lambda names: True, tui_command="corral")
+    assert [t["label"] for t in herdr.tabs.values()] == ["Corral", "Notes", "Monitor", "Opus•high"]
+    assert [herdr.panes[t.pane]["cwd"] for t in res.tabs] == [str(home), courses, str(home)]
+    assert [herdr.panes[t.pane]["ran"] for t in res.tabs] == [[], ["env --x"], []]
+    assert herdr.agents[res.tabs[2].pane]["kind"] == "claude"
+
+
+async def test_edit_move_and_remove_keep_the_files_comments(herdr, cfg_path):
+    app = app_with(herdr, cfg_path, TABS)
+    async with app.run_test(size=(140, 50)) as pilot:
+        s = await open_tab(pilot, app)
+        e = await editor(pilot, app, s, "edit")
+        await fill(pilot, e, command="env -i", name="Noise")
+        await accept(pilot, app, s)
+        await press(pilot, s, "down")
+        assert [r[0] for r in table(s)] == ["Corral", "Opus•high", "Noise"]
+        await save(pilot, app)
+        text = cfg_path.read_text()
+        assert 'name = "Noise"  # the noisy one\ncommand = "env -i"' in text
+        assert text.index("# mornings\n[[control_center.tabs]]\nagent") < text.index("Noise")
+
+        s = await open_tab(pilot, app)
+        await press(pilot, s, "remove")
+        await press(pilot, s, "remove")
+        assert [r[0] for r in table(s)] == ["Corral"]
+        assert s.query_one("#control-remove", Button).disabled
+        await save(pilot, app)
+    assert config.load_file(cfg_path).control_center.tabs == ()
+
+
+async def test_an_entry_that_breaks_a_rule_is_refused_with_its_reason(herdr, cfg_path):
+    app = app_with(herdr, cfg_path, TABS)
+    async with app.run_test(size=(140, 50), notifications=True) as pilot:
+        s = await open_tab(pilot, app)
+        e = await editor(pilot, app, s, "add")
+        for fields, reason in (
+            ({"command": "env"}, "name is required unless the tab runs an agent"),
+            ({"name": "Corral"}, "name: 'Corral' is taken by corral's own tab"),
+            ({"name": "Logs"}, "name: another tab has it; expected a unique name"),
+            ({"name": "X", "folder": "notes"}, "folder: expected an absolute or ~ path"),
+        ):
+            await fill(pilot, e, **fields)
+            assert shown(e, "#c-error") == reason
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            assert app.screen is e
+        await pilot.press("escape")
+        await wait_for(pilot, lambda: app.screen is s)
+        assert len(table(s)) == 3
+        e = await editor(pilot, app, s, "edit")  # its own name isn't taken
+        assert shown(e, "#c-error") == ""
+
+
+@pytest.mark.parametrize("folder", ["/gone/for good", "~nosuchuser"])
+async def test_a_missing_folder_or_program_is_pointed_out_not_refused(herdr, cfg_path, folder):
+    app = app_with(herdr, cfg_path)
+    async with app.run_test(size=(140, 50)) as pilot:
+        s = await open_tab(pilot, app)
+        e = await editor(pilot, app, s, "add")
+        await fill(pilot, e, name="A", command="'no-such-zz[/x]'")
+        assert "no-such-zz[/x] is not installed" in shown(e, "#c-command-status")
+        await accept(pilot, app, s)
+        e = await editor(pilot, app, s, "add")
+        await fill(pilot, e, name="B", command="env", folder=folder)
+        assert "no such folder" in shown(e, "#c-folder-status")
+        assert await PathSuggester().get_suggestion(f"{folder}/x") is None
+        e.query_one("#c-browse", Button).press()  # starts at home instead
+        await wait_for(pilot, lambda: bool(app.screen.query("#folder-chosen")))
+        await pilot.press("escape")
+        await wait_for(pilot, lambda: app.screen is e)
+        await accept(pilot, app, s)
+        assert [r[3] for r in table(s)[1:]] == [
+            "✗ no-such-zz[/x] is not installed",
+            "✗ no such folder",
+        ]
+        await save(pilot, app)
+    assert [t.name for t in config.load_file(cfg_path).control_center.tabs] == ["A", "B"]
+
+
+async def test_saving_without_a_change_and_cancelling_with_one(herdr, cfg_path):
+    app = app_with(herdr, cfg_path, TABS)
+    before = cfg_path.read_bytes()
+    async with app.run_test(size=(140, 50)) as pilot:
+        s = await open_tab(pilot, app)
+        await editor(pilot, app, s, "edit")
+        await accept(pilot, app, s)
+        await save(pilot, app)
+        assert cfg_path.read_bytes() == before
+
+        s = await open_tab(pilot, app)
+        await press(pilot, s, "down")
+        await pilot.press("escape")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        await pilot.press("y")
+        await wait_for(pilot, lambda: len(app.screen_stack) == 1)
+    assert cfg_path.read_bytes() == before

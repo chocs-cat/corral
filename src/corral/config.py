@@ -33,6 +33,7 @@ import shlex
 import shutil
 import subprocess
 import tomllib
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -686,6 +687,27 @@ def _control_tab(t: dict) -> ControlTab:
     return ControlTab(name.strip(), command if command.strip() else "", agent.strip(), folder)
 
 
+def check_control_tab(tab: ControlTab, others: Iterable[ControlTab], cfg: Config) -> None:
+    """DEC-31's rules for one tab beside `others`; ConfigError says which one
+    it breaks. Both the file and the settings screen's editor are checked
+    here."""
+    if tab.command and tab.agent:
+        raise ConfigError("set command or agent, not both")
+    if tab.agent:
+        try:
+            cfg.model(tab.agent.partition("/")[0])
+        except ConfigError as e:
+            raise ConfigError(f"agent: {e}") from None
+    elif not tab.name:
+        raise ConfigError("name is required unless the tab runs an agent")
+    if tab.name == CORRAL_TAB:
+        raise ConfigError(f"name: '{CORRAL_TAB}' is taken by corral's own tab")
+    if tab.name and any(other.name == tab.name for other in others):
+        raise ConfigError("name: another tab has it; expected a unique name")
+    if tab.folder and not tab.folder.startswith(("/", "~")):
+        raise ConfigError("folder: expected an absolute or ~ path")
+
+
 def _control_center(table: dict, cfg: Config) -> ControlCenter:
     """[[control_center.tabs]], checked in list order (DEC-31). `cfg` already
     has its models."""
@@ -703,21 +725,10 @@ def _control_center(table: dict, cfg: Config) -> ControlCenter:
         tab = _control_tab(t)
         if tab.name:
             where += f" '{tab.name}'"
-        if tab.command and tab.agent:
-            raise ConfigError(f"{where}: set command or agent, not both")
-        if tab.agent:
-            try:
-                cfg.model(tab.agent.partition("/")[0])
-            except ConfigError as e:
-                raise ConfigError(f"{where}: agent: {e}") from None
-        elif not tab.name:
-            raise ConfigError(f"{where}: name is required unless the tab runs an agent")
-        if tab.name == CORRAL_TAB:
-            raise ConfigError(f"{where}: name: '{CORRAL_TAB}' is taken by corral's own tab")
-        if tab.name and any(other.name == tab.name for other in tabs):
-            raise ConfigError(f"{where}: name: another tab has it; expected a unique name")
-        if tab.folder and not tab.folder.startswith(("/", "~")):
-            raise ConfigError(f"{where}: folder: expected an absolute or ~ path")
+        try:
+            check_control_tab(tab, tabs, cfg)
+        except ConfigError as e:
+            raise ConfigError(f"{where}: {e}") from None
         tabs.append(replace(tab, origin=(i, tab)))
     return ControlCenter(tuple(tabs))
 

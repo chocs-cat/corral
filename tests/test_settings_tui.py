@@ -86,7 +86,7 @@ async def test_save_applies_root_and_utility(app, cfg_path, tmp_path):
     assert data["root"] == str(other)
     assert data["utility"]["top"] == "htop"
     assert cfg_path.read_text().startswith("# mine\n")
-    assert cfg_path.read_text().endswith(control)  # not on the screen, but kept
+    assert cfg_path.read_text().endswith(control)  # unchanged there, so kept
 
 
 async def test_nested_folders_switch_rescans_and_saves(app, cfg_path, tmp_path):
