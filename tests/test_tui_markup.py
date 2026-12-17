@@ -119,5 +119,5 @@ async def test_settings_screen(app, root):
         await toast(pilot, app, "project root: /no[/x]pe is not a folder")
 
         s.custom.clear()  # as when the model is deleted
-        s.drop_unoffered_defaults("Big[b]")
+        s.drop_unoffered("Big[b]")
         await toast(pilot, app, "Big[b] was also removed from the default agent tabs")

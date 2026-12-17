@@ -18,7 +18,7 @@ The code is laid out in layers, each depending only on the ones above it:
 | `config.py` | XDG TOML config over built-in defaults, including the built-in models read from Claude Code and Codex; `save` writes it back, keeping comments (tomlkit) |
 | `labels.py` | `Model•effort[-N]` tab labels and agent names |
 | `projects.py` | scanning the root, workspace matching |
-| `tools.py` | the utility tab's programs (yazi, lazygit): status and installing them |
+| `tools.py` | the program a pane's command runs and whether it's installed; installing yazi and lazygit |
 | `harnesses.py` | the agent CLIs (Claude Code, Codex): versions, install method, upgrading them |
 | `ops.py` | the operations: `up`, `tab`, `stop`, `close`, `reveal`, `fresh` |
 | `cli.py` | argparse front end, human and `--json` output |

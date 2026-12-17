@@ -171,8 +171,9 @@ workspace is labelled `~` (quote it on the command line: `corral close '~'`).
 
 Press `,` in the TUI for the settings screen. Its tabs cover the project root
 (with a folder browser), the agent tabs a new workspace gets, the utility tab's
-layout, commands and sizes, the model matrix and effort levels, the
-commands that upgrade Claude Code and Codex, and a few advanced options.
+layout, commands and sizes, Control Center's tabs, the model matrix and
+effort levels, the commands that upgrade Claude Code and Codex, and a few
+advanced options.
 Saving writes the config file and keeps its comments and layout. If the root
 doesn't exist when the TUI starts, the settings screen opens so you can
 choose one.
@@ -239,7 +240,9 @@ own; every other one names the earlier pane it `split`s, a `direction`
 splits. Names must be unique. `focus = true` on one pane picks the pane that
 starts focused; without it, the first plain shell does, else the first pane.
 A `git_only` pane opens a plain shell when the project isn't in a git repo.
-`enabled = false` under `[utility]` drops the tab.
+A `command` can be anything your shell runs, such as `cd web && npm run dev`,
+`$EDITOR notes.md` or a script in the project. `enabled = false` under
+`[utility]` drops the tab.
 
 The older keys, `top`, `bottom_left`, `bottom_right`, `top_percent` and
 `bottom_left_percent` under `[utility]`, still work: they describe the
@@ -277,9 +280,12 @@ its agent doesn't start), corral says so, opens the rest and finishes
 starting over; it exits with status 1 if it doesn't attach to herdr. A
 command whose program isn't installed opens a plain shell.
 
-The list is edited in the file for now. The settings screen doesn't show it;
-saving there keeps it, and refuses to hide, rename or delete a model one of
-its tabs uses.
+The settings screen's Control Center tab edits the list: add, change, remove
+and reorder the tabs after `Corral`, which stays first. It points out a folder
+that doesn't exist or a program that isn't installed, and refuses an entry the
+file couldn't hold. Hiding or deleting a model in the Models tab takes the
+tabs that run it out of the list, as it does the default agent tabs, and
+renaming a model's key updates them; nothing is written until you save.
 
 ### Models
 

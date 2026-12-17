@@ -223,3 +223,85 @@ async def test_saving_without_a_change_and_cancelling_with_one(herdr, cfg_path):
         await pilot.press("y")
         await wait_for(pilot, lambda: len(app.screen_stack) == 1)
     assert cfg_path.read_bytes() == before
+
+
+MODELS = """
+[[models]]
+key = "gem"
+tool = "gemini"
+display = "Gemini"
+args = ["--effort", "{effort}"]
+efforts = ["low", "medium"]
+
+[[models]]
+key = "opus"  # replaces the built-in
+tool = "claude"
+display = "Mine"
+args = ["--effort", "{effort}"]
+efforts = ["high"]
+
+[[control_center.tabs]]
+agent = "gem"
+
+[[control_center.tabs]]
+name = "Review"
+agent = "gem/low"
+
+[[control_center.tabs]]
+agent = "opus/high"
+
+[[control_center.tabs]]
+agent = "haiku/low"
+
+[[control_center.tabs]]
+name = "Shell"
+"""
+
+
+def use_model(s: SettingsScreen, table: str, key: str) -> None:
+    t = s.query_one(f"#{table}-table", DataTable)
+    t.move_cursor(row=t.get_row_index(key))
+
+
+async def press_model(pilot, s: SettingsScreen, button: str) -> None:
+    s.query_one(f"#{button}", Button).press()
+    await pilot.pause()
+
+
+async def test_tabs_go_with_their_model(herdr, cfg_path):
+    app = app_with(herdr, cfg_path, MODELS)
+    notes: list[str] = []
+    async with app.run_test(size=(140, 50)) as pilot:
+        s = await open_tab(pilot, app)
+        s.notify = lambda message, **kw: notes.append(message)
+        assert [r[0] for r in table(s)[1:]] == [
+            "Gemini•medium", "Review", "Mine•high", "Haiku•low", "Shell",
+        ]  # fmt: skip
+
+        use_model(s, "custom", "opus")  # the built-in it replaced comes back
+        await press_model(pilot, s, "model-delete")
+        assert notes == []
+        use_model(s, "builtin", "haiku")
+        await press_model(pilot, s, "builtin-hide")
+        assert notes == ["Control Center's tabs running Haiku were also removed: haiku/low"]
+
+        use_model(s, "custom", "gem")
+        await press_model(pilot, s, "model-edit")
+        await wait_for(pilot, lambda: bool(app.screen.query("#m-cancel")))
+        app.screen.query_one("#m-key", Input).value = "g3"
+        await accept(pilot, app, s)
+        names = [r[0] for r in table(s)[1:]]
+        assert names == ["Gemini•medium", "Review", "Opus•high", "Shell"]
+        await save(pilot, app)
+        tabs = config.load_file(cfg_path).control_center.tabs
+        # A spec keeps its effort, or its absence.
+        assert [t.agent for t in tabs] == ["g3", "g3/low", "opus/high", ""]
+
+        s = await open_tab(pilot, app)
+        s.notify = lambda message, **kw: notes.append(message)
+        use_model(s, "custom", "g3")
+        await press_model(pilot, s, "model-delete")
+        assert notes[1:] == ["Control Center's tabs running Gemini were also removed: g3, Review"]
+        assert len(config.load_file(cfg_path).control_center.tabs) == 4  # until Save
+        await save(pilot, app)
+    assert [t.agent for t in config.load_file(cfg_path).control_center.tabs] == ["opus/high", ""]

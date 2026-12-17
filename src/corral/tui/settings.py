@@ -1380,14 +1380,38 @@ class SettingsScreen(Screen[Config | None]):
         table = self.query_one("#custom-table", DataTable)
         return table.cursor_row if self.custom and table.row_count else None
 
-    def drop_unoffered_defaults(self, display: str) -> None:
-        """Take default agent tabs whose model is no longer offered out."""
+    def drop_unoffered(self, display: str) -> None:
+        """Take out the default agent tabs and Control Center tabs whose model
+        is no longer offered, saying so (DEC-31)."""
         offered = {m.key for m in self.draft_config().models}
+
+        def stays(spec: str) -> bool:
+            return not spec or ops.parse_spec(spec)[0] in offered
+
         before = len(self.default_agents)
-        self.default_agents = [s for s in self.default_agents if ops.parse_spec(s)[0] in offered]
+        self.default_agents = [s for s in self.default_agents if stays(s)]
         if len(self.default_agents) != before:
             self.notify(f"{display} was also removed from the default agent tabs", markup=False)
+        gone = [t.name or t.agent for t in self.control_tabs if not stays(t.agent)]
+        self.control_tabs = [t for t in self.control_tabs if stays(t.agent)]
+        if gone:
+            self.notify(
+                f"Control Center's tabs running {display} were also removed: {', '.join(gone)}",
+                markup=False,
+            )
         self.render_agents()
+        self.render_control()
+
+    def rename_model(self, old: str, new: str) -> None:
+        """Keep the agent tabs of a model whose key changed pointing at it,
+        each with the effort it gave, if any (DEC-31)."""
+
+        def renamed(spec: str) -> str:
+            key, slash, effort = spec.partition("/")
+            return f"{new}{slash}{effort}" if key == old else spec
+
+        self.default_agents = [renamed(s) for s in self.default_agents]
+        self.control_tabs = [replace(t, agent=renamed(t.agent)) for t in self.control_tabs]
 
     @on(Button.Pressed, "#builtin-hide")
     def builtin_hide(self) -> None:
@@ -1402,7 +1426,7 @@ class SettingsScreen(Screen[Config | None]):
                 return
             self.hidden.add(m.key)
         self.render_models()
-        self.drop_unoffered_defaults(m.display)
+        self.drop_unoffered(m.display)
 
     @on(Button.Pressed, "#builtin-customize")
     @on(DataTable.RowSelected, "#builtin-table")
@@ -1419,21 +1443,26 @@ class SettingsScreen(Screen[Config | None]):
 
         def done(spec: ModelSpec | None) -> None:
             if spec:
-                self.custom.append(spec)
-                self.render_models(custom=len(self.custom) - 1)
+                self.add_custom(spec)
 
         taken = {c.key for c in self.custom}
         self.app.push_screen(
             ModelEditor(m, self.kinds, taken, self.draft_config().efforts_for, new=True), done
         )
 
+    def add_custom(self, spec: ModelSpec) -> None:
+        """Add a custom model, which may replace a built-in that tabs run."""
+        self.custom.append(spec)
+        self.render_models(custom=len(self.custom) - 1)
+        self.render_agents()
+        self.render_control()
+
     @on(Button.Pressed, "#model-add")
     def model_add(self) -> None:
 
         def done(spec: ModelSpec | None) -> None:
             if spec:
-                self.custom.append(spec)
-                self.render_models(custom=len(self.custom) - 1)
+                self.add_custom(spec)
 
         taken = {m.key for m in self.custom}
         self.app.push_screen(
@@ -1454,14 +1483,11 @@ class SettingsScreen(Screen[Config | None]):
             if not spec:
                 return
             self.custom[i] = spec
-            if spec.key != old.key:  # keep default agents pointing at it
-                self.default_agents = [
-                    f"{spec.key}/{e}" if k == old.key else s
-                    for s in self.default_agents
-                    for k, e in [ops.parse_spec(s)]
-                ]
+            if spec.key != old.key:
+                self.rename_model(old.key, spec.key)
             self.render_models(custom=i)
             self.render_agents()
+            self.render_control()
 
         taken = {m.key for m in self.custom} - {old.key}
         self.app.push_screen(
@@ -1479,7 +1505,7 @@ class SettingsScreen(Screen[Config | None]):
             return
         self.custom.pop(i)
         self.render_models(custom=i)
-        self.drop_unoffered_defaults(gone.display)
+        self.drop_unoffered(gone.display)
 
     @on(Button.Pressed, "#model-up")
     @on(Button.Pressed, "#model-down")
