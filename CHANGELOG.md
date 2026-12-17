@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.0](https://github.com/chocs-cat/corral/compare/v0.11.0...v0.12.0) (2026-12-17)
+
+
+### Features
+
+* open configured tabs in Control Center with --fresh ([#87](https://github.com/chocs-cat/corral/issues/87)) ([b907e68](https://github.com/chocs-cat/corral/commit/b907e68b2cc8f940c1bccbfabc7d2d209d01c1ad)), refs [#86](https://github.com/chocs-cat/corral/issues/86)
+* **tui:** edit Control Center's tabs in the settings screen ([#92](https://github.com/chocs-cat/corral/issues/92)) ([32f8aac](https://github.com/chocs-cat/corral/commit/32f8aac0e3053fc301a8b049f0db3ff21c6dc7bf)), refs [#84](https://github.com/chocs-cat/corral/issues/84) [#53](https://github.com/chocs-cat/corral/issues/53) [#89](https://github.com/chocs-cat/corral/issues/89)
+
 ## [0.11.0](https://github.com/chocs-cat/corral/compare/v0.10.1...v0.11.0) (2026-10-28)
 
 
