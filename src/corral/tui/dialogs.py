@@ -1,12 +1,17 @@
-"""Modal dialogs shared by the main screen and the settings screen."""
+"""Modal dialogs shared by the main screen and the settings screen.
+
+Textual parses a plain `str` as markup wherever it shows one, so text corral
+doesn't control (names, paths, errors, anything from the config) is always
+passed as `Content` or rich's `Text`, or with `markup=False` (#53). A dialog's
+title and body are shown as written."""
 
 from __future__ import annotations
 
-from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import Label, OptionList, SelectionList, Static
 from textual.widgets.option_list import Option
@@ -14,6 +19,11 @@ from textual.widgets.option_list import Option
 from corral import labels, ops
 from corral.config import Config, ModelSpec
 from corral.projects import AgentTab
+
+
+def as_written(text: str | Content) -> Content:
+    """Text shown as it is, brackets included."""
+    return Content(text) if isinstance(text, str) else text
 
 
 class AgentPicker(ModalScreen[str | None]):
@@ -24,7 +34,9 @@ class AgentPicker(ModalScreen[str | None]):
     def __init__(self, cfg: Config, project: str = "", title: str = "") -> None:
         super().__init__()
         self.cfg = cfg
-        self.title_text = title or f"New agent tab for [b]{project}[/b]"
+        self.title_text = (
+            Content(title) if title else Content.assemble("New agent tab for ", (project, "bold"))
+        )
         self.model: ModelSpec | None = None
 
     def compose(self) -> ComposeResult:
@@ -33,7 +45,7 @@ class AgentPicker(ModalScreen[str | None]):
             with Horizontal(id="picker"):
                 yield OptionList(
                     *[
-                        Option(f"{m.display}  [dim]{m.tool}[/dim]", id=m.key)
+                        Option(Content.assemble(m.display, (f"  {m.tool}", "dim")), id=m.key)
                         for m in self.cfg.models
                     ],
                     id="models",
@@ -56,7 +68,9 @@ class AgentPicker(ModalScreen[str | None]):
         efforts = self.query_one("#efforts", OptionList)
         levels = self.cfg.efforts_of(self.model)
         efforts.clear_options()
-        efforts.add_options([Option(labels.tab_label(self.model.display, e), id=e) for e in levels])
+        efforts.add_options(
+            [Option(Content(labels.tab_label(self.model.display, e)), id=e) for e in levels]
+        )
         efforts.highlighted = levels.index("medium") if "medium" in levels else 0
 
     @on(OptionList.OptionSelected, "#models")
@@ -87,9 +101,9 @@ class StopPicker(ModalScreen[list[str] | None]):
         Binding("a", "select_all", "Select all"),
     ]
 
-    def __init__(self, title: str, agents: list[AgentTab]) -> None:
+    def __init__(self, title: str | Content, agents: list[AgentTab]) -> None:
         super().__init__()
-        self.title_text = title
+        self.title_text = as_written(title)
         self.agents = agents
 
     def compose(self) -> ComposeResult:
@@ -97,7 +111,10 @@ class StopPicker(ModalScreen[list[str] | None]):
             yield Label(self.title_text, classes="title")
             yield SelectionList[str](
                 *[
-                    (f"{a.label}  [dim]{a.status} · {a.name or a.pane_id}[/dim]", a.pane_id)
+                    (
+                        Content.assemble(a.label, (f"  {a.status} · {a.name or a.pane_id}", "dim")),
+                        a.pane_id,
+                    )
                     for a in self.agents
                 ],
                 id="agents",
@@ -124,16 +141,16 @@ class Confirm(ModalScreen[bool]):
         Binding("n,escape", "answer(False)", "No"),
     ]
 
-    def __init__(self, title: str, body: str) -> None:
+    def __init__(self, title: str | Content, body: str) -> None:
         super().__init__()
-        self.title_text = title
+        self.title_text = as_written(title)
         self.body = body
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Label(self.title_text, classes="title")
             with VerticalScroll(id="confirm-body"):
-                yield Static(Text(self.body))
+                yield Static(Content(self.body))
             yield Label("[b]y[/b] proceed   [b]n[/b] cancel")
 
     def action_answer(self, yes: bool) -> None:

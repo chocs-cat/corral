@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from rich.text import Text
+from rich.text import Text, TextType
 from textual import on, work
 from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
@@ -224,6 +224,10 @@ class PathSuggester(Suggester):
 
 
 class FolderTree(DirectoryTree):
+    def process_label(self, label: TextType) -> Text:
+        """Folder names as they are: a Tree parses a str as markup."""
+        return super().process_label(Text(label) if isinstance(label, str) else label)
+
     def filter_paths(self, paths):
         return [p for p in paths if p.is_dir() and not p.name.startswith(".")]
 
@@ -329,7 +333,7 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
                 title = f"Customize {m.display} (replaces the built-in)"
             else:
                 title = "Edit model" if m else "Add a model"
-            yield Label(title, classes="title")
+            yield Label(Text(title), classes="title")
             with Horizontal(classes="row"):
                 yield Label("Key", classes="field")
                 yield Input(m.key if m else "", placeholder="opus", id="m-key")
@@ -340,7 +344,7 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
             with Horizontal(classes="row"):
                 yield Label("Agent", classes="field")
                 yield Select(
-                    [(k, k) for k in self.kinds],
+                    [(Text(k), k) for k in self.kinds],
                     value=m.tool if m else ("claude" if "claude" in self.kinds else self.kinds[0]),
                     allow_blank=False,
                     id="m-tool",
@@ -432,7 +436,7 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
         if spec:
             self.dismiss(spec)
         else:
-            self.notify(error, severity="error")
+            self.notify(error, severity="error", markup=False)
 
     @on(Button.Pressed, "#m-cancel")
     def action_cancel(self) -> None:
@@ -533,6 +537,7 @@ class SettingsScreen(Screen[Config | None]):
                         f"This session uses {self.root_override} (--root or $CORRAL_ROOT), "
                         "which overrides this setting.",
                         classes="warning",
+                        markup=False,
                     )
                 with Horizontal(classes="row"):
                     yield Label("Scan depth", classes="field")
@@ -679,7 +684,9 @@ class SettingsScreen(Screen[Config | None]):
         with Horizontal(id="bottom"):
             where = config.tilde(self.path)
             yield Static(
-                f"saved to {where}" + ("" if self.orig.path else " (a new file)"), id="file"
+                f"saved to {where}" + ("" if self.orig.path else " (a new file)"),
+                id="file",
+                markup=False,
             )
             yield Button("Save", variant="primary", id="save")
             yield Button("Cancel", id="cancel")
@@ -971,9 +978,15 @@ class SettingsScreen(Screen[Config | None]):
         for i in range(len(self.util_layout)):
             self.update_util_status(i)
         if res.action == "installed":
-            self.notify(f"{name} installed: {config.tilde(Path(res.path or ''))}")
+            self.notify(f"{name} installed: {config.tilde(Path(res.path or ''))}", markup=False)
         elif res.action != "have":
-            self.notify(res.error, title=f"{name} was not installed", severity="error", timeout=10)
+            self.notify(
+                res.error,
+                title=f"{name} was not installed",
+                severity="error",
+                timeout=10,
+                markup=False,
+            )
 
     async def run_install(self, name: str) -> tools.InstallResult:
         """Hand the terminal to the installer (it may ask for a password or
@@ -1016,9 +1029,9 @@ class SettingsScreen(Screen[Config | None]):
         hint = self.query_one(f"#h-{name}-hint", Static)
         if self.query_one(f"#h-{name}-command", Input).value.strip():
             detected = shlex.join(st.detected) if st.detected else "nothing (not installed)"
-            hint.update(f"yours, instead of {detected}; empty it to go back")
+            hint.update(Text(f"yours, instead of {detected}; empty it to go back"))
         elif st.detected:
-            hint.update(f"empty: the way it was installed ({st.via})")
+            hint.update(Text(f"empty: the way it was installed ({st.via})"))
         else:
             hint.update("empty: worked out once it's installed")
 
@@ -1049,7 +1062,7 @@ class SettingsScreen(Screen[Config | None]):
                 Text(m.key, style=dim),
                 Text(m.display, style=dim),
                 config.SOURCE_NAMES.get(m.source, m.source),
-                " ".join(draft.efforts_of(m)),
+                Text(" ".join(draft.efforts_of(m))),
                 status,
                 key=m.key,
             )
@@ -1060,7 +1073,8 @@ class SettingsScreen(Screen[Config | None]):
         table = self.query_one("#custom-table", DataTable)
         table.clear()
         for m in self.custom:
-            table.add_row(m.key, m.display, m.tool, join_args(m.args), key=m.key)
+            cells = (m.key, m.display, m.tool, join_args(m.args))
+            table.add_row(*(Text(c) for c in cells), key=m.key)
         if custom is not None and self.custom:
             table.move_cursor(row=max(0, min(custom, len(self.custom) - 1)))
         self.update_hide_button()
@@ -1089,7 +1103,7 @@ class SettingsScreen(Screen[Config | None]):
         before = len(self.default_agents)
         self.default_agents = [s for s in self.default_agents if ops.parse_spec(s)[0] in offered]
         if len(self.default_agents) != before:
-            self.notify(f"{display} was also removed from the default agent tabs")
+            self.notify(f"{display} was also removed from the default agent tabs", markup=False)
         self.render_agents()
 
     @on(Button.Pressed, "#builtin-hide")
@@ -1263,7 +1277,7 @@ class SettingsScreen(Screen[Config | None]):
             config.save(cfg, self.path)
             saved = config.load_file(self.path)
         except ConfigError as e:
-            self.notify(str(e), title="Not saved", severity="error", timeout=8)
+            self.notify(str(e), title="Not saved", severity="error", timeout=8, markup=False)
             return
         self.dismiss(saved)
 

@@ -194,6 +194,7 @@ class CorralApp(App):
                 f"{config.tilde(self.cfg.root)} doesn't exist -- choose your project root",
                 severity="warning",
                 timeout=10,
+                markup=False,
             )
             self.action_settings()
         elif not self.cfg.path:
@@ -235,7 +236,9 @@ class CorralApp(App):
         try:
             screen = SettingsScreen(self.config_path, kinds, self.root_override)
         except ConfigError as e:
-            self.notify(str(e), title="Can't read the settings file", severity="error")
+            self.notify(
+                str(e), title="Can't read the settings file", severity="error", markup=False
+            )
             return
         self.push_screen(screen, self.apply_settings)
 
@@ -257,7 +260,7 @@ class CorralApp(App):
         self.refresh_timer = self.set_interval(saved.refresh_seconds, self.action_refresh)
         self.render_table()
         self.action_rescan()
-        self.notify(f"Saved to {config.tilde(self.config_path)}")
+        self.notify(f"Saved to {config.tilde(self.config_path)}", markup=False)
 
     # data
 
@@ -298,7 +301,7 @@ class CorralApp(App):
                     self.expanded.add(a)
         with contextlib.suppress(NoMatches):  # the app quit while herdr was answering
             banner = self.query_one("#error", Static)
-            banner.update(error)
+            banner.update(Text(error))
             banner.set_class(bool(error), "visible")
             self.render_table()
 
@@ -593,10 +596,14 @@ class CorralApp(App):
         if not p:
             return None
         if p.rel in self.busy:
-            self.notify(f"{p.rel}: an operation is still running", severity="warning")
+            self.notify(f"{p.rel}: an operation is still running", severity="warning", markup=False)
             return None
         if need_ws and not self.st(p.rel).ws:
-            self.notify(f"{p.rel} has no workspace yet -- press o to build one", severity="warning")
+            self.notify(
+                f"{p.rel} has no workspace yet -- press o to build one",
+                severity="warning",
+                markup=False,
+            )
             return None
         return p
 
@@ -669,14 +676,15 @@ class CorralApp(App):
             return
         running = [a for a in s.agents if a.running and a.pane_id]
         if not running:
-            self.notify(f"{p.rel}: no running agents", severity="warning")
+            self.notify(f"{p.rel}: no running agents", severity="warning", markup=False)
             return
 
         def picked(panes: list[str] | None) -> None:
             if panes:
                 self.run_op(p.rel, f"stop {' '.join(panes)}", ops.stop, self.cfg, panes, ws=ws.id)
 
-        self.push_screen(StopPicker(f"Stop agents in [b]{p.rel}[/b] ({ws.id})", running), picked)
+        title = Content.assemble("Stop agents in ", (p.rel, "bold"), f" ({ws.id})")
+        self.push_screen(StopPicker(title, running), picked)
 
     @work(group="ops")
     async def action_close_ws(self) -> None:
@@ -690,6 +698,7 @@ class CorralApp(App):
             self.notify(
                 f"{ws.id} is the workspace corral runs in -- close it from another one",
                 severity="error",
+                markup=False,
             )
             return
         ok, plan = await self.plan(ops.close, [ws.id])
@@ -698,8 +707,12 @@ class CorralApp(App):
             return
         if await self.push_screen_wait(
             Confirm(
-                f"Close workspace [b]{ws.id}[/b] '{ws.label}'? Every tab, pane and running "
-                "agent in it goes too. This cannot be undone.",
+                Content.assemble(
+                    "Close workspace ",
+                    (ws.id, "bold"),
+                    f" '{ws.label}'? Every tab, pane and running agent in it goes too. "
+                    "This cannot be undone.",
+                ),
                 plan.strip(),
             )
         ):
@@ -721,7 +734,7 @@ class CorralApp(App):
         res = await asyncio.to_thread(ops.reveal_folder, p.path, report=self._reporter())
         if res.action == "failed":
             log.write(Text("  failed", style="red"))
-            self.notify(res.error, title=f"Couldn't reveal {p.rel}", severity="error")
+            self.notify(res.error, title=f"Couldn't reveal {p.rel}", severity="error", markup=False)
         else:
             log.write(Text("  done", style="green"))
 

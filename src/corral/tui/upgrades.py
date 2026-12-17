@@ -14,6 +14,7 @@ from textual import on, work
 from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
+from textual.content import Content
 from textual.screen import Screen
 from textual.widgets import Button, Footer, Label, Static
 
@@ -145,7 +146,7 @@ class UpgradeScreen(Screen[None]):
         )
         button = self.query_one(f"#u-{name}-upgrade", Button)
         button.set_class(not self.checked or not st.upgradable, "hidden")
-        button.label = (
+        button.label = Content(
             f"Upgrade {st.title} to {st.latest}"
             if st.outdated and not st.custom
             else f"Upgrade {st.title}"
@@ -223,12 +224,16 @@ class UpgradeScreen(Screen[None]):
         for r in results:
             title = title_of(r.name)
             if r.action == "upgraded":
-                self.notify(f"{title} upgraded: {r.before or '?'} → {r.after or '?'}")
+                self.notify(f"{title} upgraded: {r.before or '?'} → {r.after or '?'}", markup=False)
             elif r.action == "current":
-                self.notify(f"{title} {r.after or ''} is already the latest")
+                self.notify(f"{title} {r.after or ''} is already the latest", markup=False)
             else:
                 self.notify(
-                    r.error, title=f"{title} was not upgraded", severity="error", timeout=10
+                    r.error,
+                    title=f"{title} was not upgraded",
+                    severity="error",
+                    timeout=10,
+                    markup=False,
                 )
 
     # leaving

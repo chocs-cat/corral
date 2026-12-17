@@ -196,7 +196,7 @@ async def test_reveal_failure_notifies(mac, herdr, cfg, root, opener, monkeypatc
         app.move_to("scratch")
         await pilot.press("r")
         await settle(pilot, app)
-        assert ("boom", {"title": "Couldn't reveal scratch", "severity": "error"}) in notes
+        assert ("boom", "Couldn't reveal scratch") in [(m, kw.get("title")) for m, kw in notes]
         # The log wraps the long line, so compare without whitespace.
         log = "".join("".join(line.text.split()) for line in app.query_one("#log", RichLog).lines)
         path = (root / "scratch").resolve()
