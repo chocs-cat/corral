@@ -190,7 +190,7 @@ TUI or edit the file.
 | `x` | close the workspace: shows what goes with it, runs on `y` |
 | `r` | reveal: open the folder in Finder (xdg-open on Linux), with or without a workspace |
 | `f` | make the project a favorite, or stop it being one |
-| `K` `J` (shift+↑ ↓) | move a favorite up or down in the favorites section |
+| `K` `J` (shift+↑ ↓) | move a favorite up or down in the favorites section (shown in the footer on a favorite) |
 | `→` `←` space | unfold / fold / toggle the tree |
 | `/` `g` `q` | filter, refresh, quit |
 | `U` | upgrades: Claude Code's and Codex's versions, and upgrading them |

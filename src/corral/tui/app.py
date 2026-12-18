@@ -128,8 +128,9 @@ class CorralApp(App):
         Binding("x", "close_ws", "Close WS"),
         Binding("r", "reveal", "Reveal"),
         Binding("f", "favorite", "Favorite"),
-        Binding("K,shift+up", "move_favorite(-1)", "Move up", show=False),
-        Binding("J,shift+down", "move_favorite(1)", "Move down", show=False),
+        # shown in the footer only on a favorite (check_action)
+        Binding("K,shift+up", "move_favorite(-1)", "Move up"),
+        Binding("J,shift+down", "move_favorite(1)", "Move down"),
         Binding("slash", "filter", "Filter"),
         Binding("g", "rescan", "Refresh"),
         Binding("U", "upgrades", "Upgrades"),
@@ -223,7 +224,13 @@ class CorralApp(App):
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         # False: disabled, and hidden from the footer
-        return not (action in self.MAIN_SCREEN_ACTIONS and len(self.screen_stack) > 1)
+        if action in self.MAIN_SCREEN_ACTIONS and len(self.screen_stack) > 1:
+            return False
+        if action == "move_favorite":  # the footer has no room for them elsewhere
+            with contextlib.suppress(NoMatches):  # before the list is mounted
+                return self.current_rel() in self.favs
+            return False
+        return True
 
     # upgrades
 
@@ -450,6 +457,7 @@ class CorralApp(App):
         if current and current in table.rows:
             table.move_cursor(row=table.get_row_index(current))
         self.update_details()
+        self.refresh_bindings()
 
     def current_rel(self) -> str | None:
         table = self.query_one("#projects", DataTable)
@@ -502,6 +510,7 @@ class CorralApp(App):
     @on(DataTable.RowHighlighted, "#projects")
     def row_highlighted(self) -> None:
         self.update_details()
+        self.refresh_bindings()  # Move up/down show only on a favorite
 
     @on(DataTable.RowSelected, "#projects")
     def row_selected(self) -> None:

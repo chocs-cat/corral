@@ -5,6 +5,7 @@ import os
 
 import pytest
 from textual.widgets import DataTable, Input, RichLog
+from textual.widgets._footer import FooterKey
 from textual.widgets._header import HeaderTitle
 
 from corral import cli, config, ops
@@ -315,6 +316,23 @@ async def test_favorite_keys_toggle_and_move_and_save(herdr, root, fav_file, cap
     async with app.run_test(size=(150, 40)) as pilot:
         await settle(pilot, app)
         assert rows(app)[:3] == ["shop", "courses", "MCPs"]
+
+
+def footer(app):
+    return {k.description for k in app.screen.query(FooterKey)}
+
+
+async def test_the_footer_shows_the_move_keys_only_on_a_favorite(herdr, root, fav_file):
+    app = fav_app(herdr, fav_file)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        await wait_for(pilot, lambda: "Favorite" in footer(app))
+        assert "Move up" not in footer(app)
+        await press_on(pilot, app, "courses", "f", until=lambda: "Move up" in footer(app))
+        assert {"Move up", "Move down"} <= footer(app)
+        app.move_to("MCPs")
+        await wait_for(pilot, lambda: "Move up" not in footer(app))
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
