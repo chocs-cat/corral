@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.2](https://github.com/chocs-cat/corral/compare/v0.13.1...v0.13.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **tui:** don't refresh the footer once the app has no screen ([#112](https://github.com/chocs-cat/corral/issues/112)) ([7f8db2f](https://github.com/chocs-cat/corral/commit/7f8db2f15d979811b2e3cf9d3da8eba227174d68)), refs [#108](https://github.com/chocs-cat/corral/issues/108) [#104](https://github.com/chocs-cat/corral/issues/104)
+
 ## [0.13.1](https://github.com/chocs-cat/corral/compare/v0.13.0...v0.13.1) (2026-12-18)
 
 
