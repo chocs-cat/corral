@@ -50,7 +50,9 @@ async def open_tab(pilot, app) -> SettingsScreen:
 async def editor(pilot, app, s: SettingsScreen, button: str) -> ControlTabEditor:
     s.query_one(f"#control-{button}", Button).press()
     await wait_for(pilot, lambda: isinstance(app.screen, ControlTabEditor))
-    await wait_for(pilot, lambda: bool(app.screen.query("#c-cancel")))
+    # Wait for the Runs select's own mount, which fills in its label: a test
+    # that ends with the editor still mounting tears it down mid-mount (#108).
+    await wait_for(pilot, lambda: any(w.is_mounted for w in app.screen.query("#c-runs")))
     return app.screen
 
 
@@ -169,7 +171,7 @@ async def test_an_entry_that_breaks_a_rule_is_refused_with_its_reason(herdr, cfg
             ({"name": "X", "folder": "notes"}, "folder: expected an absolute or ~ path"),
         ):
             await fill(pilot, e, **fields)
-            assert shown(e, "#c-error") == reason
+            await wait_for(pilot, lambda r=reason: shown(e, "#c-error") == r)
             await pilot.press("ctrl+s")
             await pilot.pause()
             assert app.screen is e

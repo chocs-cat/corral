@@ -510,7 +510,10 @@ class CorralApp(App):
     @on(DataTable.RowHighlighted, "#projects")
     def row_highlighted(self) -> None:
         self.update_details()
-        self.refresh_bindings()  # Move up/down show only on a favorite
+        # Move up/down show only on a favorite. The table can still post this
+        # while the app shuts down, when there is no screen left to refresh.
+        if self.screen_stack:
+            self.refresh_bindings()
 
     @on(DataTable.RowSelected, "#projects")
     def row_selected(self) -> None:
