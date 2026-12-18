@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/chocs-cat/corral/compare/v0.13.0...v0.13.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **tui:** show the keys that move a favorite in the footer on a favorite ([#109](https://github.com/chocs-cat/corral/issues/109)) ([b3f82b6](https://github.com/chocs-cat/corral/commit/b3f82b6c47eb54161cab1f46f097502d66cbe97b)), refs [#105](https://github.com/chocs-cat/corral/issues/105)
+
 ## [0.13.0](https://github.com/chocs-cat/corral/compare/v0.12.0...v0.13.0) (2026-12-18)
 
 
