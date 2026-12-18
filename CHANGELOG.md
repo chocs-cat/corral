@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.0](https://github.com/chocs-cat/corral/compare/v0.12.0...v0.13.0) (2026-12-18)
+
+
+### Features
+
+* favorite projects in the config and the CLI ([#100](https://github.com/chocs-cat/corral/issues/100)) ([dd5298a](https://github.com/chocs-cat/corral/commit/dd5298adbaedd600cc35a6e62f334d760a1e588b))
+* **tui:** favorites section with keys to mark and reorder them ([#103](https://github.com/chocs-cat/corral/issues/103)) ([86e3ca2](https://github.com/chocs-cat/corral/commit/86e3ca2123745f3ee23770c7895d17a4dfbb11a5)), refs [#97](https://github.com/chocs-cat/corral/issues/97) [#101](https://github.com/chocs-cat/corral/issues/101)
+
 ## [0.12.0](https://github.com/chocs-cat/corral/compare/v0.11.0...v0.12.0) (2026-12-17)
 
 
