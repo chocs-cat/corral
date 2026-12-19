@@ -61,14 +61,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # Written from [repokit.ci] in .agents/repokit.toml: change the matrix
+      # there first. The oldest and newest supported Python on Linux; macOS
+      # is checked locally before each push.
       matrix:
         os: [ubuntu-latest]
-        python: ["3.11", "3.12", "3.13"]
-        # One macOS job: hosted macOS runners are scarce, and little of corral
-        # is specific to macOS.
-        include:
-          - os: macos-latest
-            python: "3.13"
+        python: ["3.11", "3.15"]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
