@@ -176,7 +176,9 @@ the code site and in the doc that carries the rule.
   the changelog by hand. Unit commits on a chunk branch keep their relay
   titles; only the squash commit reaches `master`, titled without the chunk
   ID. Merging a release pull request publishes to PyPI: the maintainer's
-  call.
+  call. To cut a release, use repokit's release skill (`repokit:release`):
+  it reviews the release pull request against its commits, merges it on the
+  maintainer's go-ahead, and verifies what that publishes.
 - **Issues:** GitHub Issues, as *Roadmap* describes: review follow-ups and
   ideas are filed as issues, a project or maintenance chunk may start from
   one, and the pull request that finishes it closes it.

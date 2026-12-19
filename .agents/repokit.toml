@@ -6,7 +6,7 @@ source = "https://github.com/johnfoland/repokit"
 
 # The highest entry in repokit's MIGRATIONS.md this repo has been reviewed
 # against.
-level = 6
+level = 7
 
 # Entries (by number) at or below `level` the owner put off. Later runs offer
 # them again.
@@ -18,11 +18,16 @@ deferred = []
 
 [repokit]
 # Optional pieces and settings the repo has, from: check, ci, dependabot,
-# release-please, roadmap, protection.
+# release-please, hand-cut, roadmap, protection.
 pieces = ["ci", "dependabot", "release-please", "roadmap", "protection"]
 
 # Pieces (by name) the owner turned down, with the reason.
 [repokit.declined]
+
+# GitHub settings (by API name, as allow_merge_commit = "…") the owner keeps
+# different from repokit's defaults, with the reason. repokit changes only
+# its own fields and doesn't offer to reset these.
+[repokit.kept]
 
 # The check matrix: every place the check command runs. This table is the
 # source of truth; repokit writes the jobs in .github/workflows/ci.yml from it
