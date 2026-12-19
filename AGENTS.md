@@ -29,10 +29,6 @@ The roadmap is the issue list on `chocs-cat/corral`. Keep it current:
   `question`) where one fits.
 - **The repo is public, and so are its issues.** Write them for any reader:
   no private paths, hostnames, workspace names or personal details.
-- Ideas, bugs and follow-ups are issues. The design and delivery plan for
-  anything bigger than one chunk live in a relay project file, and each
-  chunk in its brief, both linking the issues they come from (DEC-17,
-  DEC-23).
 - Before starting work, look for an existing issue and reference it. Close
   issues from the PR that resolves them (`Fixes #12` in the PR body).
 - Comment on an issue when you learn something that matters to whoever
@@ -40,25 +36,40 @@ The roadmap is the issue list on `chocs-cat/corral`. Keep it current:
 
 ## Workflow
 
-- **Code changes arrive through the relay:** one `chunk/<id>` branch and
-  pull request per chunk, or a `quick/<slug>` one for a small change, plus
-  `plan/<slug>` branches for planning changes (docs, the decision log). Pull
-  requests squash-merge. Don't commit to `master`; release-please is the only
-  thing that does.
-- Conventional Commits for PR titles (CI checks them): `feat:`, `fix:`,
-  `docs:`, `refactor:`, `test:`, `ci:`, `build:`, `chore:`, with a scope
-  where useful (`fix(tui): …`). The title becomes the squash commit
-  release-please reads, so choose the type for the user-visible effect.
-  Unit commits on a chunk branch keep their relay titles.
-- Don't edit versions or `CHANGELOG.md`; release-please owns them. Merging
-  a release PR publishes to PyPI, so that is the maintainer's call.
-- Before pushing, run the gate (below): `uv run pytest`, `uv run ruff check .`,
-  `uv run ruff format --check .`, `uv run ty check`. CI runs the same, plus
-  a packaging check, and `master` only merges once **CI passed** is green;
-  don't bypass it (no `gh pr merge --admin`).
+- **One branch and pull request per change.** Don't commit to `master`;
+  release-please is the only thing that does.
+- Conventional Commits for commit messages *and* PR titles (CI checks
+  titles): `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `ci:`, `build:`,
+  `chore:`, with a scope where useful (`fix(tui): …`). The type decides the
+  version bump and the changelog entry, so choose it for the user-visible
+  effect.
+- Before pushing: `uv run pytest`, `uv run ruff check .`,
+  `uv run ruff format --check .`, `uv run ty check`. CI runs the same on
+  Linux with Python 3.11 and 3.15, plus a packaging check; macOS is checked
+  by running them locally before each push. The matrix is set in
+  `[repokit.ci]` in `.agents/repokit.toml`: change it there first, and keep
+  it small. `master` only merges once **CI passed** is green; don't bypass
+  it (no `gh pr merge --admin`).
 - Keep README.md, CONTRIBUTING.md, `skills/corral/SKILL.md` and the TUI's
   help text in step with any behaviour change, in the same PR.
 - Put behaviour in `ops.py`; the CLI and the TUI both call it.
+
+## Releases
+
+Releases are automated with release-please (DEC-13), from the Conventional
+Commit titles above; CONTRIBUTING.md has the details. To cut one, use
+repokit's release skill (`repokit:release`): it reviews the release pull
+request against its commits, merges it on the maintainer's go-ahead, and
+verifies what that publishes.
+
+- Don't edit versions or `CHANGELOG.md`; release-please owns them. Merging
+  a release PR tags `vX.Y.Z`, creates the GitHub release and publishes to
+  PyPI, so that is the maintainer's call.
+- To force a version, add a `Release-As: X.Y.Z` footer to a commit. To fix
+  the type or wording of an already-merged pull request, add a
+  `BEGIN_COMMIT_OVERRIDE` … `END_COMMIT_OVERRIDE` block with the corrected
+  message to its body before the release pull request merges.
+- Never move or delete a pushed release tag. A bad release is fixed forward.
 
 ## Live herdr: rules
 
@@ -118,11 +129,35 @@ plugin's skills (`/relay:<skill>` in Claude Code, `$relay:<skill>` in Codex):
   and draft pull request, then hands it back for review.
 - `relay:review` reviews the chunk in flight, records the review, and either
   sends it back for rework or merges it.
-- `relay:release` cuts a version: by hand from the changelog, or by
-  reviewing and merging release-please's release pull request. It is only
-  ever run on purpose, never by `relay:go`.
 
-Code reaches the integration branch only through a chunk or fix pull
+Releases are not cut by the relay: the tool the *Releases* section names
+cuts them. relay tells the release system from the repository: a
+`release-please-config.json` at the root means release-please; otherwise a
+*Releases* section means hand-cut releases from the changelog; otherwise
+none. When something is releasable and no chunk is in flight, `relay:go`
+offers a release and, on a yes, follows the *Releases* section.
+
+When AGENTS.md has a *Roadmap: GitHub Issues* section, relay follows it, and
+issues are on: ideas, bugs, and follow-ups are issues. Follow-ups are
+collected at each hand-off and filed once the maintainer picks which, related
+ones grouped into one. The design and delivery plan for anything bigger than
+one chunk live in a project file, and each chunk in its brief, both linking
+the issues they come from; a project, fix, or maintenance chunk may start from
+an issue, and the pull request that finishes it closes it (DEC-17, DEC-23).
+Without that section, follow-ups live in the status file.
+
+The *Workflow* section's branch and pull request rules apply to relay's work
+as written: a chunk, a `relay:quick` change, and a planning change (doc fixes,
+decision-log entries) are each one change, on its own branch (`chunk/<id>`,
+`quick/<slug>`, `plan/<slug>`) and pull request into the integration branch.
+Pull requests squash-merge, so the pull request title becomes the one commit
+that reaches the integration branch, and it follows the repository's
+commit-message rules (Conventional Commits, where the *Releases* section asks
+for them). Unit commits on a chunk branch are exempt from those rules: they
+keep relay titles (`P0002-C03-a: …`) and never reach the integration branch
+on their own.
+
+Code reaches the integration branch only through a chunk or quick pull
 request, so every change gets tests and a CI run. The status file is the
 handoff between sessions: run each step in a fresh session. Every step ends
 with a few plain lines for the maintainer (what changed, what is worth
@@ -156,32 +191,13 @@ the code site and in the doc that carries the rule.
 - **Integration branch:** `master`. Chunk and planning pull requests
   squash-merge here.
 - **Release branch:** same as the integration branch.
-- **Gate:** `uv run pytest && uv run ruff check . && uv run ruff format --check . && uv run ty check`,
-  which runs the tests, the linter, the format check and the type checker.
-  It passes before every unit commit and push. CI runs these same targets,
-  on Linux with Python 3.11 and 3.15, plus a packaging check the gate
-  leaves out; macOS is checked by running the gate locally before each push.
-  Change the matrix in `[repokit.ci]` in `.agents/repokit.toml` first, and
-  keep it small: a job needs a reason there. A single gate command is #37.
+- **Gate:** the command AGENTS.md's *Commands* section gives for running
+  every check, until it has one: `uv run pytest && uv run ruff check . &&
+  uv run ruff format --check . && uv run ty check`, which runs the tests,
+  the linter, the format check and the type checker (a single check command
+  is #37). It passes before every unit commit and push.
 - **Gate budget:** 3 minutes. A change that pushes the gate past it makes its
   tests cheaper first.
-- **CI:** `.github/workflows/ci.yml` runs the gate on pull requests,
-  including drafts, except those that only touch paths its `SKIP` pattern
-  lists (`docs/`, agent instructions, contributor docs, config for tools CI
-  doesn't run), where **CI passed** reports success without running it;
-  pushes to `master` run it too. `master` requires the
-  **CI passed** and **conventional commit titles** checks.
-- **Releases:** release-please (DEC-13): a chunk pull request's title is a
-  Conventional Commit for the chunk's user-visible effect, and nobody edits
-  the changelog by hand. Unit commits on a chunk branch keep their relay
-  titles; only the squash commit reaches `master`, titled without the chunk
-  ID. Merging a release pull request publishes to PyPI: the maintainer's
-  call. To cut a release, use repokit's release skill (`repokit:release`):
-  it reviews the release pull request against its commits, merges it on the
-  maintainer's go-ahead, and verifies what that publishes.
-- **Issues:** GitHub Issues, as *Roadmap* describes: review follow-ups and
-  ideas are filed as issues, a project or maintenance chunk may start from
-  one, and the pull request that finishes it closes it.
 - **Risky changes:** stored data, job handling, anything that could interrupt
   or lose work in progress, security, and release machinery, plus stopping
   agents and closing workspaces (`stop`, `close`, `--fresh`), saving the
@@ -212,3 +228,7 @@ the code site and in the doc that carries the rule.
     hostnames, workspace names or personal details.
 - **Environment:** none beyond `uv` on `PATH`; `uv run` syncs the
   environment.
+- **Repository settings:** relay needs squash merges and force-push blocked
+  on `chunk/**` (a ruleset enforces it). Keep them when changing the
+  repository's settings. Never force-push a chunk branch, whether or not
+  GitHub enforces it.
