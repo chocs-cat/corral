@@ -146,10 +146,11 @@ the issues they come from; a project, fix, or maintenance chunk may start from
 an issue, and the pull request that finishes it closes it (DEC-17, DEC-23).
 Without that section, follow-ups live in the status file.
 
-The *Workflow* section's branch and pull request rules apply to relay's work
-as written: a chunk, a `relay:quick` change, and a planning change (doc fixes,
-decision-log entries) are each one change, on its own branch (`chunk/<id>`,
-`quick/<slug>`, `plan/<slug>`) and pull request into the integration branch.
+When AGENTS.md has a *Workflow* section, its branch and pull request rules
+apply to relay's work as written. Either way, a chunk, a `relay:quick` change,
+and a planning change (doc fixes, decision-log entries) are each one change,
+on its own branch (`chunk/<id>`, `quick/<slug>`, `plan/<slug>`) and pull
+request into the integration branch.
 Pull requests squash-merge, so the pull request title becomes the one commit
 that reaches the integration branch, and it follows the repository's
 commit-message rules (Conventional Commits, where the *Releases* section asks
