@@ -1170,7 +1170,12 @@ class SettingsScreen(Screen[Config | None]):
     @on(Button.Pressed, ".tool-install")
     @work(exclusive=True, group="settings-install")
     async def install_tool(self, event: Button.Pressed) -> None:
-        name = event.button.name or ""
+        # Where the app can't suspend, the install runs in the background and
+        # the screen can close meanwhile; then there is nothing to update.
+        with contextlib.suppress(NoMatches):
+            await self._install_tool(event.button.name or "")
+
+    async def _install_tool(self, name: str) -> None:
         tool, st = tools.known(name), tools.status_of(name)
         if not tool or st.installed or not st.install:
             self.update_tools()
@@ -1309,6 +1314,12 @@ class SettingsScreen(Screen[Config | None]):
     async def check_harnesses(self) -> None:
         """Show each harness's version, then the latest version out (asking
         takes a moment, so off the UI thread)."""
+        # The screen can close while a check runs; its widgets are gone then,
+        # and the check just stops.
+        with contextlib.suppress(NoMatches):
+            await self._check_harnesses()
+
+    async def _check_harnesses(self) -> None:
         for checking in (True, False):
             for h in harnesses.HARNESSES:
                 st = await asyncio.to_thread(harnesses.status_of, h.name, check_latest=not checking)

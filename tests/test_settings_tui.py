@@ -1,7 +1,9 @@
 """The settings screen, driven headlessly against the fake herdr."""
 
+import asyncio
 import shlex
 import shutil
+import threading
 import tomllib
 from pathlib import Path
 
@@ -13,6 +15,7 @@ from textual.widgets import (
     Input,
     OptionList,
     Select,
+    Static,
     Switch,
     TabbedContent,
 )
@@ -646,6 +649,39 @@ def harness_calls(monkeypatch):
     monkeypatch.setattr(harnesses, "status_of", status_of)
     monkeypatch.setattr(harnesses, "upgrade", upgrade)
     return calls
+
+
+async def test_closing_the_screen_while_harnesses_are_checked(app, monkeypatch):
+    """A check that comes back after the screen's widgets are gone, but before
+    the screen has cancelled its workers, just stops."""
+    started, release, returned = threading.Event(), threading.Event(), threading.Event()
+
+    def status_of(name, settings=None, *, check_latest=False, **kw):
+        started.set()
+        release.wait(10)
+        returned.set()
+        return harnesses.HarnessStatus(
+            name, name, "https://x", None, None, None, "", None, None, False
+        )
+
+    async def on_unmount(self) -> None:
+        # Hold the screen's teardown, its widgets half gone, until the
+        # pending check has come back.
+        if self.id == "h-codex-status":
+            release.set()
+            await asyncio.to_thread(returned.wait, 10)
+
+    monkeypatch.setattr(harnesses, "status_of", status_of)
+    monkeypatch.setattr(Static, "on_unmount", on_unmount, raising=False)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await settle(pilot, app)
+        await pilot.press("comma")
+        await wait_for(pilot, lambda: isinstance(app.screen, SettingsScreen) and started.is_set())
+        s = app.screen
+        await pilot.press("escape")
+        await wait_for(pilot, lambda: app.screen is not s and returned.is_set())
+        await settle(pilot, app)
+        assert not isinstance(app.screen, SettingsScreen)
 
 
 async def test_harnesses_tab_shows_versions_and_saves_the_command(app, cfg_path, harness_calls):
