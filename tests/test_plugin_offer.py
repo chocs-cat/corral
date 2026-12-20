@@ -5,6 +5,7 @@ the stubs of tests/harness_stub.py, never the real ones."""
 import json
 import tomllib
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -178,3 +179,153 @@ def test_an_unreadable_cache_makes_a_look_due(tmp_path, monkeypatch, text):
 
 def test_the_cache_defaults_under_the_home_state_dir(home):
     assert plugin.look_file() == home / ".local" / "state" / "corral" / "plugin-look.json"
+
+
+# --- the interactive CLI ---------------------------------------------------------
+
+
+class Stdin:
+    """A terminal's stdin that answers `answer`, and counts reads."""
+
+    def __init__(self, answer: str = "") -> None:
+        self.answer, self.reads = answer, 0
+
+    def readline(self) -> str:
+        self.reads += 1
+        return self.answer
+
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.fixture
+def term(monkeypatch, tmp_path):
+    """A terminal on stdin and stdout, a scratch state dir and config file."""
+    monkeypatch.setattr(cli, "_on_terminal", lambda: True)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('# mine\nroot = "/tmp"\n')
+
+    def run(*args: str, answer: str = "") -> tuple[int, int, Path]:
+        stdin = Stdin(answer)
+        monkeypatch.setattr("sys.stdin", stdin)
+        code = cli.main([*args, "--config", str(cfg)])
+        return code, stdin.reads, cfg
+
+    return run
+
+
+def missing_both(stubs) -> None:
+    stubs.install("claude")
+    stubs.install("codex")
+
+
+def test_an_interactive_command_asks_and_yes_installs(stubs, term, capsys):
+    missing_both(stubs)
+    code, reads, _ = term("config", "path", answer="y\n")
+    assert (code, reads) == (0, 1)
+    err = capsys.readouterr().err
+    assert "Claude Code and Codex" in err
+    assert "installed its plugin in Codex" in err
+    assert plugin.status_of("claude").current
+    assert plugin.status_of("codex").current
+
+
+def test_not_now_installs_nothing_and_asks_at_the_next_look(stubs, term, capsys):
+    missing_both(stubs)
+    assert term("config", "path", answer="n\n")[:2] == (0, 1)
+    assert stubs.changes("claude") == stubs.changes("codex") == []
+    plugin.look_file().unlink()  # the next look
+    assert term("config", "path", answer="n\n")[:2] == (0, 1)
+
+
+def test_dont_ask_again_saves_the_setting_and_never_looks_again(stubs, term):
+    missing_both(stubs)
+    code, reads, cfg = term("config", "path", answer="d\n")
+    assert (code, reads) == (0, 1)
+    assert stubs.changes("claude") == []
+    assert config.load_file(cfg).plugin_install is False
+    assert cfg.read_text().startswith("# mine\n")
+    plugin.look_file().unlink()
+    before = len(stubs.calls("claude"))
+    assert term("config", "path", answer="y\n")[:2] == (0, 0)
+    assert len(stubs.calls("claude")) == before
+
+
+def test_a_version_mismatch_re_pins_without_a_question(stubs, term, capsys):
+    stubs.install("claude", source=REPO, ref="v0.1.0", plugin="0.1.0")
+    code, reads, _ = term("config", "path")
+    assert (code, reads) == (0, 0)
+    assert plugin.status_of("claude").current
+    assert f"updated its plugin in Claude Code to {__version__}" in capsys.readouterr().err
+
+
+def test_a_failed_re_pin_is_one_line_and_leaves_the_exit_code(stubs, term, capsys):
+    stubs.install("claude", source=REPO, ref="v0.1.0", plugin="0.1.0", fail=("add",))
+    assert term("config", "path")[:2] == (0, 0)
+    lines = [ln for ln in capsys.readouterr().err.splitlines() if ln.startswith("corral:")]
+    assert len(lines) == 1
+    assert "couldn't update its plugin in Claude Code" in lines[0]
+
+
+def test_an_unreadable_harness_is_one_line_and_the_command_runs(stubs, term, capsys):
+    stubs.install("claude", fail=("list",))
+    assert term("config", "path")[:2] == (0, 0)
+    out = capsys.readouterr()
+    assert "couldn't read Claude Code's plugins" in out.err
+    assert out.out.strip().endswith("config.toml")
+
+
+def test_a_second_run_within_24_hours_doesnt_look(stubs, term):
+    missing_both(stubs)
+    term("config", "path", answer="n\n")
+    before = len(stubs.calls("claude"))
+    assert term("config", "path", answer="y\n")[:2] == (0, 0)
+    assert len(stubs.calls("claude")) == before
+
+
+# Each with the fake terminal on, so only the one condition stops the look.
+@pytest.mark.parametrize(
+    "args",
+    [("config", "path", "--json"), ("models", "--json")],
+    ids=["config-json", "models-json"],
+)
+def test_json_never_looks(stubs, term, args):
+    missing_both(stubs)
+    assert term(*args, answer="y\n")[1] == 0
+    assert stubs.calls("claude") == stubs.calls("codex") == []
+    assert not plugin.look_file().exists()
+
+
+def test_a_piped_run_never_looks(stubs, term, monkeypatch):
+    missing_both(stubs)
+    monkeypatch.setattr(cli, "_on_terminal", lambda: False)
+    assert term("config", "path", answer="y\n")[1] == 0
+    assert stubs.calls("claude") == []
+    assert not plugin.look_file().exists()
+
+
+@pytest.mark.parametrize("args", [("plugin",), ("plugin", "install", "--dry-run")])
+def test_the_plugin_commands_never_look(stubs, term, args):
+    missing_both(stubs)
+    assert term(*args, answer="y\n")[:2] == (0, 0)
+    assert stubs.changes("claude") == []  # only the command's own listing
+    assert not plugin.look_file().exists()
+
+
+def test_off_never_looks(stubs, term, tmp_path):
+    missing_both(stubs)
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('root = "/tmp"\n[plugin]\ninstall = false\n')
+    assert term("config", "path", answer="y\n")[1] == 0
+    assert stubs.calls("claude") == stubs.calls("codex") == []
+    assert not plugin.look_file().exists()
+
+
+def test_a_bare_corral_leaves_the_look_to_the_tui(stubs, term, monkeypatch):
+    missing_both(stubs)
+    opened = []
+    monkeypatch.setattr(cli, "cmd_tui", lambda ctx: opened.append(ctx) or 0)
+    assert term(answer="y\n")[:2] == (0, 0)
+    assert len(opened) == 1
+    assert stubs.calls("claude") == []

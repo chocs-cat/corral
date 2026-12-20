@@ -361,3 +361,19 @@ def record_look(now: float | None = None) -> None:
         path.write_text(json.dumps({"time": now, "version": __version__}), encoding="utf-8")
     except OSError:
         pass
+
+
+def install_offered(offered: list[Decision]) -> list[InstallResult]:
+    """Install the plugin where the user said yes to the offer."""
+    return [install(d.name) for d in offered]
+
+
+def stop_offering(path: Path) -> None:
+    """ "Don't ask again": save installing as off in the config file at
+    `path` (DEC-33), from the file as it is now, so a session's --root
+    doesn't land in it. Raises ConfigError when it can't be saved."""
+    from corral import config  # config imports nothing of this module's
+
+    cfg = config.load_file(path)
+    cfg.plugin_install = False
+    config.save(cfg, path)
