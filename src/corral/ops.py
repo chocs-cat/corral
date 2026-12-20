@@ -223,18 +223,21 @@ def wait_ready(h: Herdr, target: str, deadline: float) -> str:
 def prompt_tabs(h: Herdr, results: list[TabResult], text: str, report: Report = _quiet) -> None:
     """Give `text` to the agent of every tab in `results` that this command
     added, once it is ready; mark each prompted, or why not. Tabs only
-    focused (have), failed, planned or without an agent get nothing.
+    focused (have), failed, planned or without an agent get nothing. A
+    herdr error for one tab marks it not prompted and moves on.
     Submits and returns: the agent's turn is not waited for (DEC-34)."""
     deadline = time.monotonic() + PROMPT_READY_S
     for r in results:
         if r.action != "added" or not r.agent:
             continue
-        why = wait_ready(h, r.pane or r.agent, deadline)
-        if not why:
-            try:
+        # A herdr error, while waiting or prompting, fails this tab only: the
+        # other tabs are still handled and the whole result reported (#123).
+        try:
+            why = wait_ready(h, r.pane or r.agent, deadline)
+            if not why:
                 h.agent_prompt(r.pane or r.agent, text)
-            except HerdrError as e:
-                why = str(e)
+        except HerdrError as e:
+            why = str(e)
         if why:
             r.prompt_error = why
             report(f"  FAILED {r.label} — not prompted: {why}", error=True)

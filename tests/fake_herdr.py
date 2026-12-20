@@ -37,6 +37,7 @@ class FakeHerdr:
         # agent name -> the statuses it reports on each read after starting,
         # the last one repeating ("busy then ready"); other agents are idle.
         self.status_seq: dict[str, list[str]] = {}
+        self.get_fails: set[str] = set()  # agent names whose agent_get hits a herdr error
         self.prompts: list[tuple[str, str]] = []  # (target, text) submitted
         self.calls: list[tuple] = []
         self.unavailable = False  # the server isn't reachable
@@ -186,6 +187,12 @@ class FakeHerdr:
         self.focused.append(target)
 
     def agent_get(self, target: str) -> Agent | None:
+        if any(
+            self.agents[p]["name"] in self.get_fails
+            for p in self.agents
+            if target in (p, self.agents[p]["name"])
+        ):
+            raise fail("herdr_unavailable", "herdr is not running")
         try:
             return self._agent(target)
         except HerdrError as e:  # as corral.herdr.Herdr.agent_get

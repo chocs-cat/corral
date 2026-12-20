@@ -1084,6 +1084,24 @@ def test_an_agent_never_ready_times_out(herdr, cfg, root, clock):
     assert herdr.prompts == []
 
 
+def test_a_herdr_error_while_waiting_fails_that_tab_only(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    herdr.get_fails.add("claude-opus-high")  # #123
+    first, second = ops.tab(herdr, cfg, ["opus/high", "sonnet"], ws=ws, prompt="go")
+    assert (first.action, first.prompted) == ("added", False)
+    assert "not running" in first.prompt_error
+    assert first.failed
+    assert second.prompted
+    assert herdr.prompts == [(second.pane, "go")]
+
+
+def test_up_keeps_the_result_when_a_wait_fails(herdr, cfg, root, clock):
+    herdr.get_fails.add("claude-opus-high")
+    res = ops.up(herdr, cfg, root / "courses", agents=["opus/high", "sonnet"], prompt="go")
+    assert [t.prompted for t in res.tabs[1:]] == [False, True]
+    assert not res.ok
+
+
 def test_tab_only_focused_gets_no_prompt(herdr, cfg, root, clock):
     ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
     ops.tab(herdr, cfg, ["sonnet"], ws=ws)
