@@ -10,8 +10,12 @@ from collections.abc import Callable
 from textual.worker import WorkerCancelled
 
 
-async def settle(pilot, app, seconds=0.3, timeout=10.0) -> None:
+async def settle(pilot, app, seconds=0.0, timeout=10.0) -> None:
     """Let the app's workers finish.
+
+    Waits for the app to go idle rather than for a fixed time unless
+    `seconds` asks for one (#126): a fixed head start hides races between a
+    worker and the screen it updates.
 
     A worker cancelled by a newer one in its exclusive group counts as settled
     (`wait_for_complete` raises WorkerCancelled for it, #26); a failed worker
@@ -19,13 +23,13 @@ async def settle(pilot, app, seconds=0.3, timeout=10.0) -> None:
     rather than hanging on a worker that waits on a dialog. The wait is
     shielded: `Worker.wait` awaits the worker's own task, so the timeout would
     otherwise cancel the worker and come back as a WorkerCancelled."""
-    await pilot.pause(seconds)
+    await pilot.pause(seconds or None)
     async with asyncio.timeout(timeout):
         while pending := [w for w in app.workers if not w.is_finished]:
             for w in pending:
                 with contextlib.suppress(WorkerCancelled):
                     await asyncio.shield(w.wait())
-    await pilot.pause(0.1)
+            await pilot.pause()
 
 
 async def wait_for(

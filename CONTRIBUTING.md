@@ -4,7 +4,7 @@
 
 ```sh
 uv sync
-uv run pytest
+uv run pytest                 # in parallel (pytest-xdist); -n0 runs it in one process
 uv run ruff check . && uv run ruff format --check .
 uv run ty check               # types (ty is pinned: it's pre-1.0)
 uv run corral --help          # the dev install

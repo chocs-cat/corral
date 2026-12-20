@@ -47,6 +47,7 @@ include = ["src", "tests", "skills", "README.md", "CHANGELOG.md", "LICENSE"]
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.6",
     "ty==1.4.0",
 ]
@@ -54,6 +55,9 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+# Parallel by default (#126): the TUI tests spend most of their time in
+# Textual's idle waits, so workers overlap well.
+addopts = "-n auto"
 
 [tool.ty.environment]
 python-version = "3.11"

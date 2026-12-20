@@ -4,6 +4,7 @@ config file with its comments kept (corral.config.save)."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import shlex
 from collections.abc import Callable
@@ -15,6 +16,7 @@ from textual import on, work
 from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen, Screen
 from textual.suggester import Suggester
 from textual.widgets import (
@@ -909,6 +911,12 @@ class SettingsScreen(Screen[Config | None]):
 
     @work(exclusive=True, group="settings-scan")
     async def scan_root(self) -> None:
+        # The screen can close (saved or cancelled) while the scan waits or
+        # runs; its widgets are gone then, and there is nothing to show.
+        with contextlib.suppress(NoMatches):
+            await self._scan_root()
+
+    async def _scan_root(self) -> None:
         await asyncio.sleep(0.3)  # debounce typing
         status = self.query_one("#root-status", Static)
         root = Path(self.query_one("#root", Input).value.strip() or "~").expanduser()
