@@ -107,6 +107,11 @@ Below 1.0, `feat` bumps the minor version.
 Claude Code plugin marketplace (`.claude-plugin/`), so the skill versions
 with the code.
 
+Changed 2026-12: the one `corral` plugin is also a Codex plugin from the same
+marketplace, and holds every corral skill (`corral`, and `orchestrator`,
+DEC-34), because corral now installs it into both harnesses (DEC-33). A
+second plugin was turned down: its skills couldn't be `/corral:…`.
+
 ## DEC-15: MIT license (2026-09)
 
 ## DEC-16: docs: changes don't release on their own (2026-09)
@@ -529,3 +534,75 @@ Any failed target exits 1; the others still apply.
 favorites, `--favorites` lists only them, and in `--json` every project has
 `favorite`, true for the projects in the list and not for what is inside
 them. `corral config show --json` prints `favorites` whole, in order. (#97)
+
+## DEC-33: corral offers to install its plugin into Claude Code and Codex (2026-12)
+
+corral installs its own plugin (DEC-14) at user level into each harness
+(DEC-22) that is installed and lacks it, using the harness's own plugin
+commands: add the `chocs-cat/corral` marketplace, then install `corral`.
+Writing the harnesses' settings files directly was not considered: their
+formats are theirs.
+
+**Asked, by default.** Installing is on by default, but corral asks first:
+when the TUI starts, and when a CLI command runs interactively (a terminal on
+stdin and stdout, no `--json`). The question offers install, not now (asked
+again next time), and don't ask again. A `--json` or non-terminal run never
+asks and never installs, so an agent or a script driving corral changes no
+harness setup. Installing silently on first run was turned down as too
+surprising for a change to another program's settings; asking only in the TUI
+was turned down because CLI-only users would never be offered it.
+
+**The off switch is a config setting.** "Don't ask again" saves installing as
+off in `config.toml` (saved as DEC-6 describes), where it can be seen, kept in
+a dotfile repo and turned back on in the settings screen. A private state file
+was turned down: it would hide the choice. With it off corral neither offers,
+installs nor updates the plugin, and leaves an installed one alone.
+
+**A missing plugin is just missing.** corral doesn't remember having
+installed it: if the user removes it, corral offers it again, unless
+installing is off.
+
+**Pinned to the release.** The marketplace is pinned to the tag of the
+running corral's version (`vX.Y.Z`), so the skills always describe the CLI
+the user has. When the installed plugin's version differs from corral's,
+corral re-pins and updates it where it would otherwise offer to install,
+without asking again: the user agreed to the plugin, and a stale one
+describes commands that have changed. Bundling the plugin in the Python
+package was turned down (a second marketplace beside the GitHub one, at a
+path that moves on every upgrade); tracking `master` was turned down because
+it describes commands not yet released.
+
+**The CLI.** `corral plugin` reports, per harness, whether it is installed,
+whether the plugin is installed and at which version; `corral plugin install
+[claude|codex]` installs or updates it now, whatever the setting, and never
+asks. With `--json` both report per harness. A harness that is missing is
+skipped and reported; a failed install exits 1 and leaves the other harness
+done. (#118)
+
+## DEC-34: The orchestrator skill spawns, watches and stops only its own agents (2026-12)
+
+`/corral:orchestrator` is the plugin's second skill. It turns the session
+that runs it into an orchestrator: it spawns agent sessions through corral
+(any project, any model and effort), gives each its task, watches their
+status, reads what they produced, and decides what comes next. It starts
+only when the user invokes it; the model never turns it on by itself, in
+either harness.
+
+**It stops and closes only what it created.** The orchestrator keeps the ids
+corral returned for the workspaces, tabs and agents it created, and may stop
+or close those, checking the label first; it never takes a target from a
+listing, and never stops or closes anything else (the live-herdr rule,
+DEC-12). Leaving teardown to the user was considered and turned down.
+
+**The first prompt goes through corral.** `corral tab` and `corral up` take
+`--prompt TEXT`: each agent tab the command opens gets the text as its first
+prompt, sent once the agent is ready for it. A tab the command only focuses
+gets nothing. An agent that doesn't become ready in time, or waits at the
+trust prompt, is reported as not prompted, and the command exits 1. The JSON
+result says, for each agent tab, whether it was prompted. Having the skill
+call `herdr agent prompt` itself was turned down: the startup wait and the
+trust prompt are easier to handle once, in tested code.
+
+This first version only instructs: what orchestration needs beyond spawning,
+prompting, watching and stopping comes in later changes. (#118)
+
