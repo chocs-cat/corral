@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.14.0](https://github.com/chocs-cat/corral/compare/v0.13.2...v0.14.0) (2026-12-20)
+
+
+### Features
+
+* **cli:** --prompt on corral tab and corral up ([#120](https://github.com/chocs-cat/corral/issues/120)) ([b00cda8](https://github.com/chocs-cat/corral/commit/b00cda879d048bbcb79bae779d2dec2d41b97ebe))
+* **cli:** corral plugin and corral plugin install ([#127](https://github.com/chocs-cat/corral/issues/127)) ([729c65f](https://github.com/chocs-cat/corral/commit/729c65fcd69b6afde6d9ec4343c8f0d91edb37c8)), refs [#126](https://github.com/chocs-cat/corral/issues/126) [#118](https://github.com/chocs-cat/corral/issues/118)
+* offer corral's plugin to Claude Code and Codex, with an off switch ([#131](https://github.com/chocs-cat/corral/issues/131)) ([d4beca9](https://github.com/chocs-cat/corral/commit/d4beca95b88171df1efb9871424fe95f6ec77377)), refs [#118](https://github.com/chocs-cat/corral/issues/118)
+* the corral plugin for Codex too, with the orchestrator skill ([#125](https://github.com/chocs-cat/corral/issues/125)) ([fbe1f3e](https://github.com/chocs-cat/corral/commit/fbe1f3ee5af6b83b55bebbacdc53a863e9a9c397)), refs [#123](https://github.com/chocs-cat/corral/issues/123) [#121](https://github.com/chocs-cat/corral/issues/121)
+
+
+### Bug Fixes
+
+* **tui:** stop the settings screen's harness check when the screen closes ([#133](https://github.com/chocs-cat/corral/issues/133)) ([fe39dec](https://github.com/chocs-cat/corral/commit/fe39decceb9e4f5dbf0b70fc145b11ef14f8030f))
+
 ## [0.13.2](https://github.com/chocs-cat/corral/compare/v0.13.1...v0.13.2) (2026-12-18)
 
 
