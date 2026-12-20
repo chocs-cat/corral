@@ -1,0 +1,134 @@
+"""The TUI's plugin look at start (DEC-33), against FakeHerdr and the stub
+harnesses of tests/harness_stub.py. Each test waits on the look reaching a
+state, never on a dialog not having appeared yet."""
+
+from pathlib import Path
+
+import pytest
+
+from corral import __version__, config, plugin
+from corral.tui.app import CorralApp, PluginOffer
+from corral.tui.settings import SettingsScreen
+from tests.harness_stub import make
+from tests.tui_helpers import settle, wait_for
+
+REPO = "chocs-cat/corral"
+
+
+@pytest.fixture
+def stubs(tmp_path, monkeypatch):
+    return make(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def notes(monkeypatch) -> list[str]:
+    said: list[str] = []
+
+    def notify(self, message, *, title="", **kw):
+        said.append(f"{title}: {message}" if title else message)
+
+    monkeypatch.setattr(CorralApp, "notify", notify)
+    return said
+
+
+def app_for(herdr, tmp_path, root, extra: str = "") -> tuple[CorralApp, Path]:
+    p = tmp_path / "c.toml"
+    p.write_text(f'# mine\nroot = "{root}"\n{extra}')
+    return CorralApp(config.load(p), herdr, config_path=p), p
+
+
+async def asking(pilot, app) -> PluginOffer:
+    await wait_for(pilot, lambda: app.plugin_look_state in ("asking", "done"))
+    await wait_for(pilot, lambda: isinstance(app.screen, PluginOffer))
+    return app.screen
+
+
+async def done(pilot, app) -> None:
+    await wait_for(pilot, lambda: app.plugin_look_state == "done")
+    await settle(pilot, app)
+
+
+@pytest.fixture
+def missing(stubs):
+    stubs.install("claude")
+    stubs.install("codex")
+    return stubs
+
+
+async def test_install_installs_both(herdr, tmp_path, root, missing, notes):
+    app, _ = app_for(herdr, tmp_path, root)
+    async with app.run_test(size=(160, 50)) as pilot:
+        offer = await asking(pilot, app)
+        assert offer.titles == ["Claude Code", "Codex"]
+        await pilot.press("i")
+        await done(pilot, app)
+        assert not isinstance(app.screen, PluginOffer)
+    assert plugin.status_of("claude").current
+    assert plugin.status_of("codex").current
+    assert f"Installed corral's plugin in Codex ({__version__})" in notes
+
+
+async def test_not_now_changes_nothing(herdr, tmp_path, root, missing):
+    app, p = app_for(herdr, tmp_path, root)
+    text = p.read_text()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await asking(pilot, app)
+        await pilot.press("n")
+        await done(pilot, app)
+    assert missing.changes("claude") == missing.changes("codex") == []
+    assert p.read_text() == text
+
+
+async def test_dont_ask_again_saves_the_setting_keeping_comments(
+    herdr, tmp_path, root, missing, notes
+):
+    app, p = app_for(herdr, tmp_path, root, "plugin.install = true # mine too\n")
+    async with app.run_test(size=(160, 50)) as pilot:
+        await asking(pilot, app)
+        await pilot.press("d")
+        await done(pilot, app)
+        assert app.cfg.plugin_install is False
+    assert missing.changes("claude") == []
+    assert config.load_file(p).plugin_install is False
+    assert p.read_text().startswith("# mine\n")
+    assert "plugin.install = false # mine too" in p.read_text()
+    assert any("won't offer its plugin again" in n for n in notes)
+
+
+async def test_a_stale_plugin_is_re_pinned_with_a_notification(herdr, tmp_path, root, stubs, notes):
+    stubs.install("claude", source=REPO, ref="v0.1.0", plugin="0.1.0")
+    app, _ = app_for(herdr, tmp_path, root)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await done(pilot, app)
+        assert not isinstance(app.screen, PluginOffer)
+    assert plugin.status_of("claude").current
+    assert any(n.startswith("Updated corral's plugin in Claude Code") for n in notes)
+
+
+async def test_a_failed_re_pin_is_a_notification(herdr, tmp_path, root, stubs, notes):
+    stubs.install("claude", source=REPO, ref="v0.1.0", plugin="0.1.0", fail=("add",))
+    app, _ = app_for(herdr, tmp_path, root)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await done(pilot, app)
+    assert any(n.startswith("Couldn't update corral's plugin in Claude Code") for n in notes)
+
+
+async def test_off_shows_nothing_and_runs_no_harness_command(herdr, tmp_path, root, missing):
+    app, _ = app_for(herdr, tmp_path, root, "[plugin]\ninstall = false\n")
+    async with app.run_test(size=(160, 50)) as pilot:
+        await settle(pilot, app)
+        assert app.plugin_look_state == ""  # never started
+        assert not isinstance(app.screen, PluginOffer)
+    assert missing.calls("claude") == missing.calls("codex") == []
+
+
+async def test_a_missing_roots_settings_screen_stays_on_top_until_closed(herdr, tmp_path, missing):
+    app, _ = app_for(herdr, tmp_path, tmp_path / "gone")
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for(pilot, lambda: app.plugin_look_state == "waiting")
+        assert isinstance(app.screen, SettingsScreen)
+        app.screen.dismiss(None)
+        offer = await asking(pilot, app)
+        assert offer.titles == ["Claude Code", "Codex"]
+        await pilot.press("n")
+        await done(pilot, app)

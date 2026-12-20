@@ -878,7 +878,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="Show, for Claude Code (claude) and Codex (codex), whether corral's "
         "agent plugin is installed, at which version, and the marketplace it comes from. "
         "corral wants it from the chocs-cat/corral marketplace, pinned to its own release "
-        "tag, so the skills describe the commands you have.",
+        "tag, so the skills describe the commands you have. When the TUI starts, or a "
+        "command runs at a terminal (at most daily), corral offers it where it is "
+        "missing and re-pins a stale one; `[plugin] install = false` in the config "
+        "turns that off.",
     )
     pg.set_defaults(func=cmd_plugin)
     pg_sub = pg.add_subparsers(dest="plugin_command", metavar="COMMAND")
@@ -889,8 +892,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Install corral's plugin at user level through each harness's own "
         "plugin commands: add the chocs-cat/corral marketplace pinned to this corral's "
         "release tag, then install the plugin. A marketplace from elsewhere or at another "
-        "tag is removed and added again, and the plugin updated. One already at corral's "
-        "version is left alone. With no names, does both, skipping one not installed.",
+        "tag (a local checkout too) is removed and added again, and the plugin updated. "
+        "One already at corral's version is left alone. With no names, does both, "
+        "skipping one not installed. It works whatever the config's [plugin] install.",
     )
     pi.add_argument("name", nargs="*", help="claude, codex (default: the installed ones)")
     pi.add_argument("-n", "--dry-run", action="store_true", help="print the commands only")

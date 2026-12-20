@@ -32,15 +32,15 @@ from textual.widgets import (
     Static,
 )
 
-from corral import __version__, config, labels, ops, projects, tools
+from corral import __version__, config, labels, ops, plugin, projects, tools
 from corral.config import Config, ConfigError
 from corral.herdr import Herdr, HerdrError, Workspace
 from corral.projects import AgentTab, Project, Tree
-from corral.tui.dialogs import AgentPicker, Confirm, StopPicker
+from corral.tui.dialogs import AgentPicker, Confirm, PluginOffer, StopPicker
 from corral.tui.settings import SettingsScreen
 from corral.tui.upgrades import UpgradeScreen
 
-__all__ = ["AgentPicker", "Confirm", "CorralApp", "StopPicker", "run"]
+__all__ = ["AgentPicker", "Confirm", "CorralApp", "PluginOffer", "StopPicker", "run"]
 
 STATUS_STYLE = {
     "working": "yellow",
@@ -164,6 +164,9 @@ class CorralApp(App):
         self.self_ws = ops.self_workspace()
         self.scanned = False
         self.favorites_lock = asyncio.Lock()
+        # The plugin look at start (DEC-33): "" until it starts, then
+        # looking, waiting (to ask, behind another screen), asking, done.
+        self.plugin_look_state = ""
 
     # layout
 
@@ -205,6 +208,8 @@ class CorralApp(App):
             self.action_settings()
         elif not self.cfg.path:
             self.notify("No settings file yet -- press , to set corral up", timeout=10)
+        if self.cfg.plugin_install:
+            self.plugin_look()
         if self.cfg.utility.enabled and (gone := tools.missing(self.cfg)):
             names = " and ".join(f"{t.name} ({t.summary})" for t in gone)
             verb = "isn't" if len(gone) == 1 else "aren't"
@@ -231,6 +236,79 @@ class CorralApp(App):
                 return self.current_rel() in self.favs
             return False
         return True
+
+    # corral's plugin (DEC-33 "What the automatic path does")
+
+    @work(exclusive=True, group="plugin")
+    async def plugin_look(self) -> None:
+        """At every start with installing on, in the background: re-pin a
+        stale plugin with a notification, say what couldn't be read, and
+        offer the plugin to the harnesses that lack it, once no other screen
+        (the settings a missing root opens) is on top."""
+        self.plugin_look_state = "looking"
+        try:
+            await self._plugin_look()
+        finally:
+            self.plugin_look_state = "done"
+
+    async def _plugin_look(self) -> None:
+        decisions = await asyncio.to_thread(plugin.decide)
+        for d in decisions:
+            if d.action == plugin.UNREADABLE:
+                self.notify(
+                    d.status.error,
+                    title=f"Couldn't read {d.title}'s plugins",
+                    severity="warning",
+                    markup=False,
+                )
+            elif d.action == plugin.REPIN:
+                r = await asyncio.to_thread(plugin.repin, d)
+                if r.ok:
+                    self.notify(
+                        f"Updated corral's plugin in {d.title} to {r.after}, "
+                        f"pinned to {plugin.tag()}",
+                        markup=False,
+                    )
+                else:
+                    self.notify(
+                        r.error.splitlines()[0] if r.error else r.action,
+                        title=f"Couldn't update corral's plugin in {d.title}",
+                        severity="error",
+                        markup=False,
+                    )
+        offered = [d for d in decisions if d.action == plugin.OFFER]
+        if not offered:
+            return
+        self.plugin_look_state = "waiting"
+        while len(self.screen_stack) > 1 or not self.cfg.plugin_install:
+            if not self.cfg.plugin_install:  # turned off in settings meanwhile
+                return
+            await asyncio.sleep(0.1)
+        self.plugin_look_state = "asking"
+        answer = await self.push_screen_wait(PluginOffer([d.title for d in offered], __version__))
+        if answer == "install":
+            results = await asyncio.to_thread(plugin.install_offered, offered)
+            for d, r in zip(offered, results, strict=True):
+                if r.ok:
+                    self.notify(f"Installed corral's plugin in {d.title} ({r.after})", markup=False)
+                else:
+                    self.notify(
+                        r.error.splitlines()[0] if r.error else r.action,
+                        title=f"Couldn't install corral's plugin in {d.title}",
+                        severity="error",
+                        markup=False,
+                    )
+        elif answer == "never":
+            try:
+                await asyncio.to_thread(plugin.stop_offering, self.config_path)
+            except ConfigError as e:
+                self.notify(str(e), title="Not saved", severity="error", markup=False)
+                return
+            self.cfg.plugin_install = False
+            self.notify(
+                "corral won't offer its plugin again; turn it back on in Settings (Harnesses)",
+                markup=False,
+            )
 
     # upgrades
 

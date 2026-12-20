@@ -212,8 +212,8 @@ TUI or edit the file.
 Press `,` in the TUI for the settings screen. Its tabs cover the project root
 (with a folder browser), the agent tabs a new workspace gets, the utility tab's
 layout, commands and sizes, Control Center's tabs, the model matrix and
-effort levels, the commands that upgrade Claude Code and Codex, and a few
-advanced options.
+effort levels, the commands that upgrade Claude Code and Codex, whether corral
+offers its agent plugin, and a few advanced options.
 Saving writes the config file and keeps its comments and layout. If the root
 doesn't exist when the TUI starts, the settings screen opens so you can
 choose one.
@@ -270,6 +270,9 @@ tool = "gemini"
 display = "Gemini"
 args = ["--model", "gemini-3-pro"]
 efforts = ["low", "high"]           # the levels offered, lowest first
+
+[plugin]
+install = false                     # don't offer or update corral's agent plugin
 ```
 
 ### The utility tab's layout
@@ -364,14 +367,27 @@ The `corral` plugin gives coding agents two skills:
   when you invoke it: `/corral:orchestrator` in Claude Code,
   `$corral:orchestrator` in Codex.
 
-The repo is a plugin marketplace for both Claude Code and Codex. The
-simplest way to install the plugin is `corral plugin install`: it adds the
-marketplace pinned to the tag of your corral's release and installs the
-plugin, in Claude Code and Codex alike (or only the one you name), so the
-skills describe the commands you have. Run it again after upgrading corral
-to bring the plugin along; it also re-pins an install made by hand. `corral
-plugin` shows, for each, whether the plugin is installed, at which version
-and from which marketplace.
+The repo is a plugin marketplace for both Claude Code and Codex, and corral
+installs the plugin for you. When the TUI starts, or a command runs at a
+terminal, corral offers it to each of Claude Code and Codex that lacks it:
+install, not now (asked again next time), or don't ask again. It is
+installed at user level with the harness's own plugin commands, from the
+marketplace pinned to the tag of your corral's release, so the skills
+describe the commands you have. After you upgrade corral, or if you
+installed the plugin by hand, corral re-pins and updates it without asking.
+A marketplace added from a local checkout is left alone. A command looks at
+most once a day (and after an upgrade), keeping the time of its last look in
+`~/.local/state/corral` (`$XDG_STATE_HOME/corral`); a `--json` or piped run
+never looks, so scripts and agents change nothing.
+
+"Don't ask again" saves `install = false` under `[plugin]` in the config
+file; the settings screen's Harnesses tab turns it back on. With it off,
+corral neither offers, installs nor updates the plugin.
+
+`corral plugin install` installs or updates it now, whatever the setting, in
+both (or only the one you name); it also replaces a local checkout's
+marketplace. `corral plugin` shows, for each, whether the plugin is
+installed, at which version and from which marketplace.
 
 By hand, the marketplace follows the repo's default branch, which can
 describe commands not yet released. In Claude Code:

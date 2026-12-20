@@ -286,9 +286,10 @@ version until restarted.
 
 `corral plugin --json` reports corral's agent plugin (these skills) per
 harness: `{version, ref, harnesses: [{name, title, installed, plugin_installed,
-plugin_version, enabled, source, ref, pinned, current, error}]}`. `installed`
-is the harness; `source` is the corral marketplace's (`chocs-cat/corral`, or
-null when it isn't added), `ref` the tag it is pinned to. corral wants it
+plugin_version, enabled, source, ref, pinned, local, current, error}]}`.
+`installed` is the harness; `source` is the corral marketplace's
+(`chocs-cat/corral`, a local path when `local` is true, or null when it isn't
+added), `ref` the tag it is pinned to. corral wants it
 pinned to its own release tag (the top-level `ref`); `current` says it is.
 Codex doesn't report a marketplace's ref, so there `ref` and `pinned` are
 null and `current` goes by version. `error` says why a harness's plugins
@@ -306,6 +307,13 @@ per harness, `action` one of `installed`, `updated`, `current`, `planned`
 exits 1 with the other still done. It changes the harnesses' settings: run it
 with `--dry-run` first and ask before installing. A running session picks the
 plugin up when restarted.
+
+On its own, corral offers the plugin when the TUI starts and when a command
+runs at a terminal (at most daily), re-pins a stale one without asking, and
+leaves a local-path marketplace alone. A `--json` or non-terminal run never
+does any of that, so your commands change no harness setup. The config's
+`[plugin] install = false` turns it off; `corral plugin install` works
+either way.
 
 `corral models --json` lists the models, each with its `source` and effort
 levels; check it rather than guessing a key. Built-in models come from the

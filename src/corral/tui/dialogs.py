@@ -155,3 +155,38 @@ class Confirm(ModalScreen[bool]):
 
     def action_answer(self, yes: bool) -> None:
         self.dismiss(yes)
+
+
+class PluginOffer(ModalScreen[str]):
+    """DEC-33's question: install corral's plugin into the harnesses that
+    lack it? Returns "install", "later" (asked again at the next start) or
+    "never" (saves installing as off)."""
+
+    BINDINGS = [
+        Binding("i", "answer('install')", "Install"),
+        Binding("n,escape", "answer('later')", "Not now"),
+        Binding("d", "answer('never')", "Don't ask again"),
+    ]
+
+    def __init__(self, titles: list[str], version: str) -> None:
+        super().__init__()
+        self.titles = titles
+        self.version = version
+
+    def compose(self) -> ComposeResult:
+        names = " and ".join(self.titles)
+        with Vertical(classes="dialog"):
+            yield Label(Content(f"Install corral's plugin in {names}?"), classes="title")
+            yield Static(
+                Content(
+                    "The plugin's skills teach agents corral's CLI, and let a session "
+                    f"orchestrate others (/corral:orchestrator). It is pinned to corral "
+                    f"{self.version}, and kept there when corral is upgraded. Turn this "
+                    "off in Settings (Harnesses); `corral plugin install` works either way."
+                ),
+                id="confirm-body",
+            )
+            yield Label("[b]i[/b] install   [b]n[/b] not now   [b]d[/b] don't ask again")
+
+    def action_answer(self, answer: str) -> None:
+        self.dismiss(answer)
