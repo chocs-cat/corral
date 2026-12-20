@@ -378,6 +378,10 @@ codex plugin marketplace add chocs-cat/corral
 codex plugin add corral@corral
 ```
 
+`corral plugin` shows, for each, whether the plugin is installed, at which
+version and from which marketplace. corral wants it pinned to the tag of its
+own release, so the skills describe the commands you have.
+
 You can instead copy `skills/corral` into your agent's skills directory, but
 not both: a plain copy beside the plugin shows up as a second `corral`
 skill.

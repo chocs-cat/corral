@@ -12,6 +12,7 @@
     corral models               the models and their effort levels
     corral tools [install]      the utility tab's programs; install yazi/lazygit
     corral harnesses [upgrade]  Claude Code and Codex: versions; upgrade them
+    corral plugin [install]     corral's agent plugin in Claude Code and Codex
     corral config path|init|show
 
 Every command takes --json: the result goes to stdout as JSON and progress
@@ -34,7 +35,7 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
 
-from corral import __version__, config, harnesses, labels, ops, projects, tools
+from corral import __version__, config, harnesses, labels, ops, plugin, projects, tools
 from corral.config import Config, ConfigError
 from corral.herdr import Herdr, HerdrError
 
@@ -391,6 +392,38 @@ def cmd_harnesses_upgrade(ctx: Ctx) -> int:
     return EXIT_OK if all(r.ok for r in results) else EXIT_FAILED
 
 
+def _plugin_line(p: plugin.PluginStatus) -> str:
+    if not p.installed:
+        return "not installed"
+    if p.error:
+        return f"couldn't read its plugins: {p.error}"
+    if not p.plugin_installed:
+        where = f" (marketplace added from {p.source})" if p.source else ""
+        return f"plugin not installed{where}"
+    line = f"plugin {p.plugin_version or '?'}"
+    if p.source:
+        line += f" from {p.source}"
+        line += f" at {p.ref}" if p.ref else (", unpinned" if p.pinned is False else "")
+    if p.enabled is False:
+        line += ", disabled"
+    return line + (" · current" if p.current else f" · corral wants {__version__}")
+
+
+def cmd_plugin(ctx: Ctx) -> int:
+    rows = plugin.status()
+    if ctx.json:
+        out = [{**_plain(p), "current": p.current} for p in rows]
+        result = {"version": __version__, "ref": plugin.tag(), "harnesses": out}
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    for p in rows:
+        print(f"{p.name} — {p.title}")
+        print(f"  {_plugin_line(p)}")
+    if any(p.installed and not p.current for p in rows):
+        print(f"`corral plugin install` installs or updates it, pinned to {plugin.tag()}.")
+    return EXIT_OK
+
+
 def cmd_config(ctx: Ctx) -> int:
     a = ctx.args
     path = Path(a.config).expanduser() if a.config else config.config_path()
@@ -738,6 +771,17 @@ def build_parser() -> argparse.ArgumentParser:
     hu.add_argument("name", nargs="*", help="claude, codex (default: the installed ones)")
     hu.add_argument("-n", "--dry-run", action="store_true", help="print the commands only")
     hu.set_defaults(func=cmd_harnesses_upgrade)
+
+    pg = sub.add_parser(
+        "plugin",
+        parents=[common],
+        help="corral's agent plugin in Claude Code and Codex",
+        description="Show, for Claude Code (claude) and Codex (codex), whether corral's "
+        "agent plugin is installed, at which version, and the marketplace it comes from. "
+        "corral wants it from the chocs-cat/corral marketplace, pinned to its own release "
+        "tag, so the skills describe the commands you have.",
+    )
+    pg.set_defaults(func=cmd_plugin)
 
     cf = sub.add_parser("config", parents=[common], help="config file: path, init, show")
     cf.add_argument("action", choices=["path", "init", "show"])

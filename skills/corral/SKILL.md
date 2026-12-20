@@ -33,6 +33,7 @@ corral ls --favorites --json  # only the user's favorite projects
 corral models --json        # model keys, tools, effort levels
 corral tools --json         # the utility tab's programs: installed?, how to install
 corral harnesses --json     # Claude Code and Codex: installed and latest version, upgrade command
+corral plugin --json        # corral's agent plugin in each: installed?, version, marketplace
 ```
 
 In `ls` output each project has `favorite` (true for the user's favorite
@@ -282,6 +283,16 @@ in `corral harnesses --json`; `latest` is null when it couldn't check). Run it
 with `--dry-run` first to show the commands and versions, and ask before
 upgrading: it changes software on the user's machine. Agents already running keep their
 version until restarted.
+
+`corral plugin --json` reports corral's agent plugin (these skills) per
+harness: `{version, ref, harnesses: [{name, title, installed, plugin_installed,
+plugin_version, enabled, source, ref, pinned, current, error}]}`. `installed`
+is the harness; `source` is the corral marketplace's (`chocs-cat/corral`, or
+null when it isn't added), `ref` the tag it is pinned to. corral wants it
+pinned to its own release tag (the top-level `ref`); `current` says it is.
+Codex doesn't report a marketplace's ref, so there `ref` and `pinned` are
+null and `current` goes by version. `error` says why a harness's plugins
+couldn't be read.
 
 `corral models --json` lists the models, each with its `source` and effort
 levels; check it rather than guessing a key. Built-in models come from the
