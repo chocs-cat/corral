@@ -7,14 +7,18 @@ from the `corral` marketplace, which is this repo on GitHub; corral wants it
 pinned to the tag of its own release (`vX.Y.Z`), so the skills describe the
 CLI the user has.
 
-The CLI (`corral plugin`) uses this, and the TUI's install offer will."""
+The CLI (`corral plugin`) uses this, and so does the automatic path that
+offers the plugin when the TUI starts or a command runs at a terminal
+(`decide`, `look_due`)."""
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -51,6 +55,7 @@ class PluginStatus:
     # (Codex's plugin commands don't report a marketplace's ref).
     pinned: bool | None
     error: str = ""  # why the plugin state couldn't be read
+    local: bool = False  # the corral marketplace is a local path (a checkout)
 
     @property
     def current(self) -> bool:
@@ -117,7 +122,9 @@ def _claude(exe: str) -> tuple[dict | None, dict | None]:
     )
     if market is not None:
         raw = market.get("repo") or market.get("url") or market.get("path")
-        market = {"source": source_name(raw), "ref": market.get("ref") or None, "known": True}
+        local = market.get("source") in ("directory", "file")
+        ref = market.get("ref") or None
+        market = {"source": source_name(raw), "ref": ref, "known": True, "local": local}
     return market, plugin
 
 
@@ -132,11 +139,17 @@ def _codex(exe: str) -> tuple[dict | None, dict | None]:
     except (KeyError, TypeError) as e:
         raise PluginError("codex plugin list printed something unexpected") from e
     if market is not None:
-        raw = (market.get("marketplaceSource") or {}).get("source") or market.get("root")
-        market = {"source": source_name(raw), "ref": None, "known": False}
+        src = market.get("marketplaceSource") or {}
+        raw = src.get("source") or market.get("root")
+        local = src.get("sourceType") == "local"
+        market = {"source": source_name(raw), "ref": None, "known": False, "local": local}
     if plugin is not None and plugin.get("installed") is False:
         plugin = None
     return market, plugin
+
+
+def _which(name: str) -> str | None:
+    return shutil.which(name)
 
 
 def status_of(name: str) -> PluginStatus:
@@ -144,7 +157,7 @@ def status_of(name: str) -> PluginStatus:
     h = known(name)
     if not h:
         raise ValueError(f"unknown harness {name}")
-    exe = shutil.which(name)
+    exe = _which(name)
     st = PluginStatus(name, h.title, bool(exe), False, None, None, None, None, None)
     if not exe:
         return st
@@ -158,7 +171,7 @@ def status_of(name: str) -> PluginStatus:
         st.plugin_version = str(plugin.get("version") or "") or None
         st.enabled = bool(plugin.get("enabled", True))
     if market is not None:
-        st.source, st.ref = market["source"], market["ref"]
+        st.source, st.ref, st.local = market["source"], market["ref"], market["local"]
         if market["known"]:
             st.pinned = st.source == REPO and st.ref == tag()
     return st
@@ -255,3 +268,96 @@ def install_all(names: list[str] | None = None, *, dry_run: bool = False) -> lis
     if names:
         return [install(n, dry_run=dry_run) for n in names]
     return [install(h.name, named=False, dry_run=dry_run) for h in HARNESSES]
+
+
+# --- the automatic path (DEC-33 "What the automatic path does") -------------
+
+OFFER = "offer"  # the plugin is missing: ask
+REPIN = "re-pin"  # installed but not current: re-pin and update, unasked
+LOCAL = "local"  # the marketplace is a local path: leave it alone
+CURRENT = "current"  # nothing to do
+MISSING = "missing"  # the harness isn't installed
+UNREADABLE = "unreadable"  # its plugin state couldn't be read: say so
+
+
+@dataclass
+class Decision:
+    status: PluginStatus
+    action: str  # one of the constants above
+
+    @property
+    def name(self) -> str:
+        return self.status.name
+
+    @property
+    def title(self) -> str:
+        return self.status.title
+
+
+def decide_one(st: PluginStatus) -> Decision:
+    """What the automatic path does with one harness, by DEC-33's table. A
+    local-path marketplace wins over a missing plugin: only `corral plugin
+    install` replaces a contributor's checkout."""
+    if not st.installed:
+        return Decision(st, MISSING)
+    if st.error:
+        return Decision(st, UNREADABLE)
+    if st.local:
+        return Decision(st, LOCAL)
+    if not st.plugin_installed:
+        return Decision(st, OFFER)
+    return Decision(st, CURRENT if st.current else REPIN)
+
+
+def decide() -> list[Decision]:
+    """The automatic path's decision for each harness. The caller checks the
+    config's off switch first: with it off nothing is looked at."""
+    return [decide_one(st) for st in status()]
+
+
+def repin(d: Decision) -> InstallResult:
+    """Re-pin and update a stale plugin (a REPIN decision). Never reached
+    for a local-path marketplace, which `install` would replace."""
+    if d.action != REPIN:
+        raise ValueError(f"{d.name}: nothing to re-pin ({d.action})")
+    return install(d.name)
+
+
+# How often an interactive CLI command looks (DEC-33 "How often the CLI
+# looks"): a cache under the XDG state directory with the last look's time
+# and corral version. It holds no choice; deleting it only makes the next
+# command look.
+LOOK_EVERY_S = 24 * 3600
+
+
+def state_dir() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or "~/.local/state"
+    return Path(base).expanduser() / "corral"
+
+
+def look_file() -> Path:
+    return state_dir() / "plugin-look.json"
+
+
+def look_due(now: float | None = None) -> bool:
+    """Whether an interactive CLI command should look: never yet, over 24 h
+    ago, or by another version of corral. An unreadable cache means yes."""
+    now = time.time() if now is None else now
+    try:
+        last = json.loads(look_file().read_text(encoding="utf-8"))
+        at, version = float(last["time"]), last["version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+    return version != __version__ or not 0 <= now - at < LOOK_EVERY_S
+
+
+def record_look(now: float | None = None) -> None:
+    """Note a look. Best effort: a cache that can't be written only means
+    the next command looks again."""
+    now = time.time() if now is None else now
+    path = look_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"time": now, "version": __version__}), encoding="utf-8")
+    except OSError:
+        pass

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from corral import config, harnesses, ops
+from corral import config, harnesses, ops, plugin
 from corral.config import Config, Utility
 from tests.fake_herdr import FakeHerdr
 
@@ -62,6 +63,20 @@ def _no_harness_versions(monkeypatch):
     the network for the latest ones."""
     monkeypatch.setattr(harnesses, "version", lambda name: None)
     monkeypatch.setattr(harnesses, "_fetch_json", lambda url: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_plugin_commands(monkeypatch):
+    """No test runs the machine's claude or codex plugin commands: a harness
+    is found only among the stubs tests/harness_stub.py puts on PATH, and is
+    missing otherwise. The plugin look's cache goes under the scratch home."""
+    real = plugin._which
+
+    def which(name: str) -> str | None:
+        return real(name) if os.environ.get("STUB_HARNESS_DIR") else None
+
+    monkeypatch.setattr(plugin, "_which", which)
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
 
 
 @dataclass

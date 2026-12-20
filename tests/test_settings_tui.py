@@ -810,3 +810,20 @@ async def test_saving_keeps_favorites_added_while_the_screen_was_open(app, cfg_p
         assert app.cfg.favorites == (str(root / "courses"),)
     assert saved(cfg_path)["favorites"] == [str(root / "courses")]
     assert saved(cfg_path)["scan_depth"] == 2
+
+
+async def test_the_plugin_switch_saves_and_reloads(app, cfg_path, harness_calls):
+    async with app.run_test(size=(160, 60)) as pilot:
+        s = await open_settings(pilot, app)
+        await show_tab(pilot, s, "tab-harnesses")
+        switch = s.query_one("#plugin-install", Switch)
+        assert switch.value is True  # the file doesn't set it
+        switch.value = False
+        await pilot.press("ctrl+s")
+        await settle(pilot, app)
+        assert not isinstance(app.screen, SettingsScreen)
+        assert app.cfg.plugin_install is False
+        s = await open_settings(pilot, app)
+        assert s.query_one("#plugin-install", Switch).value is False
+    assert saved(cfg_path)["plugin"] == {"install": False}
+    assert cfg_path.read_text().startswith("# mine\n")

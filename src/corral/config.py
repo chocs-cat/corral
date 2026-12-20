@@ -25,6 +25,9 @@ Center's Corral tab (DEC-31); corral.ops builds them.
 `favorites` lists favorite projects as absolute or ~ paths, kept as written
 (DEC-32); corral.ops matches them against the scanned projects and changes
 the list.
+
+[plugin] `install` is the off switch for offering, installing and re-pinning
+corral's agent plugin (DEC-33); corral.plugin does the rest.
 """
 
 from __future__ import annotations
@@ -509,6 +512,7 @@ class Config:
     custom_models: tuple[ModelSpec, ...] = ()  # the file's [[models]]
     hide_models: frozenset[str] = frozenset()  # built-ins not offered
     favorites: tuple[str, ...] = ()  # absolute or ~ paths, as written (DEC-32)
+    plugin_install: bool = True  # offer and re-pin corral's plugin (DEC-33)
     path: Path | None = None  # file it was loaded from, if any
 
     @property
@@ -816,6 +820,13 @@ def from_dict(data: dict) -> Config:
         cfg.control_center = _control_center(_expect(data, "control_center", dict), cfg)
     if "favorites" in data:
         cfg.favorites = _favorites(_expect(data, "favorites", list))
+    if "plugin" in data:
+        table = _expect(data, "plugin", dict)
+        unknown = sorted(set(table) - {"install"})
+        if unknown:
+            raise ConfigError(f"plugin: unknown key(s): {', '.join(unknown)}")
+        if "install" in table:
+            cfg.plugin_install = _expect(table, "install", bool, "plugin.")
     return cfg
 
 
@@ -874,6 +885,7 @@ def to_data(cfg: Config) -> dict:
         "hide_models": sorted(cfg.hide_models),
         "control_center": cfg.control_center.data(),
         "favorites": list(cfg.favorites),
+        "plugin": {"install": cfg.plugin_install},
     }
     if cfg.prune != DEFAULT_PRUNE:
         if cfg.prune > DEFAULT_PRUNE:
@@ -1508,6 +1520,14 @@ git_only = true
 # replaces the upgrade command corral works out.
 # [harnesses.claude]
 # command = "claude update"
+
+# corral's agent plugin for Claude Code and Codex (`corral plugin`). When the
+# TUI starts, or a command runs at a terminal, corral offers to install it
+# into each that lacks it, and re-pins an installed one to this release.
+# `install = false` turns that off (the TUI's "don't ask again" sets it);
+# `corral plugin install` still works.
+# [plugin]
+# install = false
 
 # Custom models, added to the built-ins; one with a built-in's key replaces
 # it. `tool` is the herdr agent kind (claude, codex, gemini, opencode, ...).

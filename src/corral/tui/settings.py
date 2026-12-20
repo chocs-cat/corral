@@ -846,6 +846,17 @@ class SettingsScreen(Screen[Config | None]):
                         yield Label("Upgrade command", classes="field")
                         yield Input(hs.command, id=f"h-{h.name}-command")
                     yield Static(id=f"h-{h.name}-hint", classes="hint")
+                yield Static("corral's plugin", classes="section")
+                with Horizontal(classes="row"):
+                    yield Label("Offer and update", classes="field")
+                    yield Switch(c.plugin_install, id="plugin-install")
+                yield Static(
+                    "when corral starts, offer its agent plugin to each harness that lacks "
+                    "it, and keep an installed one pinned to this release; "
+                    "`corral plugin install` works either way",
+                    classes="hint",
+                    markup=False,
+                )
             with TabPane("Advanced", id="tab-advanced"):
                 with Horizontal(classes="row"):
                     yield Label("Refresh every", classes="field")
@@ -1578,6 +1589,7 @@ class SettingsScreen(Screen[Config | None]):
             harnesses={h.name: self.harness_settings(h.name) for h in harnesses.HARNESSES},
             custom_models=tuple(self.custom),
             hide_models=frozenset(self.hidden),
+            plugin_install=self.query_one("#plugin-install", Switch).value,
         )
 
     def dirty(self) -> bool:

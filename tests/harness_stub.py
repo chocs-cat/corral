@@ -43,13 +43,20 @@ args = args[1:]
 if args[:2] == ["marketplace", "list"]:
     fail("list")
     m = st["market"]
+    local = bool(m) and m["source"].startswith("/")
     if name == "claude":
-        rows = [] if not m else [{{"name": "corral", "source": "github", "repo": m["source"],
-                                   **({{"ref": m["ref"]}} if m["ref"] else {{}})}}]
+        if local:
+            rows = [{{"name": "corral", "source": "directory", "path": m["source"],
+                      "installLocation": m["source"]}}]
+        else:
+            rows = [] if not m else [{{"name": "corral", "source": "github", "repo": m["source"],
+                                       **({{"ref": m["ref"]}} if m["ref"] else {{}})}}]
         done(0, json.dumps(rows))
-    rows = [] if not m else [{{"name": "corral", "root": "/x",
-        "marketplaceSource": {{"sourceType": "git",
-                               "source": "https://github.com/" + m["source"] + ".git"}}}}]
+    if local:
+        src = {{"sourceType": "local", "source": m["source"]}}
+    elif m:
+        src = {{"sourceType": "git", "source": "https://github.com/" + m["source"] + ".git"}}
+    rows = [] if not m else [{{"name": "corral", "root": "/x", "marketplaceSource": src}}]
     done(0, json.dumps({{"marketplaces": rows}}))
 if args[:1] == ["list"]:
     fail("list")
@@ -102,7 +109,8 @@ class Stubs:
         fail: tuple[str, ...] = (),
     ) -> None:
         """Put a stub `name` on PATH with this plugin state: the corral
-        marketplace added from `source` (at `ref`), the plugin at version
+        marketplace added from `source` (at `ref`; an absolute path is a
+        local-path marketplace, listed as each harness lists a checkout), the plugin at version
         `plugin`, and the commands in `fail` failing."""
         exe = self.dir / name
         exe.write_text(STUB)
