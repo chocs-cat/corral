@@ -1,7 +1,7 @@
 {
   "name": "corral",
   "version": "0.13.2",
-  "description": "Agent skill for corral: build herdr project workspaces, open model/effort agent tabs, stop agents and close workspaces from Claude Code.",
+  "description": "Agent skill for corral: build herdr project workspaces, open model/effort agent tabs, stop agents and close workspaces from Claude Code or Codex, and orchestrate agent sessions.",
   "author": {
     "name": "John Foland",
     "email": "john@johnfoland.net"

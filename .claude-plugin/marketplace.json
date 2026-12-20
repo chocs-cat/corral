@@ -8,7 +8,7 @@
     {
       "name": "corral",
       "source": "./",
-      "description": "Agent skill for corral: drive herdr project workspaces and agent tabs."
+      "description": "Agent skills for corral: drive herdr project workspaces and agent tabs, and orchestrate agent sessions."
     }
   ]
 }
