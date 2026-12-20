@@ -316,6 +316,12 @@ class Herdr:
     def agent_focus(self, target: str) -> None:
         self.call("agent", "focus", target)
 
+    def agent_prompt(self, target: str, text: str) -> None:
+        """Submit `text` to the agent and return without waiting for its turn.
+        herdr refuses a blocked agent (agent_blocked) before typing anything,
+        and a text starting with "/"."""
+        self.call("agent", "prompt", target, text)
+
     def agent_get(self, target: str) -> Agent | None:
         try:
             a = self.call("agent", "get", target).get("agent") or {}

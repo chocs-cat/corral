@@ -34,6 +34,10 @@ class FakeHerdr:
         self.focused: list[str] = []
         self.busy_once: set[str] = set()  # panes that report agent_pane_busy once
         self.fail_start: set[str] = set()  # agent kinds that fail to start
+        # agent name -> the statuses it reports on each read after starting,
+        # the last one repeating ("busy then ready"); other agents are idle.
+        self.status_seq: dict[str, list[str]] = {}
+        self.prompts: list[tuple[str, str]] = []  # (target, text) submitted
         self.calls: list[tuple] = []
         self.unavailable = False  # the server isn't reachable
         self.server_fails = False  # start_server can't bring it up
@@ -163,9 +167,16 @@ class FakeHerdr:
             raise fail("agent_name_taken", f"agent name {name} is already in use")
         self.agents[pane] = {"name": name, "kind": kind, "args": args, "status": "idle"}
 
+    def _advance(self, pane: str) -> None:
+        """One status read of the agent in `pane`: take its next scripted status."""
+        seq = self.status_seq.get(self.agents[pane]["name"])
+        if seq:
+            self.agents[pane]["status"] = seq.pop(0) if len(seq) > 1 else seq[0]
+
     def _agent(self, target: str) -> Agent:
         for pane, a in self.agents.items():
             if target in (a["name"], pane):
+                self._advance(pane)
                 p = self.panes[pane]
                 return Agent(pane, p["tab"], p["ws"], a["kind"], a["status"], a["name"], p["cwd"])
         raise fail("agent_not_found", f"agent target {target} not found")
@@ -181,3 +192,12 @@ class FakeHerdr:
             if e.code == "agent_not_found":
                 return None
             raise
+
+    def agent_prompt(self, target: str, text: str) -> None:
+        self.calls.append(("agent_prompt", target, text))
+        a = self._agent(target)
+        if text.startswith("/"):
+            raise fail("invalid_request", "prompt text must not start with '/'")
+        if a.status == "blocked":
+            raise fail("agent_blocked", f"agent {target} is blocked")
+        self.prompts.append((target, text))

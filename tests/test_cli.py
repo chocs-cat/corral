@@ -461,6 +461,8 @@ def test_fresh_json_reports_a_failed_tab_and_exits_1(
         "agent": "",
         "pane": "",
         "error": "no such folder: ~/gone",
+        "prompted": False,
+        "prompt_error": "",
     }
     assert (shell["label"], shell["action"]) == ("Shell", "added")
     assert old not in herdr.ws

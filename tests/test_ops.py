@@ -1038,3 +1038,136 @@ def test_fresh_dry_run_lists_the_configured_tabs(herdr):
     res = ops.fresh(herdr, cfg, confirm=Confirm(), tui_command=TUI, dry_run=True)
     assert res.tabs == [ops.TabResult("Logs", "build"), ops.TabResult("Opus•high", "build")]
     assert list(herdr.ws) == [old]
+
+
+# --- the first prompt (DEC-34) ------------------------------------------------
+
+
+class FakeClock:
+    """Stands in for ops.time: sleep() advances monotonic() at once."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, s: float) -> None:
+        self.now += s
+
+
+@pytest.fixture
+def clock(monkeypatch) -> FakeClock:
+    c = FakeClock()
+    monkeypatch.setattr(ops, "time", c)
+    return c
+
+
+def agent_pane(herdr, ws, label):
+    tab = next(t for t, v in herdr.tabs.items() if v["ws"] == ws and v["label"] == label)
+    return next(p for p, v in herdr.panes.items() if v["tab"] == tab)
+
+
+def test_tab_prompts_the_agent_it_added_once_ready(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    [res] = ops.tab(herdr, cfg, ["opus/high"], ws=ws, prompt="fix the tests")
+    assert (res.action, res.prompted, res.prompt_error) == ("added", True, "")
+    assert not res.failed
+    assert herdr.prompts == [(res.pane, "fix the tests")]
+    assert clock.now >= ops.PROMPT_SETTLE_S  # idle long enough to count as ready
+
+
+def test_a_busy_agent_is_prompted_once_it_turns_idle(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    herdr.status_seq["claude-sonnet-medium"] = ["working", "working", "unknown", "idle"]
+    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt="go")
+    assert res.prompted
+    # Nothing was typed while it was busy: the prompt is the last call.
+    assert herdr.calls[-1] == ("agent_prompt", res.pane, "go")
+    assert herdr.status_seq["claude-sonnet-medium"] == ["idle"]  # every status was read
+
+
+def test_an_agent_idle_then_blocked_is_not_prompted(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    herdr.status_seq["claude-sonnet-medium"] = ["idle", "blocked"]  # the trust dialog shows up
+    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt="go")
+    assert res.action == "added"
+    assert not res.prompted
+    assert "trust" in res.prompt_error
+    assert res.failed
+    assert herdr.prompts == []
+    assert not any(c[0] == "agent_prompt" for c in herdr.calls)
+
+
+def test_an_agent_never_ready_times_out(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    herdr.status_seq["claude-sonnet-medium"] = ["working"]
+    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt="go")
+    assert not res.prompted
+    assert "not ready in time" in res.prompt_error
+    assert clock.now >= ops.PROMPT_READY_S
+    assert herdr.prompts == []
+
+
+def test_tab_only_focused_gets_no_prompt(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    ops.tab(herdr, cfg, ["sonnet"], ws=ws)
+    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt="go")
+    assert (res.action, res.prompted, res.prompt_error) == ("have", False, "")
+    assert not res.failed
+    assert herdr.prompts == []
+
+
+def test_failed_start_gets_no_prompt(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    herdr.fail_start.add("claude")
+    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt="go")
+    assert (res.action, res.prompted, res.prompt_error) == ("failed", False, "")
+    assert herdr.prompts == []
+
+
+def test_up_prompts_every_agent_tab_and_not_the_utility_tab(herdr, cfg, root, clock):
+    res = ops.up(herdr, cfg, root / "courses", agents=["opus/high", "sonnet"], prompt="plan it")
+    assert res.ok
+    utility, *agents = res.tabs
+    assert not utility.prompted
+    assert [t.prompted for t in agents] == [True, True]
+    assert sorted(herdr.prompts) == sorted((t.pane, "plan it") for t in agents)
+
+
+def test_up_with_a_blocked_agent_is_not_ok(herdr, cfg, root, clock):
+    herdr.status_seq["claude-sonnet-medium"] = ["blocked"]
+    res = ops.up(herdr, cfg, root / "courses", agents=["opus/high", "sonnet"], prompt="go")
+    assert [t.prompted for t in res.tabs[1:]] == [True, False]
+    assert not res.ok
+
+
+def test_up_on_an_existing_workspace_prompts_nothing(herdr, cfg, root, clock):
+    ops.up(herdr, cfg, root / "courses")
+    res = ops.up(herdr, cfg, root / "courses", prompt="go")
+    assert res.action == "focused"
+    assert res.ok
+    assert herdr.prompts == []
+
+
+def test_up_dry_run_prompts_nothing(herdr, cfg, root, clock):
+    res = ops.up(herdr, cfg, root / "courses", dry_run=True, prompt="go")
+    assert res.action == "planned"
+    assert not any(t.prompted or t.prompt_error for t in res.tabs)
+    assert herdr.calls == []
+
+
+@pytest.mark.parametrize("text", ["/compact", "", "   "])
+def test_a_refused_prompt_touches_no_herdr(herdr, cfg, root, text):
+    herdr.unavailable = True  # any herdr call would raise HerdrError, not ConfigError
+    with pytest.raises(ConfigError):
+        ops.up(herdr, cfg, root / "courses", prompt=text)
+    with pytest.raises(ConfigError):
+        ops.tab(herdr, cfg, ["sonnet"], ws="w1", prompt=text)
+    assert herdr.calls == []
+
+
+def test_a_leading_space_slash_command_is_sent_as_is(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt=" /compact")
+    assert herdr.prompts == [(res.pane, " /compact")]

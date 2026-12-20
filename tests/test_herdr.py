@@ -162,6 +162,19 @@ def test_start_agent_gives_up_on_other_errors(stub):
     assert len(stub.calls()) == 1
 
 
+def test_agent_prompt_passes_the_text_as_one_argument(stub):
+    stub({"stdout": ok({})})
+    Herdr().agent_prompt("w1:p2", "--fix the tests, then 'push'")
+    assert stub.calls() == [["agent", "prompt", "w1:p2", "--fix the tests, then 'push'"]]
+
+
+def test_agent_prompt_blocked_raises_its_code(stub):
+    stub({"exit": 1, "stderr": err("agent_blocked", "agent w1:p2 is blocked")})
+    with pytest.raises(HerdrError) as e:
+        Herdr().agent_prompt("w1:p2", "go")
+    assert e.value.code == "agent_blocked"
+
+
 def test_fake_errors_match_real_ones(stub, herdr):
     """FakeHerdr raises what the real wrapper raises for the same herdr output."""
     from tests.fake_herdr import fail

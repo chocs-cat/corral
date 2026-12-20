@@ -52,6 +52,13 @@ class TabResult:
     agent: str = ""
     pane: str = ""
     error: str = ""
+    prompted: bool = False  # got the command's --prompt (DEC-34)
+    prompt_error: str = ""  # why an added agent tab that should have been prompted wasn't
+
+    @property
+    def failed(self) -> bool:
+        """The tab failed, or its agent should have been prompted and wasn't."""
+        return self.action == "failed" or bool(self.prompt_error)
 
 
 @dataclass
@@ -64,7 +71,7 @@ class UpResult:
 
     @property
     def ok(self) -> bool:
-        return all(t.action != "failed" for t in self.tabs)
+        return not any(t.failed for t in self.tabs)
 
 
 @dataclass
@@ -159,6 +166,81 @@ def start_agent(
                 name = alt
             else:
                 raise
+
+
+# --- the first prompt (DEC-34) -------------------------------------------------
+
+PROMPT_READY_S = 30.0  # how long, after the tabs are started, agents get to be ready
+PROMPT_SETTLE_S = 1.0  # how long an agent must stay idle before it counts as ready
+PROMPT_POLL_S = 0.25
+
+
+def check_prompt(text: str | None) -> str | None:
+    """A first prompt as given, or ConfigError before anything touches herdr.
+    herdr rejects a text starting with "/"; corral never rewrites it."""
+    if text is None:
+        return None
+    if not text.strip():
+        raise ConfigError("the prompt is empty")
+    if text.startswith("/"):
+        raise ConfigError(
+            "herdr rejects a prompt starting with '/'; "
+            "start it with a space to send a slash command (' /compact')"
+        )
+    return text
+
+
+def wait_ready(h: Herdr, target: str, deadline: float) -> str:
+    """Wait until the agent `target` is ready for a prompt; "" when it is,
+    else why not.
+
+    Ready means idle, and still idle PROMPT_SETTLE_S later: `herdr agent
+    start` returns once the agent first looks ready, and a claude or codex
+    agent in a new folder turns blocked at the trust dialog right after.
+    A blocked agent is waiting on the user, so it fails at once: text typed
+    into that dialog could answer it."""
+    idle_since: float | None = None
+    status = "unknown"
+    while True:
+        a = h.agent_get(target)
+        if a is None:
+            return "the agent exited before it was ready"
+        status = a.status
+        now = time.monotonic()
+        if status == "blocked":
+            return "the agent is blocked, likely at the workspace-trust prompt"
+        if status == "idle":
+            idle_since = now if idle_since is None else idle_since
+            if now - idle_since >= PROMPT_SETTLE_S:
+                return ""
+        else:
+            idle_since = None
+        if now >= deadline:
+            return f"the agent was not ready in time (status {status})"
+        time.sleep(PROMPT_POLL_S)
+
+
+def prompt_tabs(h: Herdr, results: list[TabResult], text: str, report: Report = _quiet) -> None:
+    """Give `text` to the agent of every tab in `results` that this command
+    added, once it is ready; mark each prompted, or why not. Tabs only
+    focused (have), failed, planned or without an agent get nothing.
+    Submits and returns: the agent's turn is not waited for (DEC-34)."""
+    deadline = time.monotonic() + PROMPT_READY_S
+    for r in results:
+        if r.action != "added" or not r.agent:
+            continue
+        why = wait_ready(h, r.pane or r.agent, deadline)
+        if not why:
+            try:
+                h.agent_prompt(r.pane or r.agent, text)
+            except HerdrError as e:
+                why = str(e)
+        if why:
+            r.prompt_error = why
+            report(f"  FAILED {r.label} — not prompted: {why}", error=True)
+        else:
+            r.prompted = True
+            report(f"  prompted {r.label}")
 
 
 # --- building blocks ----------------------------------------------------------
@@ -369,6 +451,7 @@ def up(
     new: bool = False,
     focus: bool = True,
     timeout_ms: int | None = None,
+    prompt: str | None = None,
     report: Report = _quiet,
 ) -> UpResult:
     """Build a project workspace, or focus an existing one.
@@ -376,7 +459,11 @@ def up(
     no existing workspace   -> build it
     existing                -> focus it, change nothing
     new                     -> build another even if the label is taken
+
+    `prompt` goes to each agent tab built, once its agent is ready (DEC-34);
+    a workspace only focused gets nothing (DEC-19).
     """
+    prompt = check_prompt(prompt)
     path = path.expanduser().resolve()
     if not path.is_dir():
         raise ConfigError(f"not a directory: {path}")
@@ -424,6 +511,8 @@ def up(
             make_agent_tab(h, cfg, ws, cwd, s, timeout_ms=timeout_ms, report=report, snap=snap)
         )
         snap = h.snapshot()
+    if prompt is not None:
+        prompt_tabs(h, res.tabs, prompt, report)
     if focus:
         try:
             h.focus_tab(tab1)
@@ -447,9 +536,13 @@ def tab(
     new: bool = False,
     focus: bool = True,
     timeout_ms: int | None = None,
+    prompt: str | None = None,
     report: Report = _quiet,
 ) -> list[TabResult]:
-    """Open agent tab(s) in ws (default: the workspace this runs in)."""
+    """Open agent tab(s) in ws (default: the workspace this runs in).
+    `prompt` goes to each tab added, once its agent is ready (DEC-34); a tab
+    only focused gets nothing."""
+    prompt = check_prompt(prompt)
     ws = ws or self_workspace()
     if not ws:
         raise ConfigError("no --workspace given and not running inside a herdr pane")
@@ -476,6 +569,8 @@ def tab(
             )
         )
         snap = h.snapshot()
+    if prompt is not None:
+        prompt_tabs(h, out, prompt, report)
     if focus and any(r.action == "added" for r in out):
         h.focus_workspace(ws)
     return out
