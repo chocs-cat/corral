@@ -52,3 +52,26 @@ def test_the_marketplace_lists_the_one_plugin_at_the_root():
     market = json.loads((REPO / ".claude-plugin/marketplace.json").read_text())
     assert [p["name"] for p in market["plugins"]] == ["corral"]
     assert market["plugins"][0]["source"] == "./"  # skills/ is discovered from there
+
+
+def frontmatter(skill: str) -> dict[str, str]:
+    text = (REPO / "skills" / skill / "SKILL.md").read_text()
+    head = text.split("---\n")[1]
+    return dict(line.split(": ", 1) for line in head.splitlines() if ": " in line)
+
+
+def test_the_plugin_holds_every_corral_skill():
+    skills = sorted(p.parent.name for p in (REPO / "skills").glob("*/SKILL.md"))
+    assert skills == ["corral", "orchestrator"]
+    for name in skills:
+        assert frontmatter(name)["name"] == name
+
+
+def test_the_orchestrator_runs_only_when_the_user_invokes_it():
+    # DEC-34: Claude Code reads the frontmatter, Codex its agents/openai.yaml.
+    assert frontmatter("orchestrator")["disable-model-invocation"] == "true"
+    policy = (REPO / "skills/orchestrator/agents/openai.yaml").read_text()
+    lines = [line.split("#")[0].rstrip() for line in policy.splitlines()]
+    assert "policy:" in lines
+    assert "  allow_implicit_invocation: false" in lines
+    assert "disable-model-invocation" not in frontmatter("corral")

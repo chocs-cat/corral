@@ -132,6 +132,8 @@ waiting for the agent's answer. A tab only focused gets nothing. An agent
 waiting at the folder-trust prompt, or not ready within 30 seconds, isn't
 prompted, and the command exits `1`. A prompt starting with `/` is refused,
 as herdr refuses it: send a slash command with a leading space (`" /compact"`).
+Text starting with `-` goes as `--prompt=TEXT` (`--prompt="-v is verbose"`),
+or it's read as an option.
 
 ### Starting fresh
 
@@ -349,15 +351,36 @@ kinds separately.
 
 ## Agent skill
 
-`skills/corral/SKILL.md` teaches coding agents to drive corral through its
-`--json` CLI. The repo is also a Claude Code plugin marketplace:
+The `corral` plugin gives coding agents two skills:
+
+- `corral` (`skills/corral/SKILL.md`) teaches them to drive corral through
+  its `--json` CLI. The agent uses it whenever you ask for workspaces, agent
+  tabs and the like.
+- `orchestrator` (`skills/orchestrator/SKILL.md`) turns a session into an
+  orchestrator: it spawns agent sessions through corral with a task each,
+  watches them, reads what they produced and decides what comes next. It
+  stops and closes only the workspaces and agents it created. It runs only
+  when you invoke it: `/corral:orchestrator` in Claude Code,
+  `$corral:orchestrator` in Codex.
+
+The repo is a plugin marketplace for both Claude Code and Codex. In Claude
+Code:
 
 ```
 /plugin marketplace add chocs-cat/corral
 /plugin install corral@corral
 ```
 
-Or copy `skills/corral` into your agent's skills directory.
+In Codex:
+
+```sh
+codex plugin marketplace add chocs-cat/corral
+codex plugin add corral@corral
+```
+
+You can instead copy `skills/corral` into your agent's skills directory, but
+not both: a plain copy beside the plugin shows up as a second `corral`
+skill.
 
 ## Develop
 

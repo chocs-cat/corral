@@ -591,7 +591,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TEXT",
         help="give each agent tab this command opens TEXT as its first prompt, once the "
         "agent is ready; a tab only focused gets nothing (an agent blocked at the "
-        "trust prompt or not ready in time is not prompted, exit 1)",
+        "trust prompt or not ready in time is not prompted, exit 1); text starting "
+        "with '-' goes as --prompt=TEXT",
     )
     up.set_defaults(func=cmd_up)
 
@@ -614,7 +615,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TEXT",
         help="give each agent tab this command opens TEXT as its first prompt, once the "
         "agent is ready; a tab only focused gets nothing (an agent blocked at the "
-        "trust prompt or not ready in time is not prompted, exit 1)",
+        "trust prompt or not ready in time is not prompted, exit 1); text starting "
+        "with '-' goes as --prompt=TEXT",
     )
     tab.set_defaults(func=cmd_tab)
 

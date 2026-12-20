@@ -1,0 +1,5 @@
+# Codex: the orchestrator runs only when the user invokes it
+# ($corral:orchestrator), never on the model's own initiative (DEC-34).
+# Codex doesn't read SKILL.md's disable-model-invocation, Claude Code's switch.
+policy:
+  allow_implicit_invocation: false

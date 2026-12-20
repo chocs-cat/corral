@@ -109,7 +109,9 @@ within 30 seconds. Then the command exits `1`; the tab and its agent stay
 open, and you can prompt the agent later yourself with `herdr agent prompt
 <pane> "…"`. A prompt starting with `/` is refused before anything starts
 (exit `2`), because herdr refuses it: send a slash command with a leading
-space, `" /compact"`.
+space, `" /compact"`. Text starting with `-` must be written
+`--prompt=TEXT` (`--prompt="-v is the verbose flag"`); with a space the CLI
+reads it as an option and exits `2`.
 
 ## Stopping agents, closing workspaces
 
