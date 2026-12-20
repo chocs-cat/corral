@@ -119,6 +119,7 @@ corral ls                               # projects, workspaces, agents
 corral favorite shop/api                # mark a favorite; `corral ls --favorites` lists them
 corral models                           # the models and their effort levels
 corral harnesses upgrade                # upgrade Claude Code and Codex
+corral plugin install                   # corral's agent plugin in both, pinned to this release
 ```
 
 Every command takes `--json`: the result goes to stdout as JSON, progress to
@@ -363,8 +364,17 @@ The `corral` plugin gives coding agents two skills:
   when you invoke it: `/corral:orchestrator` in Claude Code,
   `$corral:orchestrator` in Codex.
 
-The repo is a plugin marketplace for both Claude Code and Codex. In Claude
-Code:
+The repo is a plugin marketplace for both Claude Code and Codex. The
+simplest way to install the plugin is `corral plugin install`: it adds the
+marketplace pinned to the tag of your corral's release and installs the
+plugin, in Claude Code and Codex alike (or only the one you name), so the
+skills describe the commands you have. Run it again after upgrading corral
+to bring the plugin along; it also re-pins an install made by hand. `corral
+plugin` shows, for each, whether the plugin is installed, at which version
+and from which marketplace.
+
+By hand, the marketplace follows the repo's default branch, which can
+describe commands not yet released. In Claude Code:
 
 ```
 /plugin marketplace add chocs-cat/corral
@@ -377,10 +387,6 @@ In Codex:
 codex plugin marketplace add chocs-cat/corral
 codex plugin add corral@corral
 ```
-
-`corral plugin` shows, for each, whether the plugin is installed, at which
-version and from which marketplace. corral wants it pinned to the tag of its
-own release, so the skills describe the commands you have.
 
 You can instead copy `skills/corral` into your agent's skills directory, but
 not both: a plain copy beside the plugin shows up as a second `corral`

@@ -294,6 +294,19 @@ Codex doesn't report a marketplace's ref, so there `ref` and `pinned` are
 null and `current` goes by version. `error` says why a harness's plugins
 couldn't be read.
 
+`corral plugin install [claude|codex]` installs the plugin at user level, or
+brings a stale or unpinned one to corral's tag: it adds the `chocs-cat/corral`
+marketplace pinned to corral's release, removing and re-adding one from
+elsewhere or at another ref, then installs the plugin. One already `current`
+is left alone. With no name it does both, skipping (`action: "skipped"`) a
+harness that isn't installed; a named one that isn't is `not-installed` and
+exits 1. `--json` gives one `{name, action, commands, before, after, error}`
+per harness, `action` one of `installed`, `updated`, `current`, `planned`
+(`--dry-run`), `skipped`, `not-installed`, `failed`; a failure in one harness
+exits 1 with the other still done. It changes the harnesses' settings: run it
+with `--dry-run` first and ask before installing. A running session picks the
+plugin up when restarted.
+
 `corral models --json` lists the models, each with its `source` and effort
 levels; check it rather than guessing a key. Built-in models come from the
 installed CLIs (`claude-code`: the aliases `opus`, `sonnet`, `fable`,

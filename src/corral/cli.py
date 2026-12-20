@@ -406,7 +406,9 @@ def _plugin_line(p: plugin.PluginStatus) -> str:
         line += f" at {p.ref}" if p.ref else (", unpinned" if p.pinned is False else "")
     if p.enabled is False:
         line += ", disabled"
-    return line + (" · current" if p.current else f" · corral wants {__version__}")
+    return line + (
+        " · current" if p.current else f" · corral wants {__version__} at {plugin.tag()}"
+    )
 
 
 def cmd_plugin(ctx: Ctx) -> int:
@@ -422,6 +424,30 @@ def cmd_plugin(ctx: Ctx) -> int:
     if any(p.installed and not p.current for p in rows):
         print(f"`corral plugin install` installs or updates it, pinned to {plugin.tag()}.")
     return EXIT_OK
+
+
+def cmd_plugin_install(ctx: Ctx) -> int:
+    a = ctx.args
+    for name in a.name or [h.name for h in harnesses.HARNESSES]:
+        if harnesses.known(name):
+            ctx.report(f"{name}: corral plugin {__version__}, pinned to {plugin.tag()}")
+    results = plugin.install_all(a.name, dry_run=a.dry_run)
+    for r in results:
+        if r.action in ("installed", "updated"):
+            ctx.report(f"  {r.action} {r.name}: {r.before or 'none'} → {r.after}")
+        elif r.action == "current":
+            ctx.report(f"  current  {r.name} {r.after} is corral's")
+        elif r.action == "planned":
+            for argv in r.commands:
+                ctx.report(f"  would run  {shlex.join(argv)}")
+        elif r.action == "skipped":
+            ctx.report(f"  skipped  {r.error}")
+        else:
+            ctx.report(f"  FAILED {r.name} — {r.error}", error=True)
+    ctx.emit(results)
+    if any(r.action == "unknown" for r in results):
+        return EXIT_USAGE
+    return EXIT_OK if all(r.ok for r in results) else EXIT_FAILED
 
 
 def cmd_config(ctx: Ctx) -> int:
@@ -782,6 +808,20 @@ def build_parser() -> argparse.ArgumentParser:
         "tag, so the skills describe the commands you have.",
     )
     pg.set_defaults(func=cmd_plugin)
+    pg_sub = pg.add_subparsers(dest="plugin_command", metavar="COMMAND")
+    pi = pg_sub.add_parser(
+        "install",
+        parents=[common],
+        help="install or update corral's plugin in claude and/or codex",
+        description="Install corral's plugin at user level through each harness's own "
+        "plugin commands: add the chocs-cat/corral marketplace pinned to this corral's "
+        "release tag, then install the plugin. A marketplace from elsewhere or at another "
+        "tag is removed and added again, and the plugin updated. One already at corral's "
+        "version is left alone. With no names, does both, skipping one not installed.",
+    )
+    pi.add_argument("name", nargs="*", help="claude, codex (default: the installed ones)")
+    pi.add_argument("-n", "--dry-run", action="store_true", help="print the commands only")
+    pi.set_defaults(func=cmd_plugin_install)
 
     cf = sub.add_parser("config", parents=[common], help="config file: path, init, show")
     cf.add_argument("action", choices=["path", "init", "show"])

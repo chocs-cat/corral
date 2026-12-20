@@ -15,7 +15,7 @@ import json
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from corral import __version__
@@ -166,3 +166,92 @@ def status_of(name: str) -> PluginStatus:
 
 def status() -> list[PluginStatus]:
     return [status_of(h.name) for h in HARNESSES]
+
+
+INSTALL_TIMEOUT_S = 300  # a clone of the marketplace
+
+
+@dataclass
+class InstallResult:
+    name: str
+    # installed | updated | current | planned | skipped | not-installed | failed | unknown
+    action: str
+    commands: list[list[str]] = field(default_factory=list)  # run, or to run
+    before: str | None = None  # the plugin version installed before
+    after: str | None = None  # and after
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.action in ("installed", "updated", "current", "planned", "skipped")
+
+
+def steps(st: PluginStatus) -> list[list[str]]:
+    """The commands that bring the plugin to corral's version, pinned to its
+    tag; none when it is current. A marketplace from elsewhere, or not
+    pinned to the tag, is removed and added again: neither harness changes
+    an added marketplace's source or ref. Removing it uninstalls the plugin
+    in Claude Code (Codex keeps it), so the plugin is installed again after."""
+    if st.current:
+        return []
+    exe = st.name
+    if exe == "claude":
+        remove = [exe, "plugin", "marketplace", "remove", MARKETPLACE, "--scope", "user"]
+        add = [exe, "plugin", "marketplace", "add", f"{REPO}#{tag()}", "--scope", "user"]
+        install = [exe, "plugin", "install", PLUGIN_ID, "--scope", "user"]
+    else:
+        remove = [exe, "plugin", "marketplace", "remove", MARKETPLACE]
+        add = [exe, "plugin", "marketplace", "add", REPO, "--ref", tag()]
+        install = [exe, "plugin", "add", PLUGIN_ID]
+    if st.source == REPO and st.pinned and not st.plugin_installed:
+        return [install]
+    return [remove, add, install] if st.source else [add, install]
+
+
+def install(name: str, *, named: bool = True, dry_run: bool = False) -> InstallResult:
+    """Install corral's plugin into one harness pinned to corral's tag, or
+    re-pin and update it; one already current is left alone. A harness that
+    isn't installed is skipped, or, when `named`, a failure (DEC-33)."""
+    if not known(name):
+        choices = ", ".join(h.name for h in HARNESSES)
+        return InstallResult(
+            name, "unknown", error=f"corral has no plugin for {name} (only {choices})"
+        )
+    st = status_of(name)
+    if not st.installed:
+        return InstallResult(
+            name, "not-installed" if named else "skipped", error=f"{name} is not installed"
+        )
+    if st.error:
+        return InstallResult(name, "failed", error=st.error)
+    before = st.plugin_version
+    todo = steps(st)
+    if not todo:
+        return InstallResult(name, "current", [], before, before)
+    if dry_run:
+        return InstallResult(name, "planned", todo, before)
+    for i, argv in enumerate(todo):
+        try:
+            proc = _run(argv, INSTALL_TIMEOUT_S)
+        except PluginError as e:
+            return InstallResult(name, "failed", todo[: i + 1], before, error=str(e))
+        if proc.returncode != 0:
+            tail = (proc.stderr or proc.stdout).strip().splitlines()[-3:]
+            why = f"{' '.join(argv)} exited with status {proc.returncode}"
+            after = status_of(name).plugin_version
+            return InstallResult(
+                name, "failed", todo[: i + 1], before, after, "\n".join([why, *tail])
+            )
+    now = status_of(name)
+    action = "updated" if st.plugin_installed else "installed"
+    if not now.current:
+        why = now.error or f"the plugin is at {now.plugin_version or 'nothing'}, not {__version__}"
+        return InstallResult(name, "failed", todo, before, now.plugin_version, why)
+    return InstallResult(name, action, todo, before, now.plugin_version)
+
+
+def install_all(names: list[str] | None = None, *, dry_run: bool = False) -> list[InstallResult]:
+    """`install` for the harnesses named, else for both, skipping a missing one."""
+    if names:
+        return [install(n, dry_run=dry_run) for n in names]
+    return [install(h.name, named=False, dry_run=dry_run) for h in HARNESSES]
