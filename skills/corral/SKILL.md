@@ -62,6 +62,10 @@ corral up ~/Code/notes --no-agent --json            # utility tab only
 If the workspace exists, `up` only focuses it and changes nothing; add
 agent tabs to it with `corral tab`.
 
+`--prompt TEXT` gives every agent tab `up` builds its first task (see
+*Giving a new agent its first prompt*). `--prompt` with `--no-agent` is a
+usage error.
+
 `--no-focus` leaves the user's focus where it is. Use it when acting in the
 background.
 
@@ -77,6 +81,35 @@ Without `--new`, a model/effort that already has a tab is focused rather than
 duplicated. When the user asks for *another* or *a second* agent, pass `--new`.
 `-w` defaults to `$HERDR_WORKSPACE_ID`. Get other workspace ids from `corral
 ls --json`.
+
+The result is a list of `{label, action, agent, pane, error, prompted,
+prompt_error}`, one per spec. `action` is `added`, `have` (an existing tab,
+focused) or `failed`; `agent` and `pane` are the new agent's name and pane
+id. `up`'s result carries the same objects in `tabs`, the utility tab first.
+
+### Giving a new agent its first prompt
+
+```sh
+corral tab opus/high --new -w w5 --prompt "Fix the failing tests in tests/test_api.py" --json
+corral up ~/Code/api --agent opus/high --agent sonnet --prompt "Read README.md and summarize it" --json
+```
+
+Each agent tab the command opens gets the text once its agent is ready
+(idle, and still idle a second later). corral submits it and returns; it
+doesn't wait for the agent to finish. Check progress with `corral ls --json`
+(the agent's `status`). A tab the command only focuses (`have`, or `up` on a
+workspace that exists) gets nothing, so pass `--new` to `tab` when the
+prompt must reach a fresh agent.
+
+In the result, `prompted` is `true` for each tab that got the prompt. An
+added agent tab that didn't has `prompted: false` and the reason in
+`prompt_error`: its agent is `blocked` (almost always the workspace-trust
+prompt, below; nothing is typed into it), it exited, or it wasn't ready
+within 30 seconds. Then the command exits `1`; the tab and its agent stay
+open, and you can prompt the agent later yourself with `herdr agent prompt
+<pane> "…"`. A prompt starting with `/` is refused before anything starts
+(exit `2`), because herdr refuses it: send a slash command with a leading
+space, `" /compact"`.
 
 ## Stopping agents, closing workspaces
 
@@ -289,6 +322,10 @@ The `at` job captures `PATH` from the shell that queued it. `atq` lists
 queued jobs and `atrm <n>` cancels one. `herdr agent prompt` rejects a text
 starting with `/`. Send slash commands with a leading space: `' /compact'`.
 
+To give an agent its first task right as you open its tab, use `--prompt`
+on `corral tab` or `corral up` instead (*Giving a new agent its first
+prompt*).
+
 ## The workspace-trust prompt
 
 A claude or codex agent started in a directory it has never seen stops at
@@ -298,6 +335,10 @@ ls --json` after building a workspace in a new place. Nothing pre-accepts the
 dialog: permission-mode flags don't, running `claude -p` there first doesn't,
 and editing `~/.claude.json` gets overwritten by running sessions. Tell the
 user to answer it once in that tab. It is remembered per directory.
+
+`--prompt` never answers it: an agent blocked there is reported as not
+prompted (`prompted: false`, exit `1`). Once the user has answered, send the
+task with `herdr agent prompt <pane> "…"`, using the `pane` from the result.
 
 ## Beyond corral
 

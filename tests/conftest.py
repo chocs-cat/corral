@@ -85,6 +85,28 @@ def opener(monkeypatch) -> Opener:
     return rec
 
 
+class FakeClock:
+    """Stands in for ops.time: sleep() advances monotonic() at once."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, s: float) -> None:
+        self.now += s
+
+
+@pytest.fixture
+def clock(monkeypatch) -> FakeClock:
+    """ops waits (for an agent to be ready, DEC-34) on a clock that sleeps
+    no real time."""
+    c = FakeClock()
+    monkeypatch.setattr(ops, "time", c)
+    return c
+
+
 @pytest.fixture
 def mac(monkeypatch) -> None:
     """Run as on macOS, whatever CI runs on."""

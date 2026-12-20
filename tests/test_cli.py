@@ -621,3 +621,68 @@ def test_the_help_covers_favorites(capsys):
     with pytest.raises(SystemExit):
         cli.main(["ls", "--help"])
     assert "--favorites" in capsys.readouterr().out
+
+
+# --- --prompt (DEC-34) --------------------------------------------------------
+
+
+def test_tab_prompt_json_reports_prompted_per_tab(run, herdr, root, clock, capsys):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    herdr.status_seq["claude-sonnet-medium"] = ["blocked"]
+    code = run("tab", "opus/high", "sonnet", "-w", ws, "--prompt", "fix it", "--json")
+    out = json.loads(capsys.readouterr().out)
+    assert [(t["label"], t["prompted"]) for t in out] == [
+        ("Opus•high", True),
+        ("Sonnet•medium", False),
+    ]
+    assert out[0]["prompt_error"] == ""
+    assert "trust" in out[1]["prompt_error"]
+    assert code == cli.EXIT_FAILED
+    assert [t for t, _ in herdr.prompts] == [out[0]["pane"]]
+
+
+def test_tab_prompt_all_prompted_exits_0(run, herdr, root, clock, capsys):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    assert run("tab", "sonnet", "-w", ws, "--prompt", "go", "--json") == cli.EXIT_OK
+    [t] = json.loads(capsys.readouterr().out)
+    assert (t["action"], t["prompted"]) == ("added", True)
+    # Run again without --new: the tab is only focused, not prompted, and that's fine.
+    assert run("tab", "sonnet", "-w", ws, "--prompt", "go", "--json") == cli.EXIT_OK
+    [t] = json.loads(capsys.readouterr().out)
+    assert (t["action"], t["prompted"], t["prompt_error"]) == ("have", False, "")
+    assert len(herdr.prompts) == 1
+
+
+def test_up_prompt_json(run, herdr, root, clock, capsys):
+    code = run(
+        "up", str(root / "courses"), "--agent", "opus/high", "--agent", "sonnet",
+        "--prompt", "plan it", "--json", "--no-focus",
+    )  # fmt: skip
+    assert code == cli.EXIT_OK
+    out = json.loads(capsys.readouterr().out)
+    assert [t["prompted"] for t in out["tabs"]] == [False, True, True]  # utility, agents
+    assert len(herdr.prompts) == 2
+
+
+def test_up_prompt_not_ready_exits_1(run, herdr, root, clock, capsys):
+    herdr.status_seq["claude-sonnet-medium"] = ["working"]
+    assert run("up", str(root / "courses"), "--prompt", "go", "--json") == cli.EXIT_FAILED
+    [_, agent] = json.loads(capsys.readouterr().out)["tabs"]
+    assert (agent["action"], agent["prompted"]) == ("added", False)
+    assert "not ready" in agent["prompt_error"]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("tab", "sonnet", "-w", "w1", "--prompt", "/compact"),
+        ("up", ".", "--prompt", "/compact"),
+        ("up", ".", "--prompt", ""),
+        ("up", ".", "--no-agent", "--prompt", "go"),
+    ],
+)
+def test_refused_prompts_are_usage_errors_before_herdr(run, herdr, argv, capsys):
+    herdr.unavailable = True  # would be exit 3 if herdr were reached
+    assert run(*argv) == cli.EXIT_USAGE
+    assert "corral:" in capsys.readouterr().err
+    assert herdr.calls == []

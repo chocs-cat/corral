@@ -111,6 +111,7 @@ corral up ~/Code/api                    # build the workspace, or focus it if it
 corral up ~/Code/api --agent opus/high --agent sol/xhigh
 corral tab opus/high                    # an agent tab in the workspace you're in
 corral tab sonnet --new                 # another one: Sonnet•medium-2
+corral tab opus/high --prompt "fix the failing tests"   # and give its agent a first task
 corral stop "Opus•high"                 # by tab label, agent name or pane id
 corral close courses --dry-run          # what closing would take with it
 corral reveal shop/api                  # open its folder in Finder (xdg-open on Linux)
@@ -124,6 +125,13 @@ Every command takes `--json`: the result goes to stdout as JSON, progress to
 stderr. Exit codes: `0` ok, `1` a target failed, `2` usage/config error, `3`
 herdr not running. `--json`, `--root` and `--config` go before or after the
 command (`corral --root ~/Work ls`).
+
+`--prompt TEXT` on `up` and `tab` gives each agent tab the command opens
+the text as its first prompt, once its agent is ready, and returns without
+waiting for the agent's answer. A tab only focused gets nothing. An agent
+waiting at the folder-trust prompt, or not ready within 30 seconds, isn't
+prompted, and the command exits `1`. A prompt starting with `/` is refused,
+as herdr refuses it: send a slash command with a leading space (`" /compact"`).
 
 ### Starting fresh
 

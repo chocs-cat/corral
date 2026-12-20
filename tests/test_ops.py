@@ -1043,31 +1043,6 @@ def test_fresh_dry_run_lists_the_configured_tabs(herdr):
 # --- the first prompt (DEC-34) ------------------------------------------------
 
 
-class FakeClock:
-    """Stands in for ops.time: sleep() advances monotonic() at once."""
-
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def monotonic(self) -> float:
-        return self.now
-
-    def sleep(self, s: float) -> None:
-        self.now += s
-
-
-@pytest.fixture
-def clock(monkeypatch) -> FakeClock:
-    c = FakeClock()
-    monkeypatch.setattr(ops, "time", c)
-    return c
-
-
-def agent_pane(herdr, ws, label):
-    tab = next(t for t, v in herdr.tabs.items() if v["ws"] == ws and v["label"] == label)
-    return next(p for p, v in herdr.panes.items() if v["tab"] == tab)
-
-
 def test_tab_prompts_the_agent_it_added_once_ready(herdr, cfg, root, clock):
     ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
     [res] = ops.tab(herdr, cfg, ["opus/high"], ws=ws, prompt="fix the tests")

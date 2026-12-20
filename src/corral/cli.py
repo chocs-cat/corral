@@ -85,6 +85,9 @@ def _plain(obj):
 
 def cmd_up(ctx: Ctx) -> int:
     a = ctx.args
+    if a.prompt is not None and a.no_agent:
+        raise ConfigError("--prompt needs an agent tab to prompt; drop --no-agent")
+    ops.check_prompt(a.prompt)  # a usage error even with herdr down
     ctx.need_herdr()
     res = ops.up(
         ctx.herdr,
@@ -97,6 +100,7 @@ def cmd_up(ctx: Ctx) -> int:
         new=a.new,
         focus=not a.no_focus,
         timeout_ms=a.timeout,
+        prompt=a.prompt,
         report=ctx.report,
     )
     ctx.emit(res)
@@ -105,6 +109,7 @@ def cmd_up(ctx: Ctx) -> int:
 
 def cmd_tab(ctx: Ctx) -> int:
     a = ctx.args
+    ops.check_prompt(a.prompt)
     ctx.need_herdr()
     res = ops.tab(
         ctx.herdr,
@@ -115,10 +120,11 @@ def cmd_tab(ctx: Ctx) -> int:
         new=a.new,
         focus=not a.no_focus,
         timeout_ms=a.timeout,
+        prompt=a.prompt,
         report=ctx.report,
     )
     ctx.emit(res)
-    return EXIT_OK if all(r.action != "failed" for r in res) else EXIT_FAILED
+    return EXIT_FAILED if any(r.failed for r in res) else EXIT_OK
 
 
 def cmd_stop(ctx: Ctx) -> int:
@@ -580,6 +586,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     up.add_argument("--no-focus", action="store_true", help="leave focus where it is")
     up.add_argument("--timeout", type=int, metavar="MS", help="agent readiness timeout")
+    up.add_argument(
+        "--prompt",
+        metavar="TEXT",
+        help="give each agent tab this command opens TEXT as its first prompt, once the "
+        "agent is ready; a tab only focused gets nothing (an agent blocked at the "
+        "trust prompt or not ready in time is not prompted, exit 1)",
+    )
     up.set_defaults(func=cmd_up)
 
     tab = sub.add_parser(
@@ -596,6 +609,13 @@ def build_parser() -> argparse.ArgumentParser:
     tab.add_argument("--new", action="store_true", help="add another even if one exists")
     tab.add_argument("--no-focus", action="store_true", help="don't focus the new tab")
     tab.add_argument("--timeout", type=int, metavar="MS", help="agent readiness timeout")
+    tab.add_argument(
+        "--prompt",
+        metavar="TEXT",
+        help="give each agent tab this command opens TEXT as its first prompt, once the "
+        "agent is ready; a tab only focused gets nothing (an agent blocked at the "
+        "trust prompt or not ready in time is not prompted, exit 1)",
+    )
     tab.set_defaults(func=cmd_tab)
 
     st = sub.add_parser(
