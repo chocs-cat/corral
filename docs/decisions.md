@@ -579,6 +579,38 @@ asks. With `--json` both report per harness. A harness that is missing is
 skipped and reported; a failed install exits 1 and leaves the other harness
 done. (#118)
 
+**What the automatic path does.** Where corral would offer (TUI start, an
+interactive CLI command), with installing on, it looks at each installed
+harness:
+
+- The plugin is missing (never installed, or removed by hand): it offers.
+- The plugin is installed from a source that isn't a local path but isn't
+  current (a version other than corral's, or, in Claude Code, a marketplace
+  not pinned to corral's tag, such as a hand install tracking the default
+  branch): it re-pins and updates without asking.
+- The `corral` marketplace's source is a local path (a contributor's
+  checkout): it leaves that harness alone, neither offering nor re-pinning.
+  Only `corral plugin install` replaces it.
+- A re-pin fails, or the plugin state can't be read: one line says so (a
+  notification in the TUI), and the command runs on with its exit code
+  unchanged.
+
+Re-pinning only on a version mismatch was turned down: an unpinned install
+at corral's version can describe commands not yet released.
+
+**How often the CLI looks.** Reading both harnesses' plugin state takes over
+a second, so an interactive CLI command looks at most once every 24 hours,
+and whenever corral's version differs from the last look's. The time and
+version of the last look are kept in a cache file under the XDG state
+directory (`$XDG_STATE_HOME/corral`, else `~/.local/state/corral`); it holds
+no choice, and deleting it only makes the next command look. "Not now" in
+the CLI asks again at the next look. The TUI looks at every start, in the
+background, without delaying the project list. Looking on every command was
+turned down for the delay; looking only in `up`, `tab` and `--fresh` was
+turned down because users of the other commands would never be offered it.
+A `--json` or non-terminal run, `corral plugin` and `corral plugin install`,
+and an off setting never look.
+
 ## DEC-34: The orchestrator skill spawns, watches and stops only its own agents (2026-12)
 
 `/corral:orchestrator` is the plugin's second skill. It turns the session
