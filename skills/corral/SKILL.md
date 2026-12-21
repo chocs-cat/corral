@@ -298,7 +298,7 @@ couldn't be read.
 `corral plugin install [claude|codex]` installs the plugin at user level, or
 brings a stale or unpinned one to corral's tag: it adds the `chocs-cat/corral`
 marketplace pinned to corral's release, removing and re-adding one from
-elsewhere or at another ref, then installs the plugin. One already `current`
+elsewhere or at another ref, then installs or updates the plugin. One already `current`
 is left alone. With no name it does both, skipping (`action: "skipped"`) a
 harness that isn't installed; a named one that isn't is `not-installed` and
 exits 1. `--json` gives one `{name, action, commands, before, after, error}`

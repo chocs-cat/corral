@@ -203,8 +203,11 @@ def steps(st: PluginStatus) -> list[list[str]]:
     """The commands that bring the plugin to corral's version, pinned to its
     tag; none when it is current. A marketplace from elsewhere, or not
     pinned to the tag, is removed and added again: neither harness changes
-    an added marketplace's source or ref. Removing it uninstalls the plugin
-    in Claude Code (Codex keeps it), so the plugin is installed again after."""
+    an added marketplace's source or ref. Codex keeps the plugin through
+    that and `add` updates it. Claude Code uninstalls it or, run from the
+    home directory as here, keeps it at its old version, which `install`
+    then leaves alone; so a plugin that was there is installed, then updated
+    (each does nothing when the other did the work)."""
     if st.current:
         return []
     exe = st.name
@@ -218,7 +221,10 @@ def steps(st: PluginStatus) -> list[list[str]]:
         install = [exe, "plugin", "add", PLUGIN_ID]
     if st.source == REPO and st.pinned and not st.plugin_installed:
         return [install]
-    return [remove, add, install] if st.source else [add, install]
+    todo = [remove, add, install] if st.source else [add, install]
+    if exe == "claude" and st.plugin_installed:
+        todo.append([exe, "plugin", "update", PLUGIN_ID, "--scope", "user"])
+    return todo
 
 
 def install(name: str, *, named: bool = True, dry_run: bool = False) -> InstallResult:

@@ -158,9 +158,13 @@ def test_a_current_plugin_is_left_alone(stubs, capsys):
     assert stubs.changes("codex") == []
 
 
+@pytest.mark.parametrize("remove_uninstalls", [False, True], ids=["kept", "uninstalled"])
 @pytest.mark.parametrize("ref", [None, "v0.1.0"], ids=["unpinned", "older-tag"])
-def test_an_unpinned_or_older_install_is_re_pinned(stubs, capsys, ref):
-    stubs.install("claude", source=REPO, ref=ref, plugin="0.1.0")
+def test_an_unpinned_or_older_install_is_re_pinned(stubs, capsys, ref, remove_uninstalls):
+    # Removing the marketplace keeps or uninstalls Claude Code's plugin (#139).
+    stubs.install(
+        "claude", source=REPO, ref=ref, plugin="0.1.0", remove_uninstalls=remove_uninstalls
+    )
     stubs.install("codex", source=REPO, ref=ref, plugin="0.1.0")
     code, res = install_json(capsys)
     assert code == 0
@@ -168,6 +172,7 @@ def test_an_unpinned_or_older_install_is_re_pinned(stubs, capsys, ref):
         ["plugin", "marketplace", "remove", "corral", "--scope", "user"],
         ["plugin", "marketplace", "add", f"{REPO}#{TAG}", "--scope", "user"],
         ["plugin", "install", "corral@corral", "--scope", "user"],
+        ["plugin", "update", "corral@corral", "--scope", "user"],
     ]
     assert stubs.changes("codex")[0] == ["plugin", "marketplace", "remove", "corral"]
     for r in res.values():
@@ -188,5 +193,5 @@ def test_dry_run_changes_nothing(stubs, capsys):
     code, res = install_json(capsys, "-n", "claude")
     assert code == 0
     assert res["claude"]["action"] == "planned"
-    assert len(res["claude"]["commands"]) == 3
+    assert len(res["claude"]["commands"]) == 4
     assert stubs.changes("claude") == []

@@ -82,15 +82,23 @@ if args[:2] == ["marketplace", "add"]:
     done(0, "{{}}")
 if args[:2] == ["marketplace", "remove"]:
     st["market"] = None
-    if name == "claude":
-        st["plugin"] = None  # Claude Code uninstalls the marketplace's plugins
+    if name == "claude" and st["remove_uninstalls"]:
+        st["plugin"] = None
     done(0)
 if args[:1] in (["install"], ["add"]):
     fail("install")
     if not st["market"]:
         done(1)
-    st["plugin"] = installed_version()
+    # Claude Code leaves an installed plugin at its version, and exits 0.
+    if name == "codex" or not st["plugin"]:
+        st["plugin"] = installed_version()
     done(0, "{{}}")
+if args[:1] == ["update"] and name == "claude":
+    fail("update")
+    if not st["market"] or not st["plugin"]:
+        done(1)
+    st["plugin"] = installed_version()
+    done(0)
 done(2)
 """
 
@@ -107,16 +115,25 @@ class Stubs:
         ref: str | None = None,
         plugin: str | None = None,
         fail: tuple[str, ...] = (),
+        remove_uninstalls: bool = False,
     ) -> None:
         """Put a stub `name` on PATH with this plugin state: the corral
         marketplace added from `source` (at `ref`; an absolute path is a
         local-path marketplace, listed as each harness lists a checkout), the plugin at version
-        `plugin`, and the commands in `fail` failing."""
+        `plugin`, and the commands in `fail` failing. Removing the
+        marketplace keeps the plugin, as Claude Code does when run from the
+        home directory, unless `remove_uninstalls`, as it does elsewhere."""
         exe = self.dir / name
         exe.write_text(STUB)
         exe.chmod(0o755)
         market = {"source": source, "ref": ref} if source else None
-        state = {"market": market, "plugin": plugin, "fail": list(fail), "log": []}
+        state = {
+            "market": market,
+            "plugin": plugin,
+            "fail": list(fail),
+            "remove_uninstalls": remove_uninstalls,
+            "log": [],
+        }
         (self.dir / f"{name}.json").write_text(json.dumps(state))
 
     def state(self, name: str) -> dict:
