@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/chocs-cat/corral/compare/v0.15.1...v0.16.0) (2026-12-21)
+
+
+### Features
+
+* **tui:** close every other workspace from Control Center ([#148](https://github.com/chocs-cat/corral/issues/148)) ([0a2b7c9](https://github.com/chocs-cat/corral/commit/0a2b7c9916ef513d2dae266d8a4a35f060e04a71)), refs [#146](https://github.com/chocs-cat/corral/issues/146)
+
 ## [0.15.1](https://github.com/chocs-cat/corral/compare/v0.15.0...v0.15.1) (2026-12-21)
 
 
