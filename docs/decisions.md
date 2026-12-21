@@ -354,7 +354,8 @@ error}`: `action` is `reset`, `would-reset`, `cancelled` or `failed`;
 `workspace` and `tab` are the new ids (`""` in a dry run), `tab` being the
 `Corral` tab's; `tabs` holds a result per configured tab; `running` names
 the working or blocked agents; `closed` holds a `close` result per
-workspace. There is no TUI key for it, and agents don't run it. (#56)
+workspace. There is no TUI key for it, and agents don't run it; inside herdr,
+Control Center's TUI closes the other workspaces instead (DEC-35). (#56)
 
 Changed 2026-12: Control Center also gets the tabs the config lists
 (DEC-31), because people want more than corral open after starting over.
@@ -659,3 +660,26 @@ by saying so during the session), doesn't stop to ask:
 Unattended by default, and asking for the mode on every run, were turned down.
 Stopping and closing only what it created holds in both modes. (#136)
 
+## DEC-35: Control Center's TUI closes every other workspace (2026-12)
+
+`corral --fresh` refuses inside herdr (DEC-26), so once you are in Control
+Center there was no way to clear the other workspaces short of leaving herdr.
+The TUI has an action for it:
+
+- **Only from Control Center.** It runs only when the TUI is in a workspace
+  labelled `Control Center`; anywhere else it is refused and changes
+  nothing. It closes every other workspace herdr has, by id, other Control
+  Centers included. Keeping corral's own workspace wherever it ran was
+  considered and turned down: the action is Control Center's job.
+- **It always asks.** The question names the workspaces it would close.
+  When any agent in them is still running, whatever its status (idle,
+  working, blocked, …), it lists each with its workspace and status, and the
+  answer is all or nothing: yes stops every listed agent (closing its pane,
+  as `stop` does) and then closes the workspaces; no changes nothing.
+  Choosing agents one by one, with their workspaces left open, was turned
+  down.
+- **Failures don't stop the rest.** An agent that fails to stop keeps its
+  workspace open; a workspace that fails to close is reported; everything
+  else still goes. It closes only the workspaces it named when it asked.
+- **TUI only.** The behaviour lives in `ops.py`, but there is no CLI command
+  and no `--json` result, and agents don't run it, as with `--fresh`. (#146)
