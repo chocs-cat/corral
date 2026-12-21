@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/chocs-cat/corral/compare/v0.14.0...v0.15.0) (2026-12-21)
+
+
+### Features
+
+* attended and unattended modes for the orchestrator skill ([#137](https://github.com/chocs-cat/corral/issues/137)) ([78cb8dc](https://github.com/chocs-cat/corral/commit/78cb8dce4f27bdc7c5978d4eb5ae00e79c088507)), refs [#136](https://github.com/chocs-cat/corral/issues/136)
+
 ## [0.14.0](https://github.com/chocs-cat/corral/compare/v0.13.2...v0.14.0) (2026-12-20)
 
 
