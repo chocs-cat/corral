@@ -350,3 +350,44 @@ async def test_a_favorite_that_cant_be_saved_is_reported(herdr, root, fav_file, 
         assert notes == ["Couldn't change courses"]
         assert app.favs == []
         assert "courses" not in rows(app)[:1]
+
+
+# --- close the others from Control Center (DEC-35) ------------------------------
+
+
+async def test_close_others_only_in_control_center(herdr, cfg, monkeypatch):
+    blog = ops.up(herdr, cfg, cfg.root / "courses").workspace
+    monkeypatch.setenv("HERDR_WORKSPACE_ID", blog)
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+        assert "Close others" not in footer(app)
+        await pilot.press("X")
+        await settle(pilot, app)
+        assert not isinstance(app.screen, Confirm)
+        assert blog in herdr.ws
+
+
+async def test_close_others_asks_naming_agents_then_closes(herdr, cfg, monkeypatch):
+    cc, _, _ = herdr.create_workspace("/home", config.CONTROL_CENTER)
+    courses = ops.up(herdr, cfg, cfg.root / "courses").workspace
+    shop = ops.up(herdr, cfg, cfg.root / "shop", no_agent=True).workspace
+    monkeypatch.setenv("HERDR_WORKSPACE_ID", cc)
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+        assert "Close others" in footer(app)
+        await pilot.press("X")
+        await pilot.pause(0.5)
+        assert isinstance(app.screen, Confirm)
+        body = app.screen.body
+        assert {courses, shop} <= {w.split()[0] for w in body.splitlines() if w.strip()}
+        assert f"claude-sonnet-medium in {courses} 'courses' — idle" in body
+        await pilot.press("n")
+        await settle(pilot, app)
+        assert set(herdr.ws) == {cc, courses, shop}
+        await pilot.press("X")
+        await pilot.pause(0.5)
+        await pilot.press("y")
+        await settle(pilot, app)
+        assert list(herdr.ws) == [cc]

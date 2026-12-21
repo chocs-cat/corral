@@ -33,7 +33,7 @@ from textual.widgets import (
 )
 
 from corral import __version__, config, labels, ops, plugin, projects, tools
-from corral.config import Config, ConfigError
+from corral.config import CONTROL_CENTER, Config, ConfigError
 from corral.herdr import Herdr, HerdrError, Workspace
 from corral.projects import AgentTab, Project, Tree
 from corral.tui.dialogs import AgentPicker, Confirm, PluginOffer, StopPicker
@@ -126,6 +126,8 @@ class CorralApp(App):
         Binding("u", "utility", "Utility"),
         Binding("s", "stop", "Stop"),
         Binding("x", "close_ws", "Close WS"),
+        # shown, and run, only in Control Center (DEC-35; check_action)
+        Binding("X", "close_others", "Close others"),
         Binding("r", "reveal", "Reveal"),
         Binding("f", "favorite", "Favorite"),
         # shown in the footer only on a favorite (check_action)
@@ -162,6 +164,7 @@ class CorralApp(App):
         self.busy: set[str] = set()
         self.filter_text = ""
         self.self_ws = ops.self_workspace()
+        self.in_control_center = False  # self_ws is labelled Control Center (DEC-35)
         self.scanned = False
         self.favorites_lock = asyncio.Lock()
         # The plugin look at start (DEC-33): "" until it starts, then
@@ -222,9 +225,9 @@ class CorralApp(App):
     # App bindings apply on every screen, so without this, `x` pressed in a
     # dialog or in Settings would act on the project list behind it.
     MAIN_SCREEN_ACTIONS = frozenset(
-        {"open", "add_agent", "utility", "stop", "close_ws", "reveal", "favorite",
-         "move_favorite", "filter", "rescan", "clear_filter", "upgrades", "settings",
-         "quit"}
+        {"open", "add_agent", "utility", "stop", "close_ws", "close_others", "reveal",
+         "favorite", "move_favorite", "filter", "rescan", "clear_filter", "upgrades",
+         "settings", "quit"}
     )  # fmt: skip
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
@@ -235,6 +238,8 @@ class CorralApp(App):
             with contextlib.suppress(NoMatches):  # before the list is mounted
                 return self.current_rel() in self.favs
             return False
+        if action == "close_others":
+            return self.in_control_center
         return True
 
     # corral's plugin (DEC-33 "What the automatic path does")
@@ -389,6 +394,11 @@ class CorralApp(App):
         except HerdrError as e:
             snap, error = None, f"herdr not reachable -- start herdr ({e.message})"
         state: dict[str, NodeState] = {}
+        me = snap.workspace(self.self_ws) if snap and self.self_ws else None
+        in_cc = bool(me and me.label == CONTROL_CENTER)
+        if in_cc != self.in_control_center:
+            self.in_control_center = in_cc
+            self.refresh_bindings()
         if snap:
             for rel, ws in projects.match_workspaces(tree, snap).items():
                 state[rel] = NodeState(ws, projects.agent_tabs(snap, ws.id, self.cfg))
@@ -703,7 +713,9 @@ class CorralApp(App):
         self.render_table()
         ok = True
         try:
-            await asyncio.to_thread(fn, self.herdr, *args, report=self._reporter(), **kwargs)
+            out = await asyncio.to_thread(fn, self.herdr, *args, report=self._reporter(), **kwargs)
+            if isinstance(out, ops.OthersResult):
+                ok = out.ok
         except (HerdrError, ConfigError) as e:
             self.log_line(f"  {e}", error=True)
             ok = False
@@ -857,6 +869,24 @@ class CorralApp(App):
         ):
             self.run_op(p.rel, f"close {ws.id}", ops.close, [ws.id])
 
+    @work(group="ops")
+    async def action_close_others(self) -> None:
+        """Close every workspace but this Control Center (DEC-35), after one
+        question naming them and any agent still running in them."""
+        if OTHERS in self.busy:
+            self.notify("closing the others is still running", severity="warning")
+            return
+        try:
+            plan = await asyncio.to_thread(ops.plan_close_others, self.herdr, self.self_ws)
+        except (HerdrError, ConfigError) as e:
+            self.notify(str(e), title="Can't close the others", severity="error", markup=False)
+            return
+        if not plan.workspaces:
+            self.notify("No other workspaces to close", markup=False)
+            return
+        if await self.push_screen_wait(Confirm(others_question(plan), others_body(plan))):
+            self.run_op(OTHERS, "close others", ops.close_others, plan)
+
     def action_reveal(self) -> None:
         # Revealing changes nothing in herdr, so a busy row or one without a
         # workspace is fine: no target() check (DEC-25).
@@ -914,6 +944,27 @@ class CorralApp(App):
         with contextlib.suppress(NoMatches):  # the app quit while saving
             self.render_table()
             self.move_to(rel)
+
+
+OTHERS = "\0others"  # busy key for close-others, which is no project's row
+
+
+def others_question(plan: ops.OthersPlan) -> Content:
+    n = len(plan.workspaces)
+    what = "the other workspace" if n == 1 else f"all {n} other workspaces"
+    return Content(f"Close {what}? Every tab, pane and agent in them goes. This cannot be undone.")
+
+
+def others_body(plan: ops.OthersPlan) -> str:
+    lines = [f"  {w.id} '{w.label}'" for w in plan.workspaces]
+    if plan.agents:
+        label = {w.id: w.label for w in plan.workspaces}
+        lines += ["", "Still running; yes stops every one of them first:"]
+        lines += [
+            f"  {a.name or a.pane_id} in {a.workspace_id} '{label[a.workspace_id]}' — {a.status}"
+            for a in plan.agents
+        ]
+    return "\n".join(lines)
 
 
 def _git_dirty_count(path: Path) -> int:

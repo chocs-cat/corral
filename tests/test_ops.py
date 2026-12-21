@@ -1164,3 +1164,100 @@ def test_a_leading_space_slash_command_is_sent_as_is(herdr, cfg, root, clock):
     ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
     [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt=" /compact")
     assert herdr.prompts == [(res.pane, " /compact")]
+
+
+# --- close the others from Control Center (DEC-35) ------------------------------
+
+
+def control_center(herdr, monkeypatch) -> str:
+    """A Control Center this process runs in."""
+    ws, _, _ = herdr.create_workspace("/home", config.CONTROL_CENTER)
+    monkeypatch.setenv("HERDR_WORKSPACE_ID", ws)
+    return ws
+
+
+def test_close_others_refuses_outside_control_center(herdr, monkeypatch):
+    elsewhere = old_workspace(herdr, "blog", ("b1", "idle"))
+    with pytest.raises(ConfigError, match="only inside herdr"):
+        ops.plan_close_others(herdr)
+    monkeypatch.setenv("HERDR_WORKSPACE_ID", elsewhere)
+    with pytest.raises(ConfigError, match="only from 'Control Center'"):
+        ops.plan_close_others(herdr)
+    assert list(herdr.ws) == [elsewhere]
+
+
+def test_close_others_names_every_other_workspace_and_running_agent(herdr, monkeypatch):
+    me = control_center(herdr, monkeypatch)
+    cc2 = old_workspace(herdr, config.CONTROL_CENTER)
+    a = old_workspace(herdr, "a", ("a1", "idle"), ("a2", "exited"), ("a3", "blocked"))
+    old_workspace(herdr, "b")
+    plan = ops.plan_close_others(herdr)
+    assert plan.workspace == me
+    assert [w.id for w in plan.workspaces][:2] == [cc2, a]
+    assert [(x.name, x.workspace_id, x.status) for x in plan.agents] == [
+        ("a1", a, "idle"),
+        ("a3", a, "blocked"),
+    ]
+
+
+def test_close_others_stops_agents_then_closes_only_what_it_named(herdr, monkeypatch):
+    me = control_center(herdr, monkeypatch)
+    a = old_workspace(herdr, "a", ("a1", "working"))
+    b = old_workspace(herdr, "b")
+    plan = ops.plan_close_others(herdr)
+    late = old_workspace(herdr, "late")  # opened after the question
+    order = []
+    real_pane, real_ws = herdr.close_pane, herdr.close_workspace
+    monkeypatch.setattr(herdr, "close_pane", lambda p: (order.append(p), real_pane(p)))
+    monkeypatch.setattr(herdr, "close_workspace", lambda w: (order.append(w), real_ws(w)))
+    res = ops.close_others(herdr, plan)
+    assert res.ok
+    assert [s.agent for s in res.stopped] == ["a1"]
+    assert order == [plan.agents[0].pane_id, a, b]
+    assert set(herdr.ws) == {me, late}
+
+
+def test_close_others_failures_do_not_stop_the_rest(herdr, monkeypatch):
+    control_center(herdr, monkeypatch)
+    a = old_workspace(herdr, "a", ("a1", "idle"))
+    b = old_workspace(herdr, "b")
+    c = old_workspace(herdr, "c")
+    plan = ops.plan_close_others(herdr)
+    real_ws = herdr.close_workspace
+
+    def stuck_pane(p):
+        raise fail("pane_busy", "won't close")
+
+    def flaky_ws(w):
+        if w == b:
+            raise fail("workspace_busy", "can't close b")
+        real_ws(w)
+
+    monkeypatch.setattr(herdr, "close_pane", stuck_pane)
+    monkeypatch.setattr(herdr, "close_workspace", flaky_ws)
+    lines = []
+    res = ops.close_others(herdr, plan, report=lambda s, error=False: lines.append(s))
+    assert not res.ok
+    assert [(x.workspace, x.action) for x in res.closed] == [
+        (a, "refused"),
+        (b, "failed"),
+        (c, "closed"),
+    ]
+    assert set(herdr.ws) - {plan.workspace} == {a, b}
+    assert any("kept" in x and a in x for x in lines)
+
+
+def test_close_others_counts_a_workspace_gone_with_its_agents_as_closed(herdr, monkeypatch):
+    control_center(herdr, monkeypatch)
+    a = old_workspace(herdr, "a", ("a1", "idle"))
+    plan = ops.plan_close_others(herdr)
+    real_pane = herdr.close_pane
+
+    def last_pane(p):  # herdr closes a workspace with its last pane
+        real_pane(p)
+        herdr.close_workspace(a)
+
+    monkeypatch.setattr(herdr, "close_pane", last_pane)
+    res = ops.close_others(herdr, plan)
+    assert [x.action for x in res.closed] == ["closed"]
+    assert res.ok
