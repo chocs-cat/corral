@@ -149,6 +149,12 @@ can't ask, so it stops there (exit 1) unless `--yes` is given. `--dry-run` shows
 nothing. It refuses to run inside herdr. Nothing it closes comes back: corral
 doesn't restore workspaces.
 
+Inside herdr, the TUI in Control Center does the closing half: its
+close-others action closes every other workspace, other Control Centers
+included. It always asks first, and when agents in those workspaces are
+still running it lists each with its status; yes stops them all and then
+closes, no changes nothing. Anywhere but Control Center it is refused.
+
 ### Projects and labels
 
 Every directory in the root is a project. So is every git repo nested up to
