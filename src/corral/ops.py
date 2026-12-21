@@ -1,6 +1,7 @@
 """The operations behind every command: build a workspace, open an
 agent tab, stop agents, close workspaces, reveal a folder in the file
-manager, start herdr over with one workspace, mark favorite projects.
+manager, start herdr over with one workspace, close every workspace but Control
+Center, mark favorite projects.
 
 Each takes a Herdr (real or fake), reports progress lines through `report`,
 and returns a result dataclass that the CLI prints or dumps as JSON.
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from corral import config, labels, tools
 from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
-from corral.herdr import Herdr, HerdrError, Snapshot
+from corral.herdr import Agent, Herdr, HerdrError, Snapshot, Workspace
 from corral.projects import Tree, agent_tabs, find_workspace, label_for, match_workspaces, scan
 
 Report = Callable[..., None]  # report(line, error=False)
@@ -114,6 +115,28 @@ class FreshResult:
     running: list[str] = field(default_factory=list)
     closed: list[CloseResult] = field(default_factory=list)
     error: str = ""
+
+
+@dataclass
+class OthersPlan:
+    """What closing the others would do (DEC-35): the workspaces other than
+    the Control Center it runs in, and the agents still running in them."""
+
+    workspace: str  # the Control Center
+    workspaces: list[Workspace] = field(default_factory=list)
+    agents: list[Agent] = field(default_factory=list)
+
+
+@dataclass
+class OthersResult:
+    stopped: list[StopResult] = field(default_factory=list)
+    closed: list[CloseResult] = field(default_factory=list)  # kept open: action "refused"
+
+    @property
+    def ok(self) -> bool:
+        return all(s.action == "stopped" for s in self.stopped) and all(
+            c.action == "closed" for c in self.closed
+        )
 
 
 @dataclass
@@ -848,6 +871,65 @@ def fresh(
         res.action, res.error = "failed", "some workspaces didn't close"
     else:
         res.action = "reset"
+    return res
+
+
+def plan_close_others(h: Herdr, ws: str | None = None) -> OthersPlan:
+    """Read what closing every other workspace would do (DEC-35): only from a
+    workspace labelled Control Center, so anywhere else this refuses with a
+    ConfigError and changes nothing. Every other workspace counts, other
+    Control Centers included; an agent counts as running unless it exited."""
+    ws = ws or self_workspace()
+    if not ws:
+        raise ConfigError(f"closing the others runs only inside herdr, from '{CONTROL_CENTER}'")
+    snap = h.snapshot()
+    me = snap.workspace(ws)
+    if not me or me.label != CONTROL_CENTER:
+        where = f"{ws} '{me.label}'" if me else ws
+        raise ConfigError(f"closing the others runs only from '{CONTROL_CENTER}', not from {where}")
+    others = [w for w in snap.workspaces if w.id != ws]
+    ids = {w.id for w in others}
+    agents = [a for a in snap.agents if a.workspace_id in ids and a.status != "exited"]
+    return OthersPlan(ws, others, agents)
+
+
+def close_others(h: Herdr, plan: OthersPlan, *, report: Report = _quiet) -> OthersResult:
+    """Close the workspaces `plan` names, and only those (DEC-35): stop each
+    one's running agents first, as `stop` does, then close it by id. A
+    workspace whose agent failed to stop stays open; a failure is reported
+    and the rest still go. A workspace that went away with its agents'
+    panes counts as closed."""
+    res = OthersResult()
+    for w in plan.workspaces:
+        agents = [a for a in plan.agents if a.workspace_id == w.id]
+        names = [a.name or a.pane_id for a in agents]
+        stuck = False
+        for a, name in zip(agents, names, strict=True):
+            try:
+                h.close_pane(a.pane_id)
+                report(f"  stopped {name} ({a.pane_id}) in {w.id}")
+                res.stopped.append(StopResult(name, a.pane_id, a.name, "stopped"))
+            except HerdrError as e:
+                report(f"  FAILED to stop {name} ({a.pane_id}): {e.message}", error=True)
+                res.stopped.append(StopResult(name, a.pane_id, a.name, "failed", e.message))
+                stuck = True
+        out = CloseResult(w.id, w.id, w.label, w.tab_count, names)
+        if stuck:
+            report(f"  kept {w.id} '{w.label}' open: an agent in it didn't stop", error=True)
+            out.action, out.error = "refused", "an agent didn't stop"
+        else:
+            try:
+                h.close_workspace(w.id)
+                report(f"  closed {w.id} '{w.label}'")
+                out.action = "closed"
+            except HerdrError as e:
+                if agents and e.code == "workspace_not_found":
+                    report(f"  closed {w.id} '{w.label}' (it went with its agents)")
+                    out.action = "closed"
+                else:
+                    report(f"  FAILED to close {w.id} '{w.label}': {e.message}", error=True)
+                    out.action, out.error = "failed", e.message
+        res.closed.append(out)
     return res
 
 

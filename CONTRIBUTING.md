@@ -21,7 +21,7 @@ The code is laid out in layers, each depending only on the ones above it:
 | `tools.py` | the program a pane's command runs and whether it's installed; installing yazi and lazygit |
 | `harnesses.py` | the agent CLIs (Claude Code, Codex): versions, install method, upgrading them |
 | `plugin.py` | corral's agent plugin in each harness, read through the harness's own plugin commands; what the TUI's and CLI's automatic offer does, and the cache of the CLI's last look |
-| `ops.py` | the operations: `up`, `tab`, `stop`, `close`, `reveal`, `fresh`, `favorite`, `move_favorite` |
+| `ops.py` | the operations: `up`, `tab`, `stop`, `close`, `reveal`, `fresh`, `close_others`, `favorite`, `move_favorite` |
 | `cli.py` | argparse front end, human and `--json` output |
 | `tui/app.py` | the Textual app; calls `ops` in worker threads |
 | `tui/dialogs.py` | modal dialogs: agent picker, stop picker, confirm |

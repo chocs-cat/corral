@@ -150,7 +150,7 @@ nothing. It refuses to run inside herdr. Nothing it closes comes back: corral
 doesn't restore workspaces.
 
 Inside herdr, the TUI in Control Center does the closing half: its
-close-others action closes every other workspace, other Control Centers
+close-others action (`X`) closes every other workspace, other Control Centers
 included. It always asks first, and when agents in those workspaces are
 still running it lists each with its status; yes stops them all and then
 closes, no changes nothing. Anywhere but Control Center it is refused.
@@ -205,6 +205,7 @@ TUI or edit the file.
 | `u` | open with only the utility tab (switches to an existing workspace) |
 | `s` | stop running agents (pick them) |
 | `x` | close the workspace: shows what goes with it, runs on `y` |
+| `X` | close every other workspace: only in Control Center, where the footer shows it; asks first |
 | `r` | reveal: open the folder in Finder (xdg-open on Linux), with or without a workspace |
 | `f` | make the project a favorite, or stop it being one |
 | `K` `J` (shift+↑ ↓) | move a favorite up or down in the favorites section (shown in the footer on a favorite) |
