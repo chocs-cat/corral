@@ -365,7 +365,12 @@ The `corral` plugin gives coding agents two skills:
   watches them, reads what they produced and decides what comes next. It
   stops and closes only the workspaces and agents it created. It runs only
   when you invoke it: `/corral:orchestrator` in Claude Code,
-  `$corral:orchestrator` in Codex.
+  `$corral:orchestrator` in Codex. It is attended by default, and asks you
+  before it answers an agent's question. Start it with
+  `/corral:orchestrator unattended <goal>` to leave it running: it answers
+  what the goal clearly covers, accepts the folder-trust prompt only for
+  project folders you named, stops its finished agents, leaves workspaces
+  open, and reports what it decided and what still waits for you.
 
 The repo is a plugin marketplace for both Claude Code and Codex, and corral
 installs the plugin for you. When the TUI starts, or a command runs at a

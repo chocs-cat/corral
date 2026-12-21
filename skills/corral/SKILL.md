@@ -369,6 +369,8 @@ ls --json` after building a workspace in a new place. Nothing pre-accepts the
 dialog: permission-mode flags don't, running `claude -p` there first doesn't,
 and editing `~/.claude.json` gets overwritten by running sessions. Tell the
 user to answer it once in that tab. It is remembered per directory.
+(Only an orchestrator the user started unattended may accept it, and only for
+folders the user named: the `orchestrator` skill.)
 
 `--prompt` never answers it: an agent blocked there is reported as not
 prompted (`prompted: false`, exit `1`). Once the user has answered, send the

@@ -638,3 +638,22 @@ trust prompt are easier to handle once, in tested code.
 This first version only instructs: what orchestration needs beyond spawning,
 prompting, watching and stopping comes in later changes. (#118)
 
+Changed 2026-12: the orchestrator has two modes. **Attended**, the default,
+asks the user before answering an agent, and never answers the trust prompt.
+**Unattended**, which only the user turns on (`unattended` before the goal, or
+by saying so during the session), doesn't stop to ask:
+
+- It answers a blocked agent's questions and routine approvals that the goal
+  clearly covers, and logs them. Anything destructive, outward-facing or out
+  of scope stays blocked for the user. Answering everything, answering only
+  questions, and never answering were turned down.
+- It accepts the trust prompt only for project folders the user named.
+  Leaving every trust prompt to the user, with or without a check before they
+  leave, was turned down.
+- It stops its own finished agents once their results are recorded, and leaves
+  workspaces open to inspect. Closing them too, and leaving everything
+  running, were turned down.
+
+Unattended by default, and asking for the mode on every run, were turned down.
+Stopping and closing only what it created holds in both modes. (#136)
+
