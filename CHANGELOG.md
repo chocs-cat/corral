@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/chocs-cat/corral/compare/v0.15.0...v0.15.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **cli:** update the agent plugin in Claude Code after an upgrade ([#140](https://github.com/chocs-cat/corral/issues/140)) ([c8d8918](https://github.com/chocs-cat/corral/commit/c8d89182293b0626b0e320241659f57265c3550c)), refs [#139](https://github.com/chocs-cat/corral/issues/139)
+
 ## [0.15.0](https://github.com/chocs-cat/corral/compare/v0.14.0...v0.15.0) (2026-12-21)
 
 
