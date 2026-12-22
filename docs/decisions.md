@@ -747,10 +747,9 @@ favorite commands, and the TUI sends one to an agent it opens:
 The release's Homebrew check ran on a `macos-latest` runner, which GitHub is
 often short of: in the 0.17.0 release and the first two tries of 0.17.1 it got
 none and was cancelled after 15 minutes, for a check that took about 2. So no
-workflow
-uses GitHub's macOS runners, and Homebrew checks run on Linux with the
-runner's own Homebrew: the same install, audit, version check and `brew test`
-of the formula in the tap (DEC-11).
+workflow uses GitHub's macOS runners, and Homebrew checks run on Linux with
+the runner's own Homebrew: the same install, audit, version check and `brew
+test` of the formula in the tap (DEC-11).
 
 What this gives up: no release installs or tests the formula on macOS, where
 most Homebrew users are, so a failure only macOS has is found by whoever

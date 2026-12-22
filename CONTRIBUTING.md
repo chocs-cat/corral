@@ -121,7 +121,7 @@ a checkout of its tag, which the lock comes from:
 `uv run --script scripts/formula.py X.Y.Z --root ../corral-vX.Y.Z > corral-herdr.rb`.
 
 The workflow checks the formula on Linux only (DEC-38): `brew install`,
-`brew audit --strict`, the installed version and `brew test`. Nothing checks it on
-macOS any more, so a formula that fails to install or run only there isn't
+`brew audit --strict`, the installed version and `brew test`. Nothing checks it
+on macOS any more, so a formula that fails to install or run only there isn't
 caught by a release. To check one on a Mac by hand:
 `brew install chocs-cat/tap/corral-herdr && brew test chocs-cat/tap/corral-herdr`.
