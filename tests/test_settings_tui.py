@@ -64,6 +64,16 @@ async def show_tab(pilot, screen, tab: str) -> None:
     await wait_for(pilot, lambda: bool(screen.query_one(f"#{tab}").region.height))
 
 
+async def click_again(pilot, screen, selector: str, label: str = "") -> None:
+    """Click a button clicked just before, once it has `label`, if given: it
+    takes no click while the press animation of the last one runs."""
+    b = screen.query_one(selector, Button)
+    await wait_for(
+        pilot, lambda: not b.has_class("-active") and (not label or str(b.label) == label)
+    )
+    await pilot.click(selector)
+
+
 async def model_editor(pilot, app) -> ModelEditor:
     """The model editor just opened, once its fields can be filled in."""
     await wait_for(
@@ -477,7 +487,7 @@ async def test_model_editor_adds_and_edits(app, cfg_path):
         await wait_for(pilot, lambda: app.screen is s)
         assert [m.key for m in s.custom] == ["gem"]
         # a second custom model can't take the first one's key
-        await pilot.click("#model-add")
+        await click_again(pilot, s, "#model-add")
         ed = await model_editor(pilot, app)
         ed.query_one("#m-key", Input).value = "gem"
         ed.query_one("#m-display", Input).value = "Other"
@@ -527,12 +537,8 @@ async def test_hiding_a_default_agents_model_drops_it_from_defaults(app, cfg_pat
         assert s.default_agents == []
         assert str(s.query_one("#builtin-hide", Button).label) == "Show"
         s.query_one("#builtin-table", DataTable).move_cursor(row=2)  # fable
-        await pilot.pause()
-        await pilot.click("#builtin-hide")
-        hide = s.query_one("#builtin-hide", Button)
-        # A button takes no click while its press animation runs.
-        await wait_for(pilot, lambda: str(hide.label) == "Show" and not hide.has_class("-active"))
-        await pilot.click("#builtin-hide")  # and back
+        await click_again(pilot, s, "#builtin-hide", "Hide")
+        await click_again(pilot, s, "#builtin-hide", "Show")  # and back
         await pilot.press("ctrl+s")
         await settle(pilot, app)
     data = saved(cfg_path)
