@@ -741,3 +741,18 @@ favorite commands, and the TUI sends one to an agent it opens:
   tab gets the orchestrator's name (DEC-36). Other commands go as written.
 - **An undelivered command is reported** in the TUI (trust prompt, agent not
   ready), and the tab stays open. (#156)
+
+## DEC-38: Homebrew checks run on Linux, never on GitHub's macOS runners (2026-12)
+
+The release's Homebrew check ran on a `macos-latest` runner, which GitHub is
+often short of: in the 0.17.0 release and the first two tries of 0.17.1 it got
+none and was cancelled after 15 minutes, for a check that took about 2. So no
+workflow uses GitHub's macOS runners, and Homebrew checks run on Linux with
+the runner's own Homebrew: the same install, audit, version check and `brew
+test` of the formula in the tap (DEC-11).
+
+What this gives up: no release installs or tests the formula on macOS, where
+most Homebrew users are, so a failure only macOS has is found by whoever
+installs it there. The formula has no platform-specific part, and the tests
+run on macOS locally before each push, from the source tree rather than from
+Homebrew.
