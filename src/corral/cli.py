@@ -481,6 +481,7 @@ def cmd_config(ctx: Ctx) -> int:
             "prune": sorted(cfg.prune),
             "default_agents": list(cfg.default_agents),
             "orchestrator_tab": cfg.orchestrator_tab,
+            "favorite_commands": list(cfg.favorite_commands),
             "refresh_seconds": cfg.refresh_seconds,
             "agent_timeout_ms": cfg.agent_timeout_ms,
             "utility": asdict(cfg.utility),

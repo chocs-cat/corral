@@ -1,4 +1,5 @@
 """The operations behind every command: build a workspace, open an agent tab,
+add an agent to a project (with a favorite command as its first prompt),
 name an orchestrator's tab, stop agents, close workspaces, reveal a folder in
 the file manager, start herdr over with one workspace, close every workspace
 but Control Center, mark favorite projects.
@@ -294,6 +295,18 @@ def is_orchestrator_prompt(kind: str, prompt: str | None) -> bool:
     (herdr needs some before a "/") and whatever goal follows."""
     words = (prompt or "").split(maxsplit=1)
     return bool(words) and words[0] == ORCHESTRATOR_COMMANDS.get(kind)
+
+
+def command_prompt(kind: str, command: str) -> str:
+    """What to send an agent of `kind` for a favorite command (DEC-37). The
+    orchestrator command, in either harness's form, takes the one this agent
+    reads; anything else goes as written. A "/" gets the space before it that
+    herdr needs."""
+    words = command.split(maxsplit=1)
+    if words and words[0] in ORCHESTRATOR_COMMANDS.values():
+        words[0] = ORCHESTRATOR_COMMANDS.get(kind, words[0])
+        command = " ".join(words)
+    return f" {command}" if command.startswith("/") else command
 
 
 def name_orchestrator(h: Herdr, cfg: Config, *, report: Report = _quiet) -> NameResult:
@@ -663,6 +676,44 @@ def tab(
     if focus and any(r.action == "added" for r in out):
         h.focus_workspace(ws)
     return out
+
+
+def add_agent(
+    h: Herdr,
+    cfg: Config,
+    path: Path,
+    spec: str,
+    *,
+    label: str,
+    ws: str = "",
+    command: str | None = None,
+    report: Report = _quiet,
+) -> TabResult:
+    """Open a new agent tab for a project, even beside one of the same model
+    and effort: in its workspace (`ws`, else the one found by `label`), or in
+    a workspace built with this agent only. Moves no focus.
+
+    A favorite `command` goes to the new agent, and only to it, as its first
+    prompt (DEC-37); when it can't, the result says why and the tab stays."""
+    kind = cfg.model(parse_spec(spec)[0]).tool
+    prompt = None if command is None else command_prompt(kind, command)
+    if not ws and (found := find_workspace(h.snapshot(), label, path)):
+        ws = found.id
+    if ws:
+        [res] = tab(
+            h,
+            cfg,
+            [spec],
+            ws=ws,
+            cwd=str(path),
+            new=True,
+            focus=False,
+            prompt=prompt,
+            report=report,
+        )
+        return res
+    built = up(h, cfg, path, label=label, agents=[spec], focus=False, prompt=prompt, report=report)
+    return built.tabs[-1]
 
 
 def resolve_agent(h: Herdr, snap: Snapshot, target: str, ws: str) -> list[tuple[str, str]]:

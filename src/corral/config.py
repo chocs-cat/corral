@@ -29,6 +29,9 @@ the list.
 `orchestrator_tab` names the tabs of orchestrator sessions, "" for none
 (DEC-36); corral.ops applies it.
 
+`favorite_commands` lists the prompts the TUI offers for a new agent session,
+in order (DEC-37); corral.ops turns one into what an agent is sent.
+
 [plugin] `install` is the off switch for offering, installing and re-pinning
 corral's agent plugin (DEC-33); corral.plugin does the rest.
 """
@@ -509,6 +512,7 @@ class Config:
     prune: frozenset[str] = DEFAULT_PRUNE
     default_agents: tuple[str, ...] = ("sonnet/medium",)
     orchestrator_tab: str = "💎"  # an orchestrator's tab name, "" = not renamed (DEC-36)
+    favorite_commands: tuple[str, ...] = ("/corral:orchestrator",)  # () = none (DEC-37)
     refresh_seconds: float = 3.0
     agent_timeout_ms: int = 60000
     utility: Utility = field(default_factory=Utility)
@@ -770,6 +774,14 @@ def from_dict(data: dict) -> Config:
                 "use another"
             )
         cfg.orchestrator_tab = name
+    if "favorite_commands" in data:
+        commands = _expect(data, "favorite_commands", list)
+        for i, command in enumerate(commands):
+            try:
+                check_command(command)
+            except ConfigError as e:
+                raise ConfigError(f"favorite_commands[{i}]: {e}") from None
+        cfg.favorite_commands = tuple(commands)
     if "refresh_seconds" in data:
         cfg.refresh_seconds = float(_expect(data, "refresh_seconds", (int, float)))
     if "agent_timeout_ms" in data:
@@ -844,6 +856,17 @@ def from_dict(data: dict) -> Config:
     return cfg
 
 
+def check_command(command: object) -> None:
+    """ConfigError unless `command` can be a favorite command: a line of text
+    (DEC-37)."""
+    if not isinstance(command, str):
+        raise ConfigError(f"expected a command as text, got {command!r}")
+    if not command.strip():
+        raise ConfigError("the command is empty")
+    if any(ord(c) < 32 or ord(c) == 127 for c in command):  # a line break, a tab, an escape
+        raise ConfigError("a command is one line of plain text")
+
+
 def is_favorite_entry(entry: str) -> bool:
     """Whether a favorites entry is an absolute or ~ path (DEC-32)."""
     return entry.startswith("~") or Path(entry).is_absolute()
@@ -892,6 +915,7 @@ def to_data(cfg: Config) -> dict:
         "nested_folders": cfg.nested_folders,
         "default_agents": list(cfg.default_agents),
         "orchestrator_tab": cfg.orchestrator_tab,
+        "favorite_commands": list(cfg.favorite_commands),
         "refresh_seconds": float(cfg.refresh_seconds),
         "agent_timeout_ms": cfg.agent_timeout_ms,
         "utility": {"enabled": u.enabled, "panes": [_pane_data(p) for p in u.panes]},
@@ -1463,6 +1487,12 @@ default_agents = ["sonnet/medium"]
 # (/corral:orchestrator, or $corral:orchestrator in Codex), in place of
 # "Model•effort". "" leaves those tabs' names alone.
 orchestrator_tab = "💎"
+
+# Commands the TUI offers to send a new agent session as its first prompt,
+# in this order (`a`'s last step, or `c`). Write slash commands as you would
+# type them; the orchestrator's works for a Claude Code or a Codex agent.
+# An empty list offers none.
+favorite_commands = ["/corral:orchestrator"]
 
 # Built-in models come from the agent CLIs installed here, each with its own
 # effort levels: Claude Code's aliases (opus, sonnet, fable, haiku and any

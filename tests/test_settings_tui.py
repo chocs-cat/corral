@@ -24,6 +24,7 @@ from corral import config, harnesses, ops, tools
 from corral.config import PRESETS, Utility, reshape
 from corral.tui.app import AgentPicker, Confirm, CorralApp
 from corral.tui.settings import (
+    CommandEditor,
     FolderPicker,
     ModelEditor,
     SettingsScreen,
@@ -375,6 +376,50 @@ async def test_add_remove_and_reorder_default_agents(app, cfg_path):
         await settle(pilot, app)
     assert saved(cfg_path)["default_agents"] == ["opus/high"]
     assert app.cfg.default_agents == ("opus/high",)
+
+
+async def test_favorite_commands_are_added_edited_reordered_and_removed(app, cfg_path):
+    async with app.run_test(size=(80, 60)) as pilot:
+        s = await open_settings(pilot, app)
+        await show_tab(pilot, s, "tab-agents")
+        await pilot.click("#command-add")
+        await wait_for(pilot, lambda: isinstance(app.screen, CommandEditor))
+        await pilot.press("enter")  # empty: refused
+        assert isinstance(app.screen, CommandEditor)
+        await pilot.press(*"/review", "enter")
+        await wait_for(pilot, lambda: app.screen is s)
+        assert s.commands == ["/corral:orchestrator", "/review"]
+        await pilot.click("#command-up")  # the new one is highlighted
+        assert s.commands == ["/review", "/corral:orchestrator"]
+        await pilot.click("#command-edit")
+        await wait_for(pilot, lambda: isinstance(app.screen, CommandEditor))
+        await pilot.press("end", *" it", "ctrl+s")
+        await wait_for(pilot, lambda: app.screen is s)
+        s.query_one("#favorite-commands", OptionList).highlighted = 1
+        await pilot.click("#command-remove")
+        await pilot.press("ctrl+s")
+        await settle(pilot, app)
+        assert app.cfg.favorite_commands == ("/review it",)
+        assert saved(cfg_path)["favorite_commands"] == ["/review it"]
+        s = await open_settings(pilot, app)
+        await show_tab(pilot, s, "tab-agents")
+        await pilot.click("#command-remove")
+        await pilot.press("ctrl+s")
+        await settle(pilot, app)
+    assert saved(cfg_path)["favorite_commands"] == []  # none, not the default
+
+
+@pytest.mark.parametrize(
+    ("tab", "button"),
+    [("agents", "command-down"), ("control", "control-down"), ("models", "model-down")],
+)
+async def test_every_list_button_is_reachable_at_80_columns(app, tab, button):
+    async with app.run_test(size=(80, 24)) as pilot:
+        s = await open_settings(pilot, app)
+        await show_tab(pilot, s, f"tab-{tab}")
+        target, pane = s.query_one(f"#{button}"), s.query_one(f"#tab-{tab}")
+        target.scroll_visible(animate=False)
+        await wait_for(pilot, lambda: pane.region.contains_region(target.region))
 
 
 async def test_model_editor_adds_and_edits(app, cfg_path):

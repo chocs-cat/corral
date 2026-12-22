@@ -705,3 +705,29 @@ tab now gets a recognisable name:
   orchestrator's is no longer one. Naming the tab, its agent or its pane still
   stops it, and so does the TUI's Stop, which lists it as a running agent.
 - **A failed rename is reported and doesn't stop the session.** (#155)
+
+## DEC-37: Favorite commands go to new agent sessions only (2026-12)
+
+People start agents with the same few first prompts. corral keeps them as
+favorite commands, and the TUI sends one to an agent it opens:
+
+- **A list in the config.** `favorite_commands` is an ordered top-level list.
+  Without the setting it is `/corral:orchestrator`; an empty list means none.
+  The settings screen adds, changes, removes and reorders them.
+- **Two routes.** Add agent (`a`) gets a last step to pick a command, with "No
+  command" preselected, skipped when the list is empty. A key of its own,
+  `c`, picks the command first, then the model and effort. It is in the `?`
+  panel, and in the keys bar only where it pushes no other key out.
+- **New sessions only.** A command always opens a new agent tab, even when
+  that model and effort is already open, and is never sent to an existing
+  session. A project without a workspace gets one as Add agent builds it, and
+  only the new agent gets the command.
+- **Written naturally.** `/corral:orchestrator` is written as it is typed;
+  corral handles herdr's refusal of a prompt starting with `/`. `--prompt`
+  still refuses one (DEC-34).
+- **The orchestrator command works for either harness.** corral sends it in
+  the form the chosen agent reads, `/corral:orchestrator` or
+  `$corral:orchestrator`, so the default works on a Codex model too, and the
+  tab gets the orchestrator's name (DEC-36). Other commands go as written.
+- **An undelivered command is reported** in the TUI (trust prompt, agent not
+  ready), and the tab stays open. (#156)

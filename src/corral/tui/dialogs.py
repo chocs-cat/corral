@@ -31,11 +31,13 @@ class AgentPicker(ModalScreen[str | None]):
 
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
-    def __init__(self, cfg: Config, project: str = "", title: str = "") -> None:
+    def __init__(self, cfg: Config, project: str = "", title: str | Content = "") -> None:
         super().__init__()
         self.cfg = cfg
         self.title_text = (
-            Content(title) if title else Content.assemble("New agent tab for ", (project, "bold"))
+            as_written(title)
+            if title
+            else Content.assemble("New agent tab for ", (project, "bold"))
         )
         self.model: ModelSpec | None = None
 
@@ -87,6 +89,41 @@ class AgentPicker(ModalScreen[str | None]):
 
     def key_left(self) -> None:
         self.query_one("#models", OptionList).focus()
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class CommandPicker(ModalScreen[str | None]):
+    """Pick a favorite command for a new agent (DEC-37). Returns it as
+    written, "" for no command (offered first when `optional`), or None when
+    cancelled."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    DEFAULT_CSS = """
+    CommandPicker #commands { height: auto; max-height: 14; margin-bottom: 1; }
+    """
+
+    def __init__(self, title: Content, commands: tuple[str, ...], optional: bool) -> None:
+        super().__init__()
+        self.title_text = title
+        self.choices = (("",) if optional else ()) + commands
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Label(self.title_text, classes="title")
+            yield OptionList(*[Content(c or "No command") for c in self.choices], id="commands")
+            yield Label("[dim]enter: choose  esc: cancel[/dim]")
+
+    def on_mount(self) -> None:
+        commands = self.query_one("#commands", OptionList)
+        commands.highlighted = 0
+        commands.focus()
+
+    @on(OptionList.OptionSelected, "#commands")
+    def chosen(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(self.choices[event.option_index])
 
     def action_cancel(self) -> None:
         self.dismiss(None)
