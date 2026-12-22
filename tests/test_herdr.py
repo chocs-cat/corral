@@ -133,15 +133,19 @@ def test_own_tab_asks_herdr_for_the_calling_pane(stub):
 
 def test_panes_and_agents_carry_what_the_crew_records_follow(stub):
     pane = {"pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "terminal_id": "term_a"}
+    session = {"source": "herdr:claude", "agent": "claude", "kind": "id", "value": "abc"}
     done = {**pane, "agent": "claude", "agent_status": "done", "completion_seq": 41}
     working = {**pane, "agent": "claude", "agent_status": "working", "completion_seq": None}
     stub(
-        {"stdout": ok({"panes": [pane]})},
+        {"stdout": ok({"panes": [{**pane, "agent_session": session}, pane]})},
         {"stdout": ok({"agents": [done, working]})},
         {"stdout": ok({"pane": pane})},
     )
     h = Herdr()
-    assert [p.terminal_id for p in h.panes()] == ["term_a"]
+    assert [(p.terminal_id, p.session) for p in h.panes()] == [
+        ("term_a", "claude:abc"),
+        ("term_a", ""),
+    ]
     assert [a.completion_seq for a in h.agents()] == [41, None]
     assert h.own_pane().id == "w1:p2"
     assert stub.calls()[-1] == ["pane", "current", "--current"]

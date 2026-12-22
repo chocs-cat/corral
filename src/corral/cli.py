@@ -901,7 +901,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Say a worker's result is recorded, and close its tab unless the "
         'config\'s [crew] finished is "keep". Refused while the worker is working, blocked, '
         "waiting on the user, or heading a crew with unfinished workers. An agent put in "
-        "the crew with `add` is never closed.",
+        "the crew with `add` is never closed, nor one corral can't recognise after a herdr "
+        "restart.",
     )
     cf.add_argument("pane", help="the worker's pane id")
     tab_stays = cf.add_mutually_exclusive_group()

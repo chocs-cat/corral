@@ -171,7 +171,10 @@ project, status}`, or null once its pane is gone. A worker has the same keys and
 numbers or null, `question` is what it left for the user, `finished` says its
 result is recorded, and `open` is false for a finished one whose tab has closed.
 `added` marks one put in with `add`, and `heads` is the id of the crew a worker
-heads itself. `status` is as in `ls`, or `closed`.
+heads itself. `status` is as in `ls`, or `closed`. `workspaces` lists the ones
+the orchestrator created, as `{id, label}`. After a herdr restart corral can't
+tell one from a project the user reopened under the same name, so this list
+alone is no reason to close a workspace.
 
 The other commands change only the crew of the session that runs them, by its
 pane, so run them from the orchestrator's own session. The one exception is
@@ -194,9 +197,12 @@ lists the panes still open at `end`.
   and `--close` override that. `closed` says whether the tab is closed. It is
   refused while the worker is `working`, `blocked` or waiting on the user (a
   `question`), or heads a crew with unfinished workers. One put in with `add` is
-  recorded and stays open, and `note` says so. When the close fails, `action` is
-  still `finished`, `error` says why and the exit code is `1`. Running it again
-  tries again. A worker left open and given more work is unfinished again.
+  recorded and stays open, and `note` says so. So does one corral can't
+  recognise after a herdr restart: only the agent's session tells it from a tab
+  the user opened since, and herdr knows that only with its integration for that
+  agent. When the close fails, `action` is still `finished`, `error` says why
+  and the exit code is `1`. Running it again tries again. With `closed` true, an
+  `error` means only that the records weren't updated after the close. A worker left open and given more work is unfinished again.
 - After `end`, workers whose tabs are open stay listed until they close.
   Opening another agent before then resumes the run. After that, or for a new
   goal, `corral name-orchestrator` starts the next one.

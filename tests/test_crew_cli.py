@@ -342,6 +342,31 @@ def test_nothing_closes_when_the_result_cannot_be_saved(herdr, cfg, root, boss, 
     assert pane in herdr.agents
 
 
+def test_a_close_is_reported_even_if_the_records_cannot_be_saved_after_it(
+    herdr, cfg, root, boss, ask, show, monkeypatch
+):
+    pane = hire(herdr, cfg, root)
+    real = crew.save
+
+    def save(*args):
+        if pane not in herdr.panes:
+            raise crew.CrewError("disk full")
+        real(*args)
+
+    monkeypatch.setattr(crew, "save", save)
+    code, res = ask("crew", "finish", pane)
+    assert (code, res["action"], res["pane"], res["closed"]) == (
+        cli.EXIT_FAILED,
+        "finished",
+        pane,
+        True,
+    )
+    assert "disk full" in res["error"]
+    monkeypatch.setattr(crew, "save", real)
+    [w] = show()["workers"]
+    assert (w["finished"], w["open"]) == (True, False)
+
+
 @pytest.mark.parametrize("work", [("working",), ("working", "done"), ("working", "blocked")])
 def test_more_work_unfinishes_a_kept_worker(herdr, cfg, root, boss, ask, show, work):
     pane = hire(herdr, cfg, root)

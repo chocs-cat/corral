@@ -9,6 +9,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import re
 
 from corral.herdr import Agent, HerdrError, Pane, Snapshot, Tab, Workspace, parse_response
 
@@ -46,9 +47,17 @@ class FakeHerdr:
         self.server_fails = False  # start_server can't bring it up
         self.socket_path = "/fake/herdr.sock"  # which herdr session this is
         self.moved: dict[str, str] = {}  # a moved pane's old id -> its new one
+        self.integrated = True  # herdr's integrations report agents' sessions
+        self.given: set[str] = set()  # every workspace, tab and pane id so far
+        self.free: list[str] = []  # those a restart made free again
 
     def _id(self, prefix: str) -> str:
-        return f"{prefix}{next(self._ids)}"
+        again = next((i for i in self.free if i.removeprefix(prefix).isdigit()), None)
+        if again:
+            self.free.remove(again)
+        new = again or f"{prefix}{next(self._ids)}"
+        self.given.add(new)
+        return new
 
     # reads
 
@@ -97,7 +106,7 @@ class FakeHerdr:
 
     def _pane_info(self, pane: str) -> Pane:
         p = self.panes[pane]
-        return Pane(pane, p["ws"], p["tab"], p["cwd"], p["terminal"])
+        return Pane(pane, p["ws"], p["tab"], p["cwd"], p["terminal"], p["session"])
 
     def own_pane(self) -> Pane:
         if self.unavailable:
@@ -136,10 +145,13 @@ class FakeHerdr:
 
     def restart(self) -> None:
         """Restart the server: the same ids, new terminals, and agents resumed
-        without their names."""
+        in their sessions without their names. The ids of what had closed are
+        free to be given out again, lowest first."""
         self.moved.clear()
+        gone = self.given - {*self.ws, *self.tabs, *self.panes}
+        self.free = sorted(gone, key=lambda i: int(re.split(r"\D+", i)[-1]))
         for p in self.panes.values():
-            p["terminal"] = self._id("term")
+            p["terminal"] = self._terminal()
         for a in self.agents.values():
             a.update(name="", status="idle", seq=None)
 
@@ -150,6 +162,9 @@ class FakeHerdr:
             raise fail(f"{kind}_not_found", f"{kind} {id_} not found")
         return table[id_]
 
+    def _terminal(self) -> str:
+        return f"term{next(self._ids)}"  # never given twice
+
     def _pane(self, ws: str, tab: str, cwd: str) -> str:
         pid = self._id(f"{ws}:p")
         self.panes[pid] = {
@@ -157,7 +172,8 @@ class FakeHerdr:
             "tab": tab,
             "cwd": cwd,
             "ran": [],
-            "terminal": self._id("term"),
+            "terminal": self._terminal(),
+            "session": "",
         }
         return pid
 
@@ -238,6 +254,8 @@ class FakeHerdr:
             "status": "idle",
             "seq": None,
         }
+        if self.integrated:
+            self.panes[pane]["session"] = f"{kind}:session-{next(self._ids)}"
 
     def _advance(self, pane: str) -> None:
         """One status read of the agent in `pane`: take its next scripted status."""

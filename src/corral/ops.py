@@ -475,6 +475,7 @@ def _record(
             mine = crew.headed_by(crews, h.own_pane())
             if mine is None:
                 return False
+            crew.vacate(crews, pane=pane, space=space)
             if space and (ws := snap.workspace(space)):
                 mine.spaces.append(crew.Space(ws.id, ws.label))
             if p := next((p for p in snap.panes if pane and p.id == pane), None):
@@ -586,12 +587,18 @@ def _change_crew(
 ) -> CrewResult:
     """Run `change` on the records, for the session in this pane. A refusal
     or a record that can't be saved is the result's error, and then nothing
-    changed."""
+    changed, unless a pane was closed: that can't be taken back, so the result
+    still says so."""
     need_pane()
+    res = None
     try:
         with _changing_crews(h) as (found, snap):
-            return change(found, snap, h.own_pane())
+            res = change(found, snap, h.own_pane())
+        return res
     except (_Refused, CrewError) as e:
+        if res and res.closed:
+            res.error = str(e)
+            return res
         action = "refused" if isinstance(e, _Refused) else "failed"
         report(f"{action.upper()} — {e}", error=True)
         return CrewResult(action, error=str(e))
@@ -685,7 +692,8 @@ def crew_finish(
 ) -> CrewResult:
     """Record that a worker's result is in, and close its pane, as `stop`
     does: a pane the user split beside it stays. `close` overrides the
-    [crew] finished setting; a worker added by hand is never closed (DEC-34).
+    [crew] finished setting. Never closed: a worker added by hand, and one
+    that may be another session's pane since a herdr restart (DEC-34).
 
     Refused, whatever `close` says, for a worker that is still busy: working,
     blocked, waiting on the user, or with unfinished workers of its own, which
@@ -709,6 +717,9 @@ def crew_finish(
             return res
         if worker.added:
             res.note = "corral didn't open it, so its tab stays"
+            return res
+        if worker.unproven:
+            res.note = "herdr restarted, and corral can't tell it is the tab it opened, so it stays"
             return res
         # Closed right after the look that found it idle, and only once the
         # result is on disk: closing first could lose it.

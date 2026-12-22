@@ -56,6 +56,9 @@ class Pane:
     tab_id: str
     cwd: str = ""
     terminal_id: str = ""  # kept when the pane moves; new after a server restart
+    # Its agent's own session, when herdr's integration for that agent reports
+    # it. A restarted herdr has it before the agent itself is back.
+    session: str = ""
 
 
 @dataclass(frozen=True)
@@ -121,12 +124,14 @@ def parse_response(returncode: int, stdout: str, stderr: str) -> dict:
 
 
 def _pane(p: dict) -> Pane:
+    s = p.get("agent_session") or {}
     return Pane(
         p["pane_id"],
         p.get("workspace_id") or "",
         p.get("tab_id") or "",
         p.get("cwd") or "",
         p.get("terminal_id") or "",
+        f"{s.get('agent') or ''}:{s['value']}" if s.get("value") else "",
     )
 
 

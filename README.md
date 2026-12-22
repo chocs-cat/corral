@@ -182,8 +182,10 @@ again.
 `finished = "keep"` under `[crew]` (settings screen: Agents) leaves it open, and
 `--keep` or `--close` overrides that. It refuses an agent that is working,
 blocked, waiting on you or has unfinished agents of its own, and never closes
-one put in with `add`. An agent kept open and given more work counts as
-unfinished again.
+one put in with `add`. After a herdr restart it closes only an agent back in the
+same session, which herdr can tell when its integration for that agent is
+installed (`herdr integration status`). An agent kept open and given more work
+counts as unfinished again.
 
 After `end`, a crew is forgotten when its last tab closes. If the
 orchestrator's own tab closes first, its agents stay a crew without an

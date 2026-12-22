@@ -118,12 +118,83 @@ def test_a_restart_keeps_the_crew(herdr, cfg, root, boss):
     assert workers(herdr) == [pane, more]
 
 
-def test_an_id_a_restart_hands_out_again_is_not_the_worker(herdr, cfg, root, boss):
-    pane = hire(herdr, cfg, root)
+def reopen(herdr, monkeypatch, cfg, root, project="shop") -> str:
+    """The user, from no crew's pane, opens a project with a worker's model."""
+    with monkeypatch.context() as m:
+        m.delenv("HERDR_PANE_ID")
+        return hire(herdr, cfg, root, project)
+
+
+@pytest.mark.parametrize("integrated", [True, False], ids=["sessions known", "unknown"])
+def test_a_project_reopened_after_a_restart_is_not_closed(
+    herdr, cfg, root, boss, monkeypatch, integrated
+):
+    """herdr gives the closed worker's ids out again, and corral its names."""
+    herdr.integrated = integrated
+    pane = hire(herdr, cfg, root, issue=149)
+    herdr.close_workspace(herdr.panes[pane]["ws"])
     herdr.restart()
-    herdr.rename_tab(herdr.panes[pane]["tab"], "mine")  # a new tab with the old one's id
+    assert reopen(herdr, monkeypatch, cfg, root) == pane
+    res = ops.crew_finish(herdr, cfg, pane, close=True)
+    assert (res.action, res.closed) == ("refused" if integrated else "finished", False)
+    assert integrated or "can't tell" in res.note
+    assert pane in herdr.agents
+    assert [w.pane for w in look(herdr)[0].workers] == ([] if integrated else [pane])
+
+
+def test_a_worker_is_known_by_its_session_after_a_restart(herdr, cfg, root, boss):
+    pane = hire(herdr, cfg, root)
+    herdr.rename_tab(herdr.panes[pane]["tab"], "mine")
+    herdr.restart()
+    agent = herdr.agents.pop(pane)  # its pane is back before it is
+    assert [w.pane for w in look(herdr)[0].workers] == [pane]
+    herdr.agents[pane] = agent
+    assert ops.crew_finish(herdr, cfg, pane).closed
+    assert pane not in herdr.panes
+
+
+def test_a_session_seen_later_settles_whose_pane_it_is(herdr, cfg, root, boss):
+    kept, other = hire(herdr, cfg, root), hire(herdr, cfg, root)
+    herdr.restart()
+    real = herdr.panes[kept]["session"]
+    herdr.panes[kept]["session"] = herdr.panes[other]["session"] = ""
+    assert [w.unproven for w in look(herdr)[0].workers] == [True, True]
+    assert not ops.crew_finish(herdr, cfg, kept).closed
+    herdr.panes[kept]["session"], herdr.panes[other]["session"] = real, "claude:another"
+    assert [(w.pane, w.unproven) for w in look(herdr)[0].workers] == [(kept, False)]
+
+
+def test_a_new_session_in_the_orchestrators_old_pane_heads_no_crew(herdr, cfg, root, boss):
+    pane = hire(herdr, cfg, root)
+    herdr.close_workspace(herdr.panes[boss]["ws"])
+    herdr.restart()
+    assert session(herdr, root) == boss
+    herdr.rename_tab(herdr.panes[boss]["tab"], "💎")
+    assert ops.crew_goal(herdr, "x").action == "refused"
     [c] = look(herdr)
-    assert c.workers == []
+    assert (c.head, [w.pane for w in c.workers]) == (None, [pane])
+
+
+def test_an_agent_opened_under_a_reused_id_is_a_new_worker(herdr, cfg, root, boss):
+    herdr.integrated = False
+    pane = hire(herdr, cfg, root, issue=149)
+    herdr.close_workspace(herdr.panes[pane]["ws"])
+    herdr.restart()
+    assert hire(herdr, cfg, root, issue=150) == pane
+    [c] = look(herdr)
+    assert [(w.pane, w.issue, w.unproven) for w in c.workers] == [(pane, 150, False)]
+    assert len(c.spaces) == 1
+
+
+def test_a_reused_workspace_id_is_not_the_orchestrators(herdr, cfg, root, boss, monkeypatch):
+    first = herdr.panes[hire(herdr, cfg, root)]["ws"]
+    second = herdr.panes[hire(herdr, cfg, root)]["ws"]
+    herdr.ws[second]["label"] = "renamed"
+    assert [s.label for s in look(herdr)[0].spaces] == ["shop", "renamed"]
+    herdr.close_workspace(first)
+    herdr.restart()
+    assert herdr.panes[reopen(herdr, monkeypatch, cfg, root, "courses")]["ws"] == first
+    assert [(s.id, s.label) for s in look(herdr)[0].spaces] == [(second, "renamed")]
 
 
 def test_a_moved_worker_and_orchestrator_are_followed(herdr, cfg, root, boss):

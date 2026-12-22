@@ -11,8 +11,11 @@ prompting an agent happens outside.
 
 `reconcile` brings the records up to a herdr snapshot. A pane is followed by
 its terminal id, which a move to another workspace keeps, or by its pane id,
-which a herdr restart keeps. A restart can hand a closed workspace's ids out
-again, so there the names must match too.
+which a herdr restart keeps. But a restarted herdr also hands a closed
+workspace's ids out again, and corral gives a project's tabs the same names
+each time, so after a restart only the agent's session proves that a pane is
+the recorded one. Without one, matching names keep it listed, as `unproven`:
+corral then never closes it.
 """
 
 from __future__ import annotations
@@ -51,20 +54,34 @@ class Seat:
     workspace: str = ""
     workspace_label: str = ""
     agent: str = ""  # herdr's agent name, "" when it has none
+    session: str = ""  # its agent's, last known while it was surely this pane
+    unproven: bool = False  # since a herdr restart, it may be another pane
     was: list[str] = field(default_factory=list)  # pane ids it had before a move
 
-    def find(self, snap: Snapshot) -> Pane | None:
-        """This pane in `snap`, wherever it moved; None when it is gone."""
-        if self.terminal:
-            for p in snap.panes:
-                if p.terminal_id == self.terminal:
-                    return p
-        p = next((p for p in snap.panes if p.id == self.pane), None)
-        return p if p and (not self.terminal or self._same_names(p, snap)) else None
+    def look(self, snap: Snapshot) -> bool:
+        """Follow this pane to where it is in `snap`; False when it is gone."""
+        p = next((p for p in snap.panes if self.terminal and p.terminal_id == self.terminal), None)
+        p = p or next((p for p in snap.panes if p.id == self.pane), None)
+        if p is None:
+            return False
+        same_terminal = bool(self.terminal) and p.terminal_id == self.terminal
+        if same_terminal and not self.unproven:
+            proven = True
+        elif self.session and p.session:
+            if p.session != self.session:
+                return False
+            proven = True
+        elif same_terminal or self._same_names(p, snap):
+            proven = False
+        else:
+            return False
+        self.unproven = not proven
+        self.follow(p, snap)
+        return True
 
     def _same_names(self, p: Pane, snap: Snapshot) -> bool:
-        """Whether `p`, which has this pane's id but another terminal, is this
-        pane after a herdr restart and not a new one given a free id."""
+        """Whether `p`, which has this pane's id but another terminal, looks
+        like this pane after a herdr restart."""
         ws, tab = snap.workspace(p.workspace_id), snap.tab(p.tab_id)
         return (p.tab_id, tab and tab.label, ws and ws.label) == (
             self.tab,
@@ -82,6 +99,8 @@ class Seat:
         self.workspace, self.workspace_label = p.workspace_id, ws.label if ws else ""
         if (a := snap.agent_in(p.id)) and a.name:
             self.agent = a.name
+        if not self.unproven:
+            self.session = p.session or self.session
 
 
 @dataclass
@@ -167,22 +186,40 @@ def headed_by(crews: list[Crew], me: Pane) -> Crew | None:
 
 def reconcile(crews: list[Crew], snap: Snapshot) -> None:
     """Follow herdr: panes that moved, went away or worked, spaces that closed."""
+    seats = [s for c in crews for s in (c.head, *c.workers) if s]
+    terminals = {p.terminal_id for p in snap.panes}
+    restarted = not any(s.terminal in terminals for s in seats)
     for c in crews:
-        if c.head:
-            if p := c.head.find(snap):
-                c.head.follow(p, snap)
-            else:
-                c.head = None
-        c.spaces = [Space(w.id, w.label) for s in c.spaces if (w := snap.workspace(s.id))]
+        if c.head and not c.head.look(snap):
+            c.head = None
+        # After a restart, an id under another name is another workspace's.
+        c.spaces = [
+            Space(w.id, w.label)
+            for s in c.spaces
+            if (w := snap.workspace(s.id)) and (w.label == s.label or not restarted)
+        ]
         for w in c.workers:
             if not w.open:
                 continue
-            if p := w.find(snap):
-                w.follow(p, snap)
-                w.notice(snap.agent_in(p.id))
-            else:
-                w.open = False
+            terminal = w.terminal
+            w.open = w.look(snap)
+            if w.terminal != terminal:
+                w.seq = None  # a restarted herdr counts anew
+            if w.open:
+                w.notice(snap.agent_in(w.pane))
     prune(crews)
+
+
+def vacate(crews: list[Crew], *, pane: str = "", space: str = "") -> None:
+    """Drop what the records hold under the id of a pane or workspace corral
+    just opened: a restarted herdr gave it the id of one that is gone."""
+    for c in crews:
+        if c.head and c.head.pane == pane:
+            c.head = None
+        c.spaces = [s for s in c.spaces if s.id != space]
+        for w in c.workers:
+            if w.pane == pane:
+                w.open = False
 
 
 def prune(crews: list[Crew]) -> None:
