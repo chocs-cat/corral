@@ -18,6 +18,7 @@ from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
+from textual.events import Click
 from textual.screen import ModalScreen, Screen
 from textual.suggester import Suggester
 from textual.widgets import (
@@ -239,7 +240,59 @@ class PathSuggester(Suggester):
         return value + names[0][len(prefix) :]
 
 
+class SwitchLabel(Label):
+    """The label of the switch in its row: a click flips the switch."""
+
+    def on_click(self, event: Click) -> None:
+        event.stop()
+        switch = self.parent.query_one(Switch) if self.parent else None
+        if switch and not switch.disabled:
+            switch.focus()
+            switch.toggle()
+
+
+class CommandList(OptionList):
+    """An OptionList where a click only highlights; enter or a double click
+    selects."""
+
+    def on_click(self, event: Click) -> None:
+        event.prevent_default()  # OptionList's own handler, which selects
+        i = event.style.meta.get("option")
+        if i is None or self.options[i].disabled:
+            return
+        if event.chain == 2 and i == self.highlighted:
+            self.action_select()
+        self.highlighted = i
+
+
 class FolderTree(DirectoryTree):
+    """Folders only, opened and closed with → and ← as the project list is."""
+
+    BINDINGS = [
+        Binding("right", "open_folder", "Open", show=False),
+        Binding("left", "close_folder", "Close", show=False),
+    ]
+
+    def action_open_folder(self) -> None:
+        """Open the folder, or go to its first one when it is open."""
+        node = self.cursor_node
+        if node is None or not node.allow_expand:
+            return
+        if not node.is_expanded:
+            node.expand()
+        elif node.children:
+            self.move_cursor(node.children[0])
+
+    def action_close_folder(self) -> None:
+        """Close the folder, or go to its parent when it is closed."""
+        node = self.cursor_node
+        if node is None:
+            return
+        if node.is_expanded:
+            node.collapse()
+        elif node.parent is not None:
+            self.move_cursor(node.parent)
+
     def process_label(self, label: TextType) -> Text:
         """Folder names as they are: a Tree parses a str as markup."""
         return super().process_label(Text(label) if isinstance(label, str) else label)
@@ -278,8 +331,8 @@ class FolderPicker(ModalScreen[Path | None]):
             yield FolderTree(self.start)
             yield Static(id="folder-chosen")
             yield KeyHints(
-                ("↑/↓ move", ""),
                 ("→/enter open", "open"),
+                ("← close", "close_folder"),
                 ("backspace: parent", "up"),
                 ("c: choose", "choose"),
                 ("esc: cancel", "cancel"),
@@ -303,6 +356,9 @@ class FolderPicker(ModalScreen[Path | None]):
 
     def action_open(self) -> None:
         self.query_one(FolderTree).action_select_cursor()
+
+    def action_close_folder(self) -> None:
+        self.query_one(FolderTree).action_close_folder()
 
     def action_up(self) -> None:
         tree = self.query_one(FolderTree)
@@ -707,6 +763,7 @@ class SettingsScreen(Screen[Config | None]):
     SettingsScreen #favorite-commands { height: auto; max-height: 12; margin-top: 1; }
     SettingsScreen #builtin-table { height: auto; max-height: 16; margin-top: 1; }
     SettingsScreen #control-table { height: auto; max-height: 16; margin-top: 1; }
+    SettingsScreen #control-problem { height: auto; min-height: 1; }
     SettingsScreen #custom-table { height: auto; max-height: 10; margin-top: 1; }
     SettingsScreen .buttons { height: auto; margin-top: 1; }
     SettingsScreen .buttons > Button { margin-right: 1; min-width: 13; }
@@ -791,7 +848,7 @@ class SettingsScreen(Screen[Config | None]):
                     classes="hint",
                 )
                 with Horizontal(classes="row"):
-                    yield Label("Nested folders", classes="field")
+                    yield SwitchLabel("Nested folders", classes="field")
                     yield Switch(c.nested_folders, id="nested-folders")
                 yield Static(
                     "also list nested folders that aren't git repos, up to the scan depth; "
@@ -830,10 +887,10 @@ class SettingsScreen(Screen[Config | None]):
                 yield Static(
                     "What you can send a new agent as its first prompt, in order: "
                     "the last step of a in the project list, or c to pick the "
-                    "command first.",
+                    "command first. Enter or a double click edits one.",
                     classes="note",
                 )
-                yield OptionList(id="favorite-commands")
+                yield CommandList(id="favorite-commands")
                 with Horizontal(classes="buttons"):
                     yield Button("Add…", id="command-add")
                     yield Button("Edit…", id="command-edit")
@@ -843,7 +900,7 @@ class SettingsScreen(Screen[Config | None]):
             with TabPane("Utility tab", id="tab-utility"):
                 yield Static(self.util_note(), classes="note", id="util-note")
                 with Horizontal(classes="row"):
-                    yield Label("Utility tab", classes="field")
+                    yield SwitchLabel("Utility tab", classes="field")
                     yield Switch(c.utility.enabled, id="util-enabled")
                 with Horizontal(classes="row"):
                     yield Label("Layout", classes="field")
@@ -875,6 +932,7 @@ class SettingsScreen(Screen[Config | None]):
             with TabPane("Control Center", id="tab-control"):
                 yield Static(CONTROL_NOTE, classes="note")
                 yield DataTable(id="control-table", cursor_type="row", zebra_stripes=True)
+                yield Static(id="control-problem")
                 with Horizontal(classes="buttons"):
                     yield Button("Add…", id="control-add")
                     yield Button("Edit…", id="control-edit")
@@ -930,7 +988,7 @@ class SettingsScreen(Screen[Config | None]):
                     yield Static(id=f"h-{h.name}-hint", classes="hint")
                 yield Static("corral's plugin", classes="section")
                 with Horizontal(classes="row"):
-                    yield Label("Offer and update", classes="field")
+                    yield SwitchLabel("Offer and update", classes="field")
                     yield Switch(c.plugin_install, id="plugin-install")
                 yield Static(
                     "when corral starts, offer its agent plugin to each harness that lacks "
@@ -984,7 +1042,7 @@ class SettingsScreen(Screen[Config | None]):
         self.query_one("#custom-table", DataTable).add_columns(
             "Key", "Tab name", "Agent", "Arguments"
         )
-        self.query_one("#control-table", DataTable).add_columns("Tab", "Runs", "Folder", "")
+        self.query_one("#control-table", DataTable).add_columns("Tab", "Problem", "Runs", "Folder")
         self.render_models()
         self.render_agents()
         self.render_commands(0)
@@ -1060,6 +1118,24 @@ class SettingsScreen(Screen[Config | None]):
 
         self.app.push_screen(FolderPicker(current), chosen)
 
+    # lists
+
+    def enable_buttons(self, prefix: str, box: str, i: int | None, count: int) -> None:
+        """Disable the buttons of the list `box` that have nothing to act on
+        with entry i of `count` highlighted: all but Add when i is None, and
+        Move up or down at that end. Focus on one of them goes to the list."""
+        for name, usable in {
+            "edit": i is not None,
+            "remove": i is not None,
+            "delete": i is not None,
+            "up": i is not None and i > 0,
+            "down": i is not None and i < count - 1,
+        }.items():
+            for button in self.query(f"#{prefix}-{name}").results(Button):
+                if not usable and button.has_focus:
+                    self.query_one(box).focus()
+                button.disabled = not usable
+
     # agents
 
     def draft_config(self, custom: list[ModelSpec] | None = None) -> Config:
@@ -1082,7 +1158,10 @@ class SettingsScreen(Screen[Config | None]):
         )
 
     def render_agents(self, highlight: int | None = None) -> None:
+        """The list, with `highlight` (else the entry it was on) highlighted."""
         box = self.query_one("#default-agents", OptionList)
+        if highlight is None:
+            highlight = box.highlighted or 0
         box.clear_options()
         if not self.default_agents:
             box.add_option(
@@ -1092,12 +1171,19 @@ class SettingsScreen(Screen[Config | None]):
                     disabled=True,
                 )
             )
+            self.update_agent_buttons()
             return
         box.add_options(
             [Option(self.spec_label(s), id=f"a{i}") for i, s in enumerate(self.default_agents)]
         )
-        if highlight is not None and self.default_agents:
-            box.highlighted = max(0, min(highlight, len(self.default_agents) - 1))
+        box.highlighted = max(0, min(highlight, len(self.default_agents) - 1))
+        self.update_agent_buttons()
+
+    @on(OptionList.OptionHighlighted, "#default-agents")
+    def update_agent_buttons(self) -> None:
+        self.enable_buttons(
+            "agent", "#default-agents", self.agent_index(), len(self.default_agents)
+        )
 
     def agent_index(self) -> int | None:
         i = self.query_one("#default-agents", OptionList).highlighted
@@ -1131,16 +1217,22 @@ class SettingsScreen(Screen[Config | None]):
 
     # favorite commands (DEC-37)
 
-    def render_commands(self, highlight: int | None = None) -> None:
+    def render_commands(self, highlight: int) -> None:
         box = self.query_one("#favorite-commands", OptionList)
         box.clear_options()
         if self.commands:
             box.add_options([Option(Text(c)) for c in self.commands])
-            if highlight is not None:
-                box.highlighted = max(0, min(highlight, len(self.commands) - 1))
+            box.highlighted = max(0, min(highlight, len(self.commands) - 1))
         else:
             none = Text("none -- new agents start without a prompt", style="dim")
             box.add_option(Option(none, disabled=True))
+        self.update_command_buttons()
+
+    @on(OptionList.OptionHighlighted, "#favorite-commands")
+    def update_command_buttons(self) -> None:
+        self.enable_buttons(
+            "command", "#favorite-commands", self.command_index(), len(self.commands)
+        )
 
     def command_index(self) -> int | None:
         i = self.query_one("#favorite-commands", OptionList).highlighted
@@ -1211,7 +1303,7 @@ class SettingsScreen(Screen[Config | None]):
                         classes="util-cmd",
                     ),
                     Switch(p.git_only, id=f"util-git-{i}", classes="git"),
-                    Label("git only", classes="unit"),
+                    SwitchLabel("git only", classes="unit"),
                     classes="row",
                 )
             )
@@ -1374,7 +1466,7 @@ class SettingsScreen(Screen[Config | None]):
         row = table.cursor_row if highlight is None else highlight + 1
         table.clear()
         table.add_row(
-            Text(CORRAL_TAB), Text("corral; always the first tab", style="dim"), Text("~"), Text("")
+            Text(CORRAL_TAB), Text(""), Text("corral; always the first tab", style="dim"), Text("~")
         )
         for tab, label in zip(
             self.control_tabs, ops.control_tab_labels(self.draft_config()), strict=True
@@ -1383,17 +1475,20 @@ class SettingsScreen(Screen[Config | None]):
             if not tab.command and not tab.agent:
                 runs.stylize("dim")
             folder = Text(tab.folder or "~")
+            problem = self.control_problem(tab)
+            problem.truncate(40, overflow="ellipsis")  # in full below the table
             for cell in (runs, folder):
                 cell.truncate(32, overflow="ellipsis")
-            table.add_row(Text(label, style="bold"), runs, folder, self.control_warning(tab))
+            table.add_row(Text(label, style="bold"), problem, runs, folder)
         table.move_cursor(row=max(0, min(row, len(self.control_tabs))))
         self.update_control_buttons()
 
-    def control_warning(self, tab: ControlTab) -> Text:
-        """What would keep the tab from running what it says, at a glance."""
+    def control_problem(self, tab: ControlTab, full: bool = False) -> Text:
+        """What would keep the tab from running what it says; `full` names the
+        folder too, which the table shows beside it."""
         folder = ops.start_folder(tab.folder)
         if folder is None:
-            return Text("✗ no such folder", style="yellow")
+            return Text("✗ no such folder" + f": {tab.folder}" * full, style="yellow")
         if tab.command and (prog := tools.missing_program(tab.command, folder)):
             return Text(f"✗ {prog} is not installed", style="yellow")
         return Text("")
@@ -1406,9 +1501,10 @@ class SettingsScreen(Screen[Config | None]):
 
     @on(DataTable.RowHighlighted, "#control-table")
     def update_control_buttons(self) -> None:
-        fixed = self.control_index() is None
-        for name in ("edit", "remove", "up", "down"):
-            self.query_one(f"#control-{name}", Button).disabled = fixed
+        i = self.control_index()
+        self.enable_buttons("control", "#control-table", i, len(self.control_tabs))
+        problem = Text("") if i is None else self.control_problem(self.control_tabs[i], full=True)
+        self.query_one("#control-problem", Static).update(problem)
 
     @on(Button.Pressed, "#control-add")
     def control_add(self) -> None:
@@ -1444,8 +1540,6 @@ class SettingsScreen(Screen[Config | None]):
         if i is not None:
             del self.control_tabs[i]
             self.render_control(min(i, len(self.control_tabs) - 1))
-            if not self.control_tabs:  # the button is disabled now
-                self.query_one("#control-table", DataTable).focus()
 
     @on(Button.Pressed, "#control-up")
     @on(Button.Pressed, "#control-down")
@@ -1531,19 +1625,25 @@ class SettingsScreen(Screen[Config | None]):
                 row=max(0, min(row if builtin is None else builtin, len(self.builtins) - 1))
             )
         table = self.query_one("#custom-table", DataTable)
+        row = table.cursor_row if custom is None else custom
         table.clear()
         for m in self.custom:
             cells = (m.key, m.display, m.tool, join_args(m.args))
             table.add_row(*(Text(c) for c in cells), key=m.key)
-        if custom is not None and self.custom:
-            table.move_cursor(row=max(0, min(custom, len(self.custom) - 1)))
+        if self.custom:
+            table.move_cursor(row=max(0, min(row, len(self.custom) - 1)))
         self.update_hide_button()
+        self.update_model_buttons()
+
+    @on(DataTable.RowHighlighted, "#custom-table")
+    def update_model_buttons(self) -> None:
+        self.enable_buttons("model", "#custom-table", self.model_index(), len(self.custom))
 
     def update_hide_button(self) -> None:
         m = self.builtin_at()
-        self.query_one("#builtin-hide", Button).label = (
-            "Show" if m and m.key in self.hidden else "Hide"
-        )
+        hide = self.query_one("#builtin-hide", Button)
+        hide.label = "Show" if m and m.key in self.hidden else "Hide"
+        hide.disabled = self.query_one("#builtin-customize", Button).disabled = m is None
 
     @on(DataTable.RowHighlighted, "#builtin-table")
     def builtin_highlighted(self) -> None:

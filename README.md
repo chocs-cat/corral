@@ -241,7 +241,8 @@ without a workspace it builds one, with that agent instead of your default
 ones.
 
 The list is `favorite_commands` in the config file, in order; the settings
-screen (Agents) adds, changes, removes and reorders them. Without the setting
+screen (Agents) adds, changes, removes and reorders them; there a click
+selects one, and enter or a double click edits it. Without the setting
 it holds `/corral:orchestrator`; an empty list means none, and `a` then skips
 the step. Write a slash command as you would type it. The orchestrator command
 is sent in the form the agent you pick reads, `/corral:orchestrator` or
@@ -378,7 +379,8 @@ command whose program isn't installed opens a plain shell.
 
 The settings screen's Control Center tab edits the list: add, change, remove
 and reorder the tabs after `Corral`, which stays first. It points out a folder
-that doesn't exist or a program that isn't installed, and refuses an entry the
+that doesn't exist or a program that isn't installed (in full under the list,
+for the highlighted tab), and refuses an entry the
 file couldn't hold. Hiding or deleting a model in the Models tab takes the
 tabs that run it out of the list, as it does the default agent tabs, and
 renaming a model's key updates them; nothing is written until you save.
