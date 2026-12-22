@@ -237,7 +237,11 @@ a top-level key, so above the first table); a relative entry exits 2, and one
 that matches no project is ignored. `corral favorite` changes it, and
 `corral config show` prints it as written. `orchestrator_tab` (also top-level)
 is the label of an orchestrator's tab, `""` to leave those tabs' labels alone;
-one that reads as `<Model>•<effort>` exits 2. People can also change every setting
+one that reads as `<Model>•<effort>` exits 2. `favorite_commands` (top-level
+too) lists the first prompts the TUI offers for a new agent (`a` and `c`
+there), in order, `["/corral:orchestrator"]` without the setting and `[]` for
+none; each is one line of text, and anything else exits 2. The CLI doesn't use
+it: pass `--prompt`. People can also change every setting
 from the TUI's settings screen (press `,`), so point a user there rather than
 hand-editing the file for them unless they ask.
 

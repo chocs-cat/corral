@@ -26,7 +26,7 @@ MOVE_UP, MOVE_DOWN = "move_favorite(-1)", "move_favorite(1)"
 
 # The panel's groups, by the bindings' actions.
 GROUPS: dict[str, tuple[str, ...]] = {
-    "Agents": ("add_agent", "stop"),
+    "Agents": ("add_agent", "add_command", "stop"),
     "Workspace": ("open", "utility", "close_ws", "close_others", "reveal"),
     "List": (
         "expand",

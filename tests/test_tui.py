@@ -11,7 +11,7 @@ from textual.widgets._footer import FooterKey
 from textual.widgets._header import HeaderTitle
 
 from corral import cli, config, ops
-from corral.tui.app import AgentPicker, Confirm, CorralApp, FixedHeader, ProjectTable
+from corral.tui.app import AgentPicker, CommandPicker, Confirm, CorralApp, FixedHeader, ProjectTable
 from corral.tui.keys import GROUPS, KeysBar, KeysPanel
 from tests.fake_herdr import FakeHerdr
 from tests.tui_helpers import settle, wait_for
@@ -99,9 +99,100 @@ async def test_add_agent_twice_suffixes(herdr, cfg):
             await pilot.pause(0.2)
             assert isinstance(app.screen, AgentPicker)
             await pilot.press("enter", "enter")  # sonnet (default) -> medium
+            await wait_for(pilot, lambda: isinstance(app.screen, CommandPicker))
+            await pilot.press("enter")  # "No command" is preselected
             await settle(pilot, app)
         tabs = [t["label"] for t in herdr.tabs.values() if t["ws"] == ws]
         assert tabs[-2:] == [f"Sonnet{B}medium-2", f"Sonnet{B}medium-3"]
+        assert herdr.prompts == []
+
+
+async def test_add_agent_skips_the_command_step_without_commands(herdr, cfg):
+    cfg.favorite_commands = ()
+    app = CorralApp(cfg, herdr)
+    notes = []
+    app.notify = lambda message, **kw: notes.append(message)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        await wait_for(pilot, lambda: footer(app) == FIXED - {"Command"})
+        await pilot.press("c")  # nothing to send: says so
+        assert any("No favorite commands" in n for n in notes)
+        assert len(app.screen_stack) == 1
+        await pilot.press("a")
+        await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
+        await pilot.press("enter", "enter")
+        await wait_for(pilot, lambda: bool(herdr.agents))
+        assert len(app.screen_stack) == 1
+        await settle(pilot, app)
+
+
+@pytest.mark.parametrize("key", ["a", "c"])
+async def test_both_routes_send_the_command_to_a_new_agent(herdr, cfg, clock, key):
+    """`a` picks it last, `c` first; with a workspace or without (`scratch`)."""
+    cfg.favorite_commands = ("/corral:orchestrator", "/review [b]")
+    old = ops.up(herdr, cfg, cfg.root / "courses").workspace
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, app)
+        for n, rel in enumerate(("courses", "scratch"), 1):
+            app.move_to(rel)
+            await pilot.press(key)
+            if key == "a":
+                await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
+                await pilot.press("enter", "enter")
+                await wait_for(pilot, lambda: isinstance(app.screen, CommandPicker))
+                await pilot.press("down", "down", "enter")  # past "No command"
+            else:
+                await wait_for(pilot, lambda: isinstance(app.screen, CommandPicker))
+                await pilot.press("down", "enter")
+                await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
+                await pilot.press("enter", "enter")
+            await wait_for(pilot, lambda n=n: len(herdr.prompts) == n)
+            await settle(pilot, app)
+    assert [text for _, text in herdr.prompts] == [" /review [b]"] * 2
+    first, second = (herdr.panes[pane] for pane, _ in herdr.prompts)
+    assert (first["ws"], herdr.tabs[first["tab"]]["label"]) == (old, f"Sonnet{B}medium-2")
+    assert herdr.ws[second["ws"]]["label"] == "scratch"
+    assert len(herdr.agents) == 3  # the one there before, and one for each command
+
+
+@pytest.mark.parametrize("key", ["a", "c"])
+async def test_leaving_either_step_opens_nothing(herdr, cfg, key):
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        await pilot.press(key)
+        await wait_for(pilot, lambda: len(app.screen_stack) == 2)
+        await pilot.press(*["enter"] * (2 if key == "a" else 1))
+        second = CommandPicker if key == "a" else AgentPicker
+        await wait_for(pilot, lambda: isinstance(app.screen, second))
+        await pilot.press("escape")
+        await settle(pilot, app)
+        assert len(app.screen_stack) == 1
+        assert herdr.ws == {}
+
+
+async def test_a_command_not_delivered_is_reported_and_the_tab_stays(
+    herdr, cfg, clock, monkeypatch
+):
+    herdr.status_seq["claude-orch-sonnet-medium"] = ["blocked"]
+    app = CorralApp(cfg, herdr)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append((message, kw)))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        await pilot.press("c", "enter")
+        await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
+        await pilot.press("enter", "enter")
+        await wait_for(pilot, lambda: "Command not sent" in [kw.get("title") for _, kw in notes])
+        await settle(pilot, app)
+    assert "courses, 💎: " in notes[-1][0]
+    assert "trust" in notes[-1][0]
+    assert herdr.prompts == []
+    assert "💎" in [t["label"] for t in herdr.tabs.values()]
 
 
 async def test_close_asks_first(herdr, cfg):
@@ -355,7 +446,8 @@ def footer(app):
     return {k.description for k in app.screen.query(FooterKey)}
 
 
-FIXED = {"Open", "Add agent", "Keys", "Settings", "Quit"}
+# always there, and Command where the others leave it room (it comes last)
+FIXED = {"Open", "Add agent", "Keys", "Settings", "Quit", "Command"}
 
 
 def assert_bar_fits(app):
@@ -382,7 +474,10 @@ async def test_the_bar_shows_what_the_row_can_use_and_fits(herdr, cfg, monkeypat
             "shop": {"Stop", "Close WS", "", "Move", "Fold"},  # "" is K, beside J Move
         }.items():
             app.move_to(rel)
-            await wait_for(pilot, lambda want=FIXED | extra: footer(app) == want)
+            want = FIXED | extra
+            if rel == "shop" and width == 80:
+                want = want - {"Command"}  # it pushes no other key out
+            await wait_for(pilot, lambda want=want: footer(app) == want)
             await pilot.pause()
             assert_bar_fits(app)
         # In Control Center the favorite has more to show than 80 columns hold.
@@ -390,7 +485,7 @@ async def test_the_bar_shows_what_the_row_can_use_and_fits(herdr, cfg, monkeypat
         app.action_refresh()
         await wait_for(pilot, lambda: "Close others" in footer(app))
         await pilot.pause()
-        assert footer(app) >= FIXED | {"Stop", "Close WS"}
+        assert footer(app) >= FIXED - {"Command"} | {"Stop", "Close WS"}
         assert ("Fold" in footer(app)) == (width == 140)
         assert_bar_fits(app)
 

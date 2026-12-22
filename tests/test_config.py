@@ -50,6 +50,20 @@ def test_orchestrator_tab(tmp_path, body, name):
     assert config.load(f).orchestrator_tab == name
 
 
+@pytest.mark.parametrize(
+    ("body", "commands"),
+    [
+        ("", ("/corral:orchestrator",)),
+        ("favorite_commands = []\n", ()),
+        ('favorite_commands = ["/b x", "fix the tests"]\n', ("/b x", "fix the tests")),
+    ],
+)
+def test_favorite_commands(tmp_path, body, commands):
+    f = tmp_path / "c.toml"
+    f.write_text(body)
+    assert config.load(f).favorite_commands == commands
+
+
 def test_nested_folders(tmp_path):
     f = tmp_path / "c.toml"
     f.write_text("nested_folders = true\n")
@@ -102,6 +116,10 @@ args = "-m gpt-5.6-luna -c model_reasoning_effort={effort}"
         ("root = \n", "Invalid"),
         ("orchestrator_tab = 3\n", "orchestrator_tab: expected str"),
         ('orchestrator_tab = "Opus • high"\n', "orchestrator_tab: .* reads as a Model"),
+        ('favorite_commands = "/x"\n', "favorite_commands: expected list"),
+        ('favorite_commands = ["/x", 3]\n', r"favorite_commands\[1\]: expected a command as text"),
+        ('favorite_commands = [" "]\n', r"favorite_commands\[0\]: the command is empty"),
+        ('favorite_commands = ["a\\nb"]\n', r"favorite_commands\[0\]: .* one line"),
     ],
 )
 def test_bad_config(tmp_path, body, msg):

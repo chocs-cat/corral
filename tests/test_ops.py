@@ -1214,6 +1214,58 @@ def test_up_names_only_the_tabs_whose_harness_reads_the_command(herdr, cfg, root
     assert labels_in(herdr, res.workspace) == want
 
 
+# --- favorite commands (DEC-37) -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "command", "sent"),
+    [
+        ("claude", "/corral:orchestrator", " /corral:orchestrator"),
+        ("codex", "/corral:orchestrator", "$corral:orchestrator"),
+        (
+            "codex",
+            "/corral:orchestrator unattended ship it",
+            "$corral:orchestrator unattended ship it",
+        ),
+        ("claude", "$corral:orchestrator go", " /corral:orchestrator go"),
+        ("gemini", "/corral:orchestrator", " /corral:orchestrator"),  # reads neither form
+        ("codex", "/review", " /review"),
+        ("claude", " /review  now", " /review  now"),
+        ("codex", "fix the tests in /src", "fix the tests in /src"),
+    ],
+)
+def test_a_favorite_command_as_each_agent_reads_it(kind, command, sent):
+    assert ops.command_prompt(kind, command) == sent
+
+
+@pytest.mark.parametrize(
+    ("spec", "sent"),
+    [("opus/high", " /corral:orchestrator"), ("sol/high", "$corral:orchestrator")],
+)
+def test_the_orchestrator_command_works_on_either_harness(herdr, cfg, root, clock, spec, sent):
+    res = ops.add_agent(
+        herdr, cfg, root / "courses", spec, label="courses", command="/corral:orchestrator"
+    )
+    assert (res.label, res.prompted) == ("💎", True)
+    assert herdr.prompts == [(res.pane, sent)]
+    assert [w["label"] for w in herdr.ws.values()] == ["courses"]  # built for it
+    assert len(herdr.agents) == 1  # not the default agents too
+
+
+def test_a_command_opens_a_new_tab_beside_the_same_model(herdr, cfg, root, clock):
+    path = root / "courses"
+    ws = ops.up(herdr, cfg, path, agents=["sonnet"]).workspace
+    # `ws` unknown, as when the workspace opened after the caller last looked
+    for known, suffix in ((ws, "-2"), ("", "-3")):
+        res = ops.add_agent(
+            herdr, cfg, path, "sonnet/medium", label="courses", ws=known, command="go"
+        )
+        assert (res.label, res.prompted) == (f"Sonnet{B}medium{suffix}", True)
+        assert herdr.prompts[-1] == (res.pane, "go")
+    assert len(herdr.prompts) == 2
+    assert list(herdr.ws) == [ws]
+
+
 def test_an_empty_orchestrator_tab_leaves_names_alone(herdr, cfg, root, clock, monkeypatch):
     cfg.orchestrator_tab = ""
     ws, tab, pane = herdr.create_workspace(str(root / "courses"), "courses")

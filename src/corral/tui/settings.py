@@ -461,6 +461,59 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
         self.dismiss(None)
 
 
+class CommandEditor(ModalScreen[str | None]):
+    """Add or edit a favorite command (DEC-37). Returns its text."""
+
+    DEFAULT_CSS = """
+    CommandEditor .hint { color: $text-muted; height: auto; }
+    CommandEditor .buttons { height: auto; margin-top: 1; }
+    CommandEditor .buttons > Button { margin-right: 1; }
+    """
+
+    BINDINGS = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("ctrl+s", "save", "Save"),
+    ]
+
+    def __init__(self, command: str = "") -> None:
+        super().__init__()
+        self.command = command
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Label(
+                "Edit favorite command" if self.command else "Add a favorite command",
+                classes="title",
+            )
+            yield Input(self.command, placeholder="/corral:orchestrator", id="command")
+            yield Static(
+                "sent to the new agent as its first prompt; write a slash command as you "
+                "would type it",
+                classes="hint",
+            )
+            with Horizontal(classes="buttons"):
+                yield Button("Save", variant="primary", id="command-save")
+                yield Button("Cancel", id="command-cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#command", Input).focus()
+
+    @on(Input.Submitted, "#command")
+    @on(Button.Pressed, "#command-save")
+    def action_save(self) -> None:
+        command = self.query_one("#command", Input).value.strip()
+        try:
+            config.check_command(command)
+        except ConfigError as e:
+            self.notify(str(e), severity="error", markup=False)
+        else:
+            self.dismiss(command)
+
+    @on(Button.Pressed, "#command-cancel")
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 def control_command_status(tab: ControlTab) -> Text:
     """`command_status` for a Control Center tab, in the folder it starts in."""
     folder = ops.start_folder(tab.folder) or Path(tab.folder)
@@ -649,16 +702,18 @@ class SettingsScreen(Screen[Config | None]):
     SettingsScreen .warning { color: $warning; height: auto; margin-top: 1; }
     SettingsScreen .section { margin-top: 1; text-style: bold; }
     SettingsScreen #default-agents { height: auto; max-height: 12; margin-top: 1; }
+    SettingsScreen #favorite-commands { height: auto; max-height: 12; margin-top: 1; }
     SettingsScreen #builtin-table { height: auto; max-height: 16; margin-top: 1; }
     SettingsScreen #control-table { height: auto; max-height: 16; margin-top: 1; }
     SettingsScreen #custom-table { height: auto; max-height: 10; margin-top: 1; }
     SettingsScreen .buttons { height: auto; margin-top: 1; }
-    SettingsScreen .buttons > Button { margin-right: 1; }
+    SettingsScreen .buttons > Button { margin-right: 1; min-width: 13; }
     SettingsScreen #util-diagram { margin-left: 18; margin-top: 1; color: $text-muted; }
     SettingsScreen #util-panes { height: auto; }
     SettingsScreen #util-shape { width: 40; }
     SettingsScreen .row > Switch.git { margin-left: 1; }
-    SettingsScreen TabPane { overflow-y: auto; }
+    SettingsScreen ContentSwitcher { height: 1fr; }
+    SettingsScreen TabPane { height: 100%; overflow-y: auto; }
     SettingsScreen .row > Input.percent { width: 8; }
     SettingsScreen .row > Label.unit { padding: 1 3 0 1; }
     SettingsScreen .tool { height: auto; margin-bottom: 1; }
@@ -686,6 +741,7 @@ class SettingsScreen(Screen[Config | None]):
         self.custom: list[ModelSpec] = list(self.orig.custom_models)
         self.hidden: set[str] = set(self.orig.hide_models)
         self.default_agents: list[str] = list(self.orig.default_agents)
+        self.commands: list[str] = list(self.orig.favorite_commands)
         self.control_tabs: list[ControlTab] = list(self.orig.control_center.tabs)
         self.prune_extra_only = self.orig.prune >= DEFAULT_PRUNE
         # The Utility tab edits the layout by position: one row per pane of
@@ -766,6 +822,20 @@ class SettingsScreen(Screen[Config | None]):
                     "Model•effort; empty: those tabs keep their names",
                     classes="hint",
                 )
+                yield Static("Favorite commands", classes="section")
+                yield Static(
+                    "What you can send a new agent as its first prompt, in order: "
+                    "the last step of a in the project list, or c to pick the "
+                    "command first.",
+                    classes="note",
+                )
+                yield OptionList(id="favorite-commands")
+                with Horizontal(classes="buttons"):
+                    yield Button("Add…", id="command-add")
+                    yield Button("Edit…", id="command-edit")
+                    yield Button("Remove", id="command-remove")
+                    yield Button("Move up", id="command-up")
+                    yield Button("Move down", id="command-down")
             with TabPane("Utility tab", id="tab-utility"):
                 yield Static(self.util_note(), classes="note", id="util-note")
                 with Horizontal(classes="row"):
@@ -913,6 +983,7 @@ class SettingsScreen(Screen[Config | None]):
         self.query_one("#control-table", DataTable).add_columns("Tab", "Runs", "Folder", "")
         self.render_models()
         self.render_agents()
+        self.render_commands(0)
         self.render_control(0)
         self.update_tools()
         self.check_harnesses()
@@ -1044,6 +1115,61 @@ class SettingsScreen(Screen[Config | None]):
         j = _move(self.default_agents, self.agent_index(), step)
         if j is not None:
             self.render_agents(j)
+
+    # favorite commands (DEC-37)
+
+    def render_commands(self, highlight: int | None = None) -> None:
+        box = self.query_one("#favorite-commands", OptionList)
+        box.clear_options()
+        if self.commands:
+            box.add_options([Option(Text(c)) for c in self.commands])
+            if highlight is not None:
+                box.highlighted = max(0, min(highlight, len(self.commands) - 1))
+        else:
+            none = Text("none -- new agents start without a prompt", style="dim")
+            box.add_option(Option(none, disabled=True))
+
+    def command_index(self) -> int | None:
+        i = self.query_one("#favorite-commands", OptionList).highlighted
+        return i if i is not None and i < len(self.commands) else None
+
+    @on(Button.Pressed, "#command-add")
+    def command_add(self) -> None:
+        def done(command: str | None) -> None:
+            if command:
+                self.commands.append(command)
+                self.render_commands(len(self.commands) - 1)
+
+        self.app.push_screen(CommandEditor(), done)
+
+    @on(Button.Pressed, "#command-edit")
+    @on(OptionList.OptionSelected, "#favorite-commands")
+    def command_edit(self) -> None:
+        i = self.command_index()
+        if i is None:
+            return
+
+        def done(command: str | None) -> None:
+            if command:
+                self.commands[i] = command
+                self.render_commands(i)
+
+        self.app.push_screen(CommandEditor(self.commands[i]), done)
+
+    @on(Button.Pressed, "#command-remove")
+    def command_remove(self) -> None:
+        i = self.command_index()
+        if i is not None:
+            del self.commands[i]
+            self.render_commands(i)
+
+    @on(Button.Pressed, "#command-up")
+    @on(Button.Pressed, "#command-down")
+    def command_move(self, event: Button.Pressed) -> None:
+        step = -1 if event.button.id == "command-up" else 1
+        j = _move(self.commands, self.command_index(), step)
+        if j is not None:
+            self.render_commands(j)
 
     # utility
 
@@ -1602,6 +1728,7 @@ class SettingsScreen(Screen[Config | None]):
             | (DEFAULT_PRUNE if self.prune_extra_only else frozenset()),
             default_agents=tuple(self.default_agents),
             orchestrator_tab=self.query_one("#orchestrator-tab", Input).value.strip(),
+            favorite_commands=tuple(self.commands),
             refresh_seconds=refresh,
             agent_timeout_ms=int(timeout * 1000),
             utility=utility,

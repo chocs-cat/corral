@@ -35,12 +35,20 @@ from corral import __version__, config, labels, ops, plugin, projects, tools
 from corral.config import CONTROL_CENTER, Config, ConfigError
 from corral.herdr import Herdr, HerdrError, Workspace
 from corral.projects import AgentTab, Project, Tree
-from corral.tui.dialogs import AgentPicker, Confirm, PluginOffer, StopPicker
+from corral.tui.dialogs import AgentPicker, CommandPicker, Confirm, PluginOffer, StopPicker
 from corral.tui.keys import KeysBar, KeysPanel
 from corral.tui.settings import SettingsScreen
 from corral.tui.upgrades import UpgradeScreen
 
-__all__ = ["AgentPicker", "Confirm", "CorralApp", "PluginOffer", "StopPicker", "run"]
+__all__ = [
+    "AgentPicker",
+    "CommandPicker",
+    "Confirm",
+    "CorralApp",
+    "PluginOffer",
+    "StopPicker",
+    "run",
+]
 
 STATUS_STYLE = {
     "working": "yellow",
@@ -123,7 +131,18 @@ class CorralApp(App):
     BINDINGS = [
         # The label is for the keys bar, the tooltip for the ? panel (tui/keys.py).
         Binding("o", "open", "Open", tooltip="Build the project's workspace, or switch to it"),
-        Binding("a", "add_agent", "Add agent", tooltip="Add an agent tab: pick a model and effort"),
+        Binding(
+            "a",
+            "add_agent",
+            "Add agent",
+            tooltip="Add an agent tab, with a favorite command if you like",
+        ),
+        Binding(
+            "c",
+            "add_command",
+            "Command",
+            tooltip="Send a favorite command to a new agent tab",
+        ),
         Binding("u", "utility", "Utility", tooltip="Open with only the utility tab"),
         Binding("s", "stop", "Stop", tooltip="Stop running agents: pick which"),
         Binding("x", "close_ws", "Close WS", tooltip="Close the project's workspace; asks first"),
@@ -238,8 +257,8 @@ class CorralApp(App):
     # App bindings apply on every screen, so without this, `x` pressed in a
     # dialog or in Settings would act on the project list behind it.
     MAIN_SCREEN_ACTIONS = frozenset(
-        {"open", "add_agent", "utility", "stop", "close_ws", "close_others", "reveal",
-         "favorite", "move_favorite", "filter", "rescan", "clear_filter", "upgrades",
+        {"open", "add_agent", "add_command", "utility", "stop", "close_ws", "close_others",
+         "reveal", "favorite", "move_favorite", "filter", "rescan", "clear_filter", "upgrades",
          "keys", "settings", "quit"}
     )  # fmt: skip
 
@@ -289,6 +308,8 @@ class CorralApp(App):
             out.append("move_favorite")
         if p and self.shown_children(p.rel) and not self.filter_text:
             out.append("toggle_fold")
+        if p and self.cfg.favorite_commands:  # last: it takes no other key's room
+            out.append("add_command")
         return out
 
     def action_keys(self) -> None:
@@ -772,6 +793,13 @@ class CorralApp(App):
             out = await asyncio.to_thread(fn, self.herdr, *args, report=self._reporter(), **kwargs)
             if isinstance(out, ops.OthersResult):
                 ok = out.ok
+            elif isinstance(out, ops.TabResult) and out.failed:
+                ok = False
+                why = out.prompt_error or out.error
+                title_ = "Command not sent" if out.prompt_error else "Agent not started"
+                self.notify(
+                    f"{rel}, {out.label}: {why}", title=title_, severity="error", markup=False
+                )
         except (HerdrError, ConfigError) as e:
             self.log_line(f"  {e}", error=True)
             ok = False
@@ -837,41 +865,77 @@ class CorralApp(App):
             )
 
     def action_add_agent(self) -> None:
+        """Pick a model and effort, then a favorite command, if there are any."""
         p = self.target()
         if not p:
             return
-        s = self.st(p.rel)
 
         def picked(spec: str | None) -> None:
             if not spec:
                 return
-            if s.ws:
-                # new=True: a model/effort that already has a tab gets another,
-                # suffixed "-2", "-3", ... rather than focusing the old one.
-                self.run_op(
-                    p.rel,
-                    f"tab {spec} --new -w {s.ws.id}",
-                    ops.tab,
-                    self.cfg,
-                    [spec],
-                    ws=s.ws.id,
-                    cwd=str(p.path),
-                    new=True,
-                    focus=False,
-                )
-            else:
-                self.run_op(
-                    p.rel,
-                    f"up {p.rel} --agent {spec}",
-                    ops.up,
-                    self.cfg,
-                    p.path,
-                    label=p.rel,
-                    agents=[spec],
-                    focus=False,
-                )
+            if not self.cfg.favorite_commands:
+                self.start_agent(p, spec)
+                return
+            title = Content.assemble(
+                "First prompt for ", (self.spec_label(spec), "bold"), " in ", (p.rel, "bold")
+            )
+
+            def chosen(command: str | None) -> None:
+                if command is not None:
+                    self.start_agent(p, spec, command)
+
+            self.push_screen(CommandPicker(title, self.cfg.favorite_commands, True), chosen)
 
         self.push_screen(AgentPicker(self.cfg, p.rel), picked)
+
+    def action_add_command(self) -> None:
+        """Pick a favorite command, then the model and effort to run it."""
+        p = self.target()
+        if not p:
+            return
+        if not self.cfg.favorite_commands:
+            self.notify(
+                "No favorite commands -- press , and open the Agents tab to add one",
+                severity="warning",
+            )
+            return
+
+        def chosen(command: str | None) -> None:
+            if not command:
+                return
+
+            def picked(spec: str | None) -> None:
+                if spec:
+                    self.start_agent(p, spec, command)
+
+            shown = command if len(command) <= 50 else command[:49] + "…"  # one line of it
+            title = Content.assemble(
+                "New agent tab for ", (p.rel, "bold"), "\nFirst prompt: ", (shown, "bold")
+            )
+            self.push_screen(AgentPicker(self.cfg, title=title), picked)
+
+        title = Content.assemble("Send a command to a new agent in ", (p.rel, "bold"))
+        self.push_screen(CommandPicker(title, self.cfg.favorite_commands, False), chosen)
+
+    def spec_label(self, spec: str) -> str:
+        key, effort = ops.parse_spec(spec)
+        return labels.tab_label(self.cfg.model(key).display, effort)
+
+    def start_agent(self, p: Project, spec: str, command: str = "") -> None:
+        """Always a new tab, suffixed "-2", "-3", ... beside one of the same
+        model and effort; the command goes to it alone (DEC-37)."""
+        ws = self.st(p.rel).ws
+        self.run_op(
+            p.rel,
+            f"add {spec} to {p.rel}" + (f": {command}" if command else ""),
+            ops.add_agent,
+            self.cfg,
+            p.path,
+            spec,
+            label=p.rel,
+            ws=ws.id if ws else "",
+            command=command or None,
+        )
 
     def action_stop(self) -> None:
         p = self.target(need_ws=True)

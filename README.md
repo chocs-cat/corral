@@ -32,7 +32,7 @@ workspace w2 'blog' -> /Users/you/Code/blog
 ready: w2
   done
 ────────────────────────────────────────────────────────────────────────────────────────────────
-space Fold  o Open  a Add agent  u Utility  s Stop  x Close WS  r Reveal  / Filter  g Refresh  U Upgrades  , Settings
+space Fold  o Open  a Add agent  c Command  u Utility  s Stop  x Close WS  r Reveal  / Filter  g Refresh  U Upgrades  , Settings
 ```
 
 ## Install
@@ -215,7 +215,8 @@ bar shows them.
 | Key | Action |
 |---|---|
 | `o` / enter | open: build the workspace, or switch to it |
-| `a` | add an agent tab: pick a model, then an effort (always a new tab) |
+| `a` | add an agent tab: pick a model, an effort, then a [favorite command](#favorite-commands) or none (always a new tab) |
+| `c` | send a favorite command to a new agent: pick the command, then the model and effort |
 | `u` | open with only the utility tab (switches to an existing workspace) |
 | `s` | stop running agents (pick them) |
 | `x` | close the workspace: shows what goes with it, runs on `y` |
@@ -229,11 +230,33 @@ bar shows them.
 | `U` | upgrades: Claude Code's and Codex's versions, and upgrading them |
 | `,` | settings |
 
+### Favorite commands
+
+A favorite command is a first prompt you send often. The TUI sends one to a
+new agent session in two ways: `a` ends with a step to pick a command, with
+*No command* selected, and `c` picks the command first, then the model and
+effort. Either always opens a new agent tab, even beside one of the same model
+and effort, and never types into a session that is already open. In a project
+without a workspace it builds one, with that agent instead of your default
+ones.
+
+The list is `favorite_commands` in the config file, in order; the settings
+screen (Agents) adds, changes, removes and reorders them. Without the setting
+it holds `/corral:orchestrator`; an empty list means none, and `a` then skips
+the step. Write a slash command as you would type it. The orchestrator command
+is sent in the form the agent you pick reads, `/corral:orchestrator` or
+`$corral:orchestrator`, so one entry works for Claude Code and Codex, and its
+tab gets the orchestrator's name. Any other command goes as you wrote it.
+
+When the command can't be delivered (the agent waits at the folder-trust
+prompt, or isn't ready within 30 seconds), the TUI says so and the tab stays
+open.
+
 ## Configure
 
 Press `,` in the TUI for the settings screen. Its tabs cover the project root
-(with a folder browser), the agent tabs a new workspace gets and the name of
-an orchestrator's tab, the utility tab's layout, commands and sizes, Control
+(with a folder browser), the agent tabs a new workspace gets, the name of
+an orchestrator's tab and your favorite commands, the utility tab's layout, commands and sizes, Control
 Center's tabs, the model matrix and effort levels, the commands that upgrade
 Claude Code and Codex, whether corral offers its agent plugin, and a few
 advanced options.
@@ -257,6 +280,7 @@ scan_depth = 3
 nested_folders = false              # also list plain nested folders
 default_agents = ["sonnet/medium"]
 orchestrator_tab = "💎"             # an orchestrator session's tab name; "" = don't rename
+favorite_commands = ["/corral:orchestrator", "/review"]  # offered by a and c in the TUI
 hide_models = ["5.6-sol"]           # built-in models you don't want offered
 favorites = ["~/Code/shop/api", "~"]  # favorite projects, in order
 

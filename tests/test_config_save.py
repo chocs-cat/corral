@@ -858,3 +858,19 @@ def test_the_orchestrator_tab_is_written_once_changed(cfg_file, name):
     config.save(c, cfg_file)
     assert config.load_file(cfg_file).orchestrator_tab == name
     assert cfg_file.read_text().replace(f'orchestrator_tab = "{name}"\n', "") == before
+
+
+@pytest.mark.parametrize("new", [("/b", "/corral:orchestrator"), ()], ids=["reordered", "emptied"])
+@pytest.mark.parametrize("text", FAVORITE_FORMS.values(), ids=FAVORITE_FORMS)
+def test_favorite_commands_are_written_once_changed(tmp_path, text, new):
+    f = tmp_path / "c.toml"
+    f.write_text(text)
+    c = config.load_file(f)
+    config.save(c, f)
+    assert f.read_text() == text  # the default isn't added
+    for commands in (new, ("/only",)):  # a new key, then one the file has
+        c.favorite_commands = commands
+        config.save(c, f)
+        assert config.to_data(config.load_file(f)) == config.to_data(c)
+    lines = f.read_text().splitlines()
+    assert [ln for ln in lines if not ln.startswith("favorite_commands")] == text.splitlines()
