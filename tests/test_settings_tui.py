@@ -924,17 +924,31 @@ async def test_the_screen_shows_names_literally_and_lists_what_it_cant_draw(
         assert listed == "\n".join(f"p{i}: shell" for i in range(6))
 
 
-async def test_saving_keeps_favorites_added_while_the_screen_was_open(app, cfg_path, root):
+async def test_saving_keeps_changes_made_to_the_file_while_the_screen_was_open(app, cfg_path, root):
     async with app.run_test(size=(160, 50)) as pilot:
         s = await open_settings(pilot, app)
-        assert ops.favorite(app.cfg, ["courses"], path=cfg_path).ok  # from another shell
         s.query_one("#scan-depth", Input).value = "2"
+        good = cfg_path.read_text()
+
+        cfg_path.write_text(broken := good + "oops")
+        await pilot.press("ctrl+s")
+        await settle(pilot, app)
+        assert app.screen is s  # still open, with the edit
+        assert s.query_one("#scan-depth", Input).value == "2"
+        assert [n.title for n in app._notifications] == ["Not saved"]
+        assert cfg_path.read_text() == broken
+
+        cfg_path.write_text('orchestrator_tab = "Boss"\nscan_depth = 6\n' + good)
+        assert ops.favorite(app.cfg, ["courses"], path=cfg_path).ok  # from another shell
         await pilot.press("ctrl+s")
         await settle(pilot, app)
         assert not isinstance(app.screen, SettingsScreen)
         assert app.cfg.favorites == (str(root / "courses"),)
-    assert saved(cfg_path)["favorites"] == [str(root / "courses")]
-    assert saved(cfg_path)["scan_depth"] == 2
+        assert app.favs == ["courses"]
+        assert (app.cfg.orchestrator_tab, app.cfg.scan_depth) == ("Boss", 2)
+    data = saved(cfg_path)
+    assert data["favorites"] == [str(root / "courses")]
+    assert (data["orchestrator_tab"], data["scan_depth"]) == ("Boss", 2)
 
 
 async def test_the_plugin_switch_saves_and_reloads(app, cfg_path, harness_calls):

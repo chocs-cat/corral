@@ -1,5 +1,6 @@
 """The settings screen: every config key, in tabs, written back to the
-config file with its comments kept (corral.config.save)."""
+config file, which keeps its comments and any change made to it meanwhile
+(corral.ops.save_settings)."""
 
 from __future__ import annotations
 
@@ -992,7 +993,9 @@ class SettingsScreen(Screen[Config | None]):
         self.check_harnesses()
         self.util_toggled()
         self.scan_root()
-        self.baseline = config.to_data(self.collect())
+        # What the widgets say before any edit: they can word a value
+        # differently from the file (a trimmed command, a rounded number).
+        self.baseline = self.collect()
 
     # general
 
@@ -1750,21 +1753,14 @@ class SettingsScreen(Screen[Config | None]):
 
     def dirty(self) -> bool:
         try:
-            return config.to_data(self.collect()) != self.baseline
+            return config.to_data(self.collect()) != config.to_data(self.baseline)
         except ConfigError:
             return True
 
     @on(Button.Pressed, "#save")
     def action_save(self) -> None:
         try:
-            cfg = self.collect()
-            if not cfg.root.is_dir():
-                raise ConfigError(f"project root: {config.tilde(cfg.root)} is not a folder")
-            # Favorites aren't edited here: keep the file's as they are now,
-            # so a `corral favorite` or a TUI key since opening survives (#101).
-            cfg.favorites = config.load_file(self.path).favorites
-            config.save(cfg, self.path)
-            saved = config.load_file(self.path)
+            saved = ops.save_settings(self.baseline, self.collect(), self.path)
         except ConfigError as e:
             self.notify(str(e), title="Not saved", severity="error", timeout=8, markup=False)
             return

@@ -260,7 +260,11 @@ an orchestrator's tab and your favorite commands, the utility tab's layout, comm
 Center's tabs, the model matrix and effort levels, the commands that upgrade
 Claude Code and Codex, whether corral offers its agent plugin, and a few
 advanced options.
-Saving writes the config file and keeps its comments and layout. If the root
+Saving writes the config file and keeps its comments and layout. It changes
+only the settings you edited, so a change made to the file while the screen
+was open is kept; if both changed the same setting, the screen's value wins.
+If the file can't be read any more, or the result wouldn't be valid, nothing
+is saved and the screen stays open with your edits. If the root
 doesn't exist when the TUI starts, the settings screen opens so you can
 choose one.
 
