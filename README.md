@@ -114,7 +114,7 @@ corral up ~/Code/api --agent opus/high --agent sol/xhigh
 corral tab opus/high                    # an agent tab in the workspace you're in
 corral tab sonnet --new                 # another one: Sonnet•medium-2
 corral tab opus/high --prompt "fix the failing tests"   # and give its agent a first task
-corral name-orchestrator                # name the tab you're in as an orchestrator's (💎)
+corral name-orchestrator                # make this session an orchestrator; name its tab 💎
 corral stop "Opus•high"                 # by tab label, agent name or pane id
 corral close courses --dry-run          # what closing would take with it
 corral reveal shop/api                  # open its folder in Finder (xdg-open on Linux)
@@ -146,6 +146,18 @@ for Codex) is named `💎` instead of `Model•effort`, or whatever
 model opens a new one, and `corral stop --all` leaves the orchestrator
 running and says so. When two agent tabs share a name, `corral stop` refuses
 it; give the pane id.
+
+### An orchestrator's crew
+
+A session that has run `corral name-orchestrator`, as the
+[orchestrator skill](#agent-skill) does, heads a *crew*: corral records every
+agent it then opens with `corral up` or `corral tab`, in any project, and the
+workspaces it creates. `--issue N` and `--pr N` on both say what the new
+agents work on. The records are kept apart for each herdr session, in
+`~/.local/state/corral/crews` (`$XDG_STATE_HOME/corral/crews`), and follow an
+agent whose pane moves or whose herdr server restarts. Agents you open yourself
+are in no crew. A record that can't be written is reported, and the agent opens
+all the same.
 
 ### Starting fresh
 

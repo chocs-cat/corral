@@ -1,6 +1,6 @@
 """The operations behind every command: build a workspace, open an agent tab,
 add an agent to a project (with a favorite command as its first prompt),
-name an orchestrator's tab, stop agents, close workspaces, reveal a folder in
+name an orchestrator's tab and record its crew, stop agents, close workspaces, reveal a folder in
 the file manager, start herdr over with one workspace, close every workspace
 but Control Center, mark favorite projects, save edited settings.
 
@@ -17,12 +17,14 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
-from corral import config, labels, tools
+from corral import config, crew, labels, tools
 from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
+from corral.crew import Crew, CrewError
 from corral.herdr import Agent, Herdr, HerdrError, Snapshot, Workspace
 from corral.projects import Tree, agent_tabs, find_workspace, label_for, match_workspaces, scan
 
@@ -323,24 +325,124 @@ def command_prompt(kind: str, command: str) -> str:
 
 
 def name_orchestrator(h: Herdr, cfg: Config, *, report: Report = _quiet) -> NameResult:
-    """Give the tab this process runs in the orchestrator's tab name. It
-    takes no target, so it can't rename another session's tab. A herdr error
-    is the result's, not raised: the session goes on without the name."""
+    """Give the tab this process runs in the orchestrator's tab name, and make
+    its session the head of a crew (DEC-40), renamed or not. It takes no
+    target, so it can't rename another session's tab. A herdr error is the
+    result's, not raised: the session goes on without the name."""
     label = cfg.orchestrator_tab
     if not label:
         report("orchestrator_tab is empty; tab not renamed")
+        if in_pane():
+            _head_crew(h, report)
         return NameResult("off")
-    if not os.environ.get("HERDR_PANE_ID"):
+    if not in_pane():
         raise ConfigError("not running inside a herdr pane; no tab to name")
-    tab = ""
+    tab = error = ""
     try:
         tab = h.own_tab()
         h.rename_tab(tab, label)
     except HerdrError as e:
         report(f"FAILED to name this tab {label} — {e}", error=True)
-        return NameResult("failed", label, tab, str(e))
-    report(f"named this tab {label} ({tab})")
-    return NameResult("renamed", label, tab)
+        error = str(e)
+    else:
+        report(f"named this tab {label} ({tab})")
+    _head_crew(h, report)  # after the rename: the records hold the tab's name
+    return NameResult("failed" if error else "renamed", label, tab, error)
+
+
+# --- crews (DEC-40) --------------------------------------------------------------
+
+
+def in_pane() -> bool:
+    """Whether this process runs in a herdr pane."""
+    return bool(os.environ.get("HERDR_PANE_ID"))
+
+
+def parse_number(text: str | None, what: str) -> int | None:
+    """An issue or pull request number as typed ("149", "#149"); None when it
+    wasn't given or is empty. ConfigError before anything touches herdr."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    digits = text.removeprefix("#")
+    if not (digits.isascii() and digits.isdigit() and int(digits)):
+        raise ConfigError(f"{what}: expected a number such as 149, got '{text}'")
+    return int(digits)
+
+
+@contextmanager
+def _changing_crews(h: Herdr) -> Generator[tuple[list[Crew], Snapshot]]:
+    """The recorded crews, locked and brought up to herdr as it is now, to
+    change in place. An exception, herdr's included, leaves the file alone."""
+    with crew.changing(h.socket()) as crews:
+        snap = h.snapshot()  # inside the lock: an older one would drop a new worker
+        crew.reconcile(crews, snap)
+        yield crews, snap
+
+
+def _head_crew(h: Herdr, report: Report) -> None:
+    """Record this session as the head of a crew. Again for one it already
+    heads changes nothing, unless its run ended: that starts the next run."""
+    try:
+        with _changing_crews(h) as (crews, snap):
+            me = h.own_pane()
+            mine = crew.headed_by(crews, me)
+            if mine is None:
+                mine = crew.new_crew(crew.Seat(me.id))
+                crews.append(mine)
+                if mine.head:
+                    mine.head.follow(me, snap)
+            elif mine.ended:
+                mine.ended, mine.goal = False, ""
+    except (CrewError, HerdrError) as e:
+        report(f"FAILED to record this session's crew — {e}", error=True)
+
+
+def _record(
+    h: Herdr,
+    report: Report,
+    *,
+    pane: str = "",
+    space: str = "",
+    issue: int | None = None,
+    pr: int | None = None,
+) -> bool:
+    """When this session heads a crew, record in it the agent it just opened
+    in `pane`, or the workspace `space` it created. Returns whether it did.
+    A record that can't be read or written is reported, and never raised: the
+    agent matters more than its place in the list."""
+    if not in_pane():
+        return False
+    try:
+        # A look without the lock first: most callers head no crew.
+        crews = crew.load(h.socket())
+        if not crews or not crew.headed_by(crews, h.own_pane()):
+            return False
+        with _changing_crews(h) as (crews, snap):
+            mine = crew.headed_by(crews, h.own_pane())
+            if mine is None:
+                return False
+            if space and (ws := snap.workspace(space)):
+                mine.spaces.append(crew.Space(ws.id, ws.label))
+            if p := next((p for p in snap.panes if pane and p.id == pane), None):
+                worker = crew.Worker(p.id, issue=issue, pr=pr)
+                worker.follow(p, snap)
+                mine.workers.append(worker)
+                mine.ended = False
+        return True
+    except (CrewError, HerdrError) as e:
+        report(f"  FAILED to record {pane or space} in this session's crew — {e}", error=True)
+        return False
+
+
+def _record_tab(
+    h: Herdr, report: Report, res: TabResult, issue: int | None, pr: int | None
+) -> None:
+    """Record the agent tab `res` when this command added it (DEC-40)."""
+    if res.action != "added" or not res.agent:
+        return
+    if not _record(h, report, pane=res.pane, issue=issue, pr=pr) and (issue or pr):
+        report(f"  issue and pull request not recorded for {res.label}: it is in no crew")
 
 
 # --- building blocks ----------------------------------------------------------
@@ -565,6 +667,8 @@ def up(
     focus: bool = True,
     timeout_ms: int | None = None,
     prompt: str | None = None,
+    issue: int | None = None,
+    pr: int | None = None,
     report: Report = _quiet,
 ) -> UpResult:
     """Build a project workspace, or focus an existing one.
@@ -576,6 +680,9 @@ def up(
 
     `prompt` goes to each agent tab built, once its agent is ready (DEC-34);
     a workspace only focused gets nothing (DEC-19).
+
+    Run by an orchestrator, the workspace and the agents built are recorded in
+    its crew, each with `issue` and `pr` (DEC-40).
     """
     prompt = check_prompt(prompt)
     expanded = expand_user(path)
@@ -620,6 +727,7 @@ def up(
 
     ws, tab1, pane1 = h.create_workspace(cwd, label)
     report(f"workspace {ws} '{label}' -> {cwd}")
+    _record(h, report, space=ws)
     res = UpResult(ws, label, cwd, "created")
     if cfg.utility.enabled:
         _, error = build_utility_tab(h, cfg, tab1, pane1, cwd, label, report)
@@ -633,6 +741,7 @@ def up(
                 h, cfg, ws, cwd, s, timeout_ms=timeout_ms, prompt=prompt, report=report, snap=snap
             )
         )
+        _record_tab(h, report, res.tabs[-1], issue, pr)  # before its prompt: it may report at once
         snap = h.snapshot()
     if prompt is not None:
         prompt_tabs(h, res.tabs, prompt, report)
@@ -660,11 +769,14 @@ def tab(
     focus: bool = True,
     timeout_ms: int | None = None,
     prompt: str | None = None,
+    issue: int | None = None,
+    pr: int | None = None,
     report: Report = _quiet,
 ) -> list[TabResult]:
     """Open agent tab(s) in ws (default: the workspace this runs in).
     `prompt` goes to each tab added, once its agent is ready (DEC-34); a tab
-    only focused gets nothing."""
+    only focused gets nothing. Run by an orchestrator, each tab added is
+    recorded in its crew, with `issue` and `pr` (DEC-40)."""
     prompt = check_prompt(prompt)
     ws = ws or self_workspace()
     if not ws:
@@ -701,6 +813,7 @@ def tab(
                 snap=snap,
             )
         )
+        _record_tab(h, report, out[-1], issue, pr)  # before its prompt: it may report at once
         snap = h.snapshot()
     if prompt is not None:
         prompt_tabs(h, out, prompt, report)

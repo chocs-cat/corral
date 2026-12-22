@@ -131,10 +131,26 @@ When the prompt is the orchestrator command in the agent's own form
 for codex), the new tab's `label` is `orchestrator_tab` and its agent is named
 like `claude-orch-opus-high`. Start one only when the user asks.
 
-`corral name-orchestrator --json` gives the tab it runs in that name. It takes
+`corral name-orchestrator --json` makes the session it runs in an orchestrator,
+the head of a *crew*, and gives its tab that name. It takes
 no target; the orchestrator skill runs it, you don't need to. The result is
 `{action, label, tab, error}`, `action` `renamed`, `off` (`orchestrator_tab`
 is empty) or `failed` (exit `1`); outside a herdr pane it exits `2`.
+
+## An orchestrator's crew
+
+corral records every agent an orchestrator opens with `corral tab` or `corral
+up` as a worker of its crew, in any project, prompted or not, and each
+workspace it creates. A tab only focused, a failed start and a dry run record
+nothing, and neither does any other session. `--issue N` and `--pr N` on both
+commands say what each agent opened works on:
+
+```sh
+corral tab opus/high --new -w w5 --issue 149 --prompt "Fix issue 149" --json
+```
+
+When a record can't be written, stderr says so and the agent opens all the
+same, with the same result and exit code.
 
 ## Stopping agents, closing workspaces
 

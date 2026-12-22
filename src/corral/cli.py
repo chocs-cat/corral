@@ -4,7 +4,7 @@
     corral --fresh [-y] [-n]    start over with one Control Center workspace
     corral up [DIR] ...         build / focus a project workspace
     corral tab SPEC... ...      open agent tab(s)
-    corral name-orchestrator    give this session's own tab the orchestrator name
+    corral name-orchestrator    make this session an orchestrator, and name its tab
     corral stop TARGET... ...   stop agents
     corral close WS... ...      close whole workspaces
     corral reveal [TARGET]      open a folder in the file manager
@@ -90,6 +90,9 @@ def cmd_up(ctx: Ctx) -> int:
     if a.prompt is not None and a.no_agent:
         raise ConfigError("--prompt needs an agent tab to prompt; drop --no-agent")
     ops.check_prompt(a.prompt)  # a usage error even with herdr down
+    if a.no_agent and (a.issue or a.pr):
+        raise ConfigError("--issue and --pr need an agent tab; drop --no-agent")
+    issue, pr = ops.parse_number(a.issue, "--issue"), ops.parse_number(a.pr, "--pr")
     ctx.need_herdr()
     res = ops.up(
         ctx.herdr,
@@ -103,6 +106,8 @@ def cmd_up(ctx: Ctx) -> int:
         focus=not a.no_focus,
         timeout_ms=a.timeout,
         prompt=a.prompt,
+        issue=issue,
+        pr=pr,
         report=ctx.report,
     )
     ctx.emit(res)
@@ -112,6 +117,7 @@ def cmd_up(ctx: Ctx) -> int:
 def cmd_tab(ctx: Ctx) -> int:
     a = ctx.args
     ops.check_prompt(a.prompt)
+    issue, pr = ops.parse_number(a.issue, "--issue"), ops.parse_number(a.pr, "--pr")
     ctx.need_herdr()
     res = ops.tab(
         ctx.herdr,
@@ -123,6 +129,8 @@ def cmd_tab(ctx: Ctx) -> int:
         focus=not a.no_focus,
         timeout_ms=a.timeout,
         prompt=a.prompt,
+        issue=issue,
+        pr=pr,
         report=ctx.report,
     )
     ctx.emit(res)
@@ -656,6 +664,11 @@ def cmd_fresh(ctx: Ctx) -> int:
 # --- parser -----------------------------------------------------------------
 
 
+def _number_options(p: argparse.ArgumentParser, help_: str) -> None:
+    p.add_argument("--issue", metavar="N", help=f"the issue {help_}")
+    p.add_argument("--pr", metavar="N", help=f"the pull request {help_}")
+
+
 def _common_options(*, top: bool) -> argparse.ArgumentParser:
     """--root/--config/--json, accepted before or after the subcommand.
 
@@ -739,6 +752,7 @@ def build_parser() -> argparse.ArgumentParser:
         "trust prompt or not ready in time is not prompted, exit 1); text starting "
         "with '-' goes as --prompt=TEXT",
     )
+    _number_options(up, "each agent opened works on, for this orchestrator's crew (corral crew)")
     up.set_defaults(func=cmd_up)
 
     tab = sub.add_parser(
@@ -764,16 +778,18 @@ def build_parser() -> argparse.ArgumentParser:
         "trust prompt or not ready in time is not prompted, exit 1); text starting "
         "with '-' goes as --prompt=TEXT",
     )
+    _number_options(tab, "each agent opened works on, for this orchestrator's crew (corral crew)")
     tab.set_defaults(func=cmd_tab)
 
     no = sub.add_parser(
         "name-orchestrator",
         parents=[common],
-        help="give this session's own tab the orchestrator name",
+        help="make this session an orchestrator, and name its tab",
         description="Rename the herdr tab this command runs in to the config's "
-        "`orchestrator_tab`; the orchestrator skill runs it when it starts. It takes no "
-        "target and never renames another tab. When `orchestrator_tab` is empty it "
-        "changes nothing.",
+        "`orchestrator_tab`, and make its session the head of a crew: corral then "
+        "records the agents it opens. The orchestrator skill runs it when it starts. "
+        "It takes no target and never renames another tab. When `orchestrator_tab` is "
+        "empty the tab keeps its name.",
     )
     no.set_defaults(func=cmd_name_orchestrator)
 

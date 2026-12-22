@@ -141,6 +141,9 @@ def _no_self_ws(monkeypatch):
     monkeypatch.delenv("HERDR_WORKSPACE_ID", raising=False)
     monkeypatch.delenv("HERDR_ENV", raising=False)
     monkeypatch.delenv("HERDR_PANE_ID", raising=False)
+    # Which herdr session the crew records are for.
+    monkeypatch.delenv("HERDR_SOCKET_PATH", raising=False)
+    monkeypatch.delenv("HERDR_SESSION", raising=False)
 
 
 @pytest.fixture(autouse=True)
