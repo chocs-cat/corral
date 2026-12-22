@@ -13,9 +13,11 @@ jobs:
     name: changes
     runs-on: ubuntu-latest
     permissions:
-      pull-requests: read
+      actions: read # already_passed.py: runs, their jobs and logs
+      contents: read # the checkout, and commits
+      pull-requests: read # the filter: a pull request's files
     outputs:
-      code: ${{ steps.filter.outputs.code }}
+      code: ${{ steps.passed.outputs.code || steps.filter.outputs.code }}
     steps:
       - id: filter
         env:
@@ -38,6 +40,22 @@ jobs:
           else
             echo code=false >> "$GITHUB_OUTPUT"
           fi
+      # On master, skip the checks when they all passed on the same files in
+      # the pull request's run (DEC-39). Any doubt or failure here leaves the
+      # filter's `true`, and so does re-running the workflow by hand.
+      - if: github.event_name == 'push' && github.run_attempt == 1
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - id: passed
+        if: github.event_name == 'push' && github.run_attempt == 1
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/already_passed.py "$GITHUB_REPOSITORY" "$GITHUB_SHA"
 
   lint:
     name: lint (ruff, ty)
@@ -107,8 +125,8 @@ jobs:
   ok:
     # The one check branch protection requires, so the matrix can change
     # without editing the protection rule. On a pull request `changes` found
-    # docs-only the checks are skipped, and only then does a skip count as
-    # passing.
+    # docs-only, or on a push whose files passed already, the checks are
+    # skipped, and only then does a skip count as passing.
     name: CI passed
     if: always()
     needs: [changes, lint, test, package]
