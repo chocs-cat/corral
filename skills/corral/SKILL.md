@@ -152,6 +152,46 @@ corral tab opus/high --new -w w5 --issue 149 --prompt "Fix issue 149" --json
 When a record can't be written, stderr says so and the agent opens all the
 same, with the same result and exit code.
 
+```sh
+corral crew --json                                    # every crew, from anywhere
+corral crew goal "Release 0.18" --json                # the run's goal
+corral crew add w5:p3 --json                          # an agent opened before it headed a crew
+corral crew report w5:p3 --issue 149 --pr 168 --json  # what a worker is on
+corral crew report w5:p3 --needs-you "Shall I push?" --json   # a question for the user
+corral crew report --pr 168 --json                    # a worker, on itself
+corral crew end --json                                # the run is over
+```
+
+Bare `crew` gives `{crews, error}`, each crew `{id, mine, goal, ended,
+orchestrator, workspaces, workers}`. `mine` marks the crew of the session you
+run it in. `orchestrator` is `{pane, agent, label, workspace, workspace_label,
+project, status}`, or null once its pane is gone. A worker has the same keys and
+`{issue, pr, question, finished, open, added, heads}`: `issue` and `pr` are
+numbers or null, `question` is what it left for the user, `finished` says its
+result is recorded, and `open` is false for a finished one whose tab has closed.
+`added` marks one put in with `add`, and `heads` is the id of the crew a worker
+heads itself. `status` is as in `ls`, or `closed`.
+
+The other commands change only the crew of the session that runs them, by its
+pane, so run them from the orchestrator's own session. The one exception is
+`report`: any worker may run it on itself, with no pane id, and it goes to the
+crew of whoever opened it. A pane that isn't in the crew is refused, nothing
+changes and the exit code is `1`; outside a herdr pane they exit `2`. Their
+result is `{action, pane, left, error}`: `action` is `set`, `added`,
+`reported`, `ended`, `refused` or `failed`, and `left` lists the panes still
+open at `end`.
+
+- `add` takes the pane id of a running agent that is in no crew. Use it only
+  for one this session opened itself. corral never closes it.
+- `report` changes only the values given, and an empty one clears it. Numbers
+  are `149` or `#149`.
+- A question clears by itself once its worker starts working again. One a
+  worker reports on itself stays through the end of that turn. If it was
+  settled some other way, clear it with `--needs-you ""`.
+- After `end`, workers whose tabs are open stay listed until they close.
+  Opening another agent before then resumes the run. After that, or for a new
+  goal, `corral name-orchestrator` starts the next one.
+
 ## Stopping agents, closing workspaces
 
 ```sh

@@ -115,6 +115,7 @@ corral tab opus/high                    # an agent tab in the workspace you're i
 corral tab sonnet --new                 # another one: Sonnet•medium-2
 corral tab opus/high --prompt "fix the failing tests"   # and give its agent a first task
 corral name-orchestrator                # make this session an orchestrator; name its tab 💎
+corral crew                             # orchestrators, their agents and what each is on
 corral stop "Opus•high"                 # by tab label, agent name or pane id
 corral close courses --dry-run          # what closing would take with it
 corral reveal shop/api                  # open its folder in Finder (xdg-open on Linux)
@@ -158,6 +159,25 @@ agents work on. The records are kept apart for each herdr session, in
 agent whose pane moves or whose herdr server restarts. Agents you open yourself
 are in no crew. A record that can't be written is reported, and the agent opens
 all the same.
+
+`corral crew`, from anywhere, lists each crew: the run's goal, and each agent's
+issue, pull request and status, the question it left for you, and whether its
+result is recorded. The orchestrator keeps it up to date from its own pane, and
+only for its own crew:
+
+```sh
+corral crew goal "Release 0.18"         # what the run is for
+corral crew add w5:p3                   # an agent it opened before it headed a crew
+corral crew report w5:p3 --issue 149 --pr 168
+corral crew report w5:p3 --needs-you "Shall I push?"   # a question for you
+corral crew end                         # the run is over
+```
+
+An agent in the crew can `report` on itself, without a pane id. An empty value
+(`--needs-you ""`) clears one; a question also clears once its agent works
+again. After `end`, a crew is forgotten when its last tab closes. If the
+orchestrator's own tab closes first, its agents stay a crew without an
+orchestrator.
 
 ### Starting fresh
 

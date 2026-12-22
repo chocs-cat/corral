@@ -8,9 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from corral import config, harnesses, ops, plugin
+from corral import cli, config, harnesses, ops, plugin
 from corral.config import Config, Utility
 from corral.tui import settings
+from tests.crew_helpers import session, sit_in
 from tests.fake_herdr import FakeHerdr
 
 
@@ -48,6 +49,28 @@ def root(tmp_path: Path) -> Path:
 def cfg(root: Path) -> Config:
     # Utility commands that certainly exist, so tests don't depend on yazi.
     return Config(root=root, utility=Utility.shorthand(top="true", bottom_right="true"))
+
+
+@pytest.fixture
+def run(monkeypatch, herdr, root, tmp_path):
+    """The CLI, against the fake herdr and the scratch root."""
+    monkeypatch.setattr(cli, "Herdr", lambda: herdr)
+    monkeypatch.setenv("CORRAL_CONFIG", str(tmp_path / "none.toml"))
+    monkeypatch.setenv("CORRAL_ROOT", str(root))
+
+    def _run(*argv):
+        return cli.main(list(argv))
+
+    return _run
+
+
+@pytest.fixture
+def boss(herdr, cfg, root, monkeypatch) -> str:
+    """The pane of an orchestrator, which this process runs in."""
+    pane = session(herdr, root)
+    sit_in(monkeypatch, herdr, pane)
+    ops.name_orchestrator(herdr, cfg)
+    return pane
 
 
 @pytest.fixture(autouse=True)

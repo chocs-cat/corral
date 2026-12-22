@@ -18,14 +18,14 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 from corral import config, crew, labels, tools
 from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
 from corral.crew import Crew, CrewError
-from corral.herdr import Agent, Herdr, HerdrError, Snapshot, Workspace
+from corral.herdr import Agent, Herdr, HerdrError, Pane, Snapshot, Workspace
 from corral.projects import Tree, agent_tabs, find_workspace, label_for, match_workspaces, scan
 
 Report = Callable[..., None]  # report(line, error=False)
@@ -91,6 +91,57 @@ class NameResult:
     label: str = ""
     tab: str = ""
     error: str = ""
+
+
+@dataclass
+class SeatView:
+    """A crew member's pane, as herdr shows it now or was last seen."""
+
+    pane: str
+    agent: str
+    label: str  # the tab's
+    workspace: str
+    workspace_label: str
+    project: str  # the workspace's, as `ls` pairs them; "" for none
+    status: str  # herdr's agent status, "exited", or "closed" with its pane
+
+
+@dataclass
+class WorkerView(SeatView):
+    issue: int | None
+    pr: int | None
+    question: str  # left for the user
+    finished: bool  # its result is recorded
+    open: bool  # False: finished, and its tab is closed
+    added: bool  # by `crew add`: corral didn't open it
+    heads: str  # the id of the crew it heads itself, or ""
+
+
+@dataclass
+class CrewView:
+    """One orchestrator's crew (DEC-40)."""
+
+    id: str
+    mine: bool  # this process runs in its orchestrator's pane
+    goal: str
+    ended: bool
+    orchestrator: SeatView | None  # None: it is gone
+    workspaces: list[crew.Space]  # the ones it created
+    workers: list[WorkerView]
+
+
+@dataclass
+class CrewResult:
+    """A change to a crew."""
+
+    action: str  # set | added | reported | ended | refused | failed
+    pane: str = ""  # the worker's
+    left: list[str] = field(default_factory=list)  # end: the panes still open
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return not self.error
 
 
 @dataclass
@@ -443,6 +494,203 @@ def _record_tab(
         return
     if not _record(h, report, pane=res.pane, issue=issue, pr=pr) and (issue or pr):
         report(f"  issue and pull request not recorded for {res.label}: it is in no crew")
+
+
+def crews(h: Herdr, cfg: Config) -> list[CrewView]:
+    """This herdr session's crews, brought up to herdr as it is now. Raises
+    CrewError when the records can't be read or written."""
+    if not crew.load(h.socket()):
+        return []  # a look alone creates no file
+    with _changing_crews(h) as (found, snap):
+        pass
+    me = ""
+    if in_pane():
+        with suppress(HerdrError):  # its pane is gone, so no crew is its own
+            me = h.own_pane().id
+    tree = scan(cfg)
+    project = {w.id: rel for rel, w in match_workspaces(tree, snap).items()}
+    heads = {c.head.pane: c.id for c in found if c.head}
+
+    def seat(s: crew.Seat, open_: bool = True) -> dict:
+        agent = snap.agent_in(s.pane) if open_ else None
+        closed_in = s.workspace_label if s.workspace_label in tree.nodes else ""
+        return {
+            "pane": s.pane,
+            "agent": s.agent,
+            "label": s.label,
+            "workspace": s.workspace,
+            "workspace_label": s.workspace_label,
+            "project": project.get(s.workspace, "") if open_ else closed_in,
+            "status": agent.status if agent else ("exited" if open_ else "closed"),
+        }
+
+    def worker(w: crew.Worker) -> WorkerView:
+        return WorkerView(
+            **seat(w, w.open),
+            issue=w.issue,
+            pr=w.pr,
+            question=w.question,
+            finished=w.finished,
+            open=w.open,
+            added=w.added,
+            heads=heads.get(w.pane, "") if w.open else "",
+        )
+
+    return [
+        CrewView(
+            id=c.id,
+            mine=bool(me) and c.head is not None and c.head.pane == me,
+            goal=c.goal,
+            ended=c.ended,
+            orchestrator=SeatView(**seat(c.head)) if c.head else None,
+            workspaces=c.spaces,
+            workers=[worker(w) for w in c.workers],
+        )
+        for c in found
+    ]
+
+
+class _Refused(Exception):
+    """A crew change its caller may not make, or that can't be made now."""
+
+
+def need_pane() -> None:
+    if not in_pane():
+        raise ConfigError("not running inside a herdr pane; only a crew's own sessions change it")
+
+
+def _one_line(text: str) -> str:
+    """Reported text on one line, without control characters."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
+
+
+def _own_crew(found: list[Crew], me: Pane) -> Crew:
+    """The crew session `me` heads: only its own orchestrator changes a crew."""
+    mine = crew.headed_by(found, me)
+    if mine is None:
+        raise _Refused("this session heads no crew; `corral name-orchestrator` starts one")
+    return mine
+
+
+def _own_worker(found: list[Crew], me: Pane, pane: str) -> crew.Worker:
+    worker = _own_crew(found, me).worker(pane)
+    if worker is None:
+        raise _Refused(f"{pane} is not in this session's crew")
+    return worker
+
+
+def _change_crew(
+    h: Herdr, change: Callable[[list[Crew], Snapshot, Pane], CrewResult], report: Report
+) -> CrewResult:
+    """Run `change` on the records, for the session in this pane. A refusal
+    or a record that can't be saved is the result's error, and then nothing
+    changed."""
+    need_pane()
+    try:
+        with _changing_crews(h) as (found, snap):
+            return change(found, snap, h.own_pane())
+    except (_Refused, CrewError) as e:
+        action = "refused" if isinstance(e, _Refused) else "failed"
+        report(f"{action.upper()} — {e}", error=True)
+        return CrewResult(action, error=str(e))
+
+
+def crew_goal(h: Herdr, text: str, *, report: Report = _quiet) -> CrewResult:
+    """Set the goal of the crew this session heads; "" clears it."""
+
+    def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
+        _own_crew(found, me).goal = _one_line(text)
+        return CrewResult("set")
+
+    res = _change_crew(h, change, report)
+    if res.ok:
+        report("goal set" if _one_line(text) else "goal cleared")
+    return res
+
+
+def crew_add(h: Herdr, pane: str, *, report: Report = _quiet) -> CrewResult:
+    """Put an agent this session opened before it headed a crew in its crew.
+    corral didn't see it opened, so it never closes it."""
+
+    def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
+        mine = _own_crew(found, me)
+        if pane == me.id:
+            raise _Refused(f"{pane} is this session's own pane")
+        p = next((p for p in snap.panes if p.id == pane), None)
+        if p is None or snap.agent_in(pane) is None:
+            raise _Refused(f"{pane}: no agent runs in a pane with that id")
+        heads = [c.head.pane for c in found if c.head]
+        if pane in heads or any(w.open and w.pane == pane for c in found for w in c.workers):
+            raise _Refused(f"{pane} is in a crew already")
+        worker = crew.Worker(pane, added=True)
+        worker.follow(p, snap)
+        mine.workers.append(worker)
+        mine.ended = False
+        return CrewResult("added", pane)
+
+    res = _change_crew(h, change, report)
+    if res.ok:
+        report(f"added {pane} to the crew")
+    return res
+
+
+def crew_report(
+    h: Herdr,
+    pane: str | None = None,
+    *,
+    issue: str | None = None,
+    pr: str | None = None,
+    needs_you: str | None = None,
+    report: Report = _quiet,
+) -> CrewResult:
+    """Record what a worker is on, or what it needs the user to answer: this
+    session itself by default, in the crew of whoever opened it, or a worker
+    of the crew it heads. None leaves a value as it is and "" clears it."""
+    if issue is None and pr is None and needs_you is None:
+        raise ConfigError("nothing to report: give --issue, --pr or --needs-you")
+    numbers = {"issue": parse_number(issue, "--issue"), "pr": parse_number(pr, "--pr")}
+
+    def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
+        itself = pane in (None, me.id, os.environ.get("HERDR_PANE_ID"))
+        if itself:
+            worker = next((w for c in found for w in c.workers if w.open and w.pane == me.id), None)
+            if worker is None:
+                raise _Refused("this session is in no crew; an orchestrator names a worker's pane")
+        else:
+            worker = _own_worker(found, me, pane or "")
+        if issue is not None:
+            worker.issue = numbers["issue"]
+        if pr is not None:
+            worker.pr = numbers["pr"]
+        if needs_you is not None:
+            question = _one_line(needs_you)
+            if question and not worker.open:
+                raise _Refused(f"{worker.pane} is finished and closed; it can't be waiting")
+            agent = snap.agent_in(worker.pane)
+            # A worker asks in the middle of its turn, whatever herdr shows.
+            mid_turn = itself or (agent is not None and agent.status == "working")
+            worker.ask(question, agent, mid_turn=mid_turn)
+        return CrewResult("reported", worker.pane)
+
+    res = _change_crew(h, change, report)
+    if res.ok:
+        report(f"reported for {res.pane}")
+    return res
+
+
+def crew_end(h: Herdr, *, report: Report = _quiet) -> CrewResult:
+    """Say the run is over. Workers still open stay listed until their tabs
+    close; with none, the crew is forgotten."""
+
+    def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
+        mine = _own_crew(found, me)
+        mine.ended = True
+        return CrewResult("ended", left=[w.pane for w in mine.workers if w.open])
+
+    res = _change_crew(h, change, report)
+    if res.ok:
+        report("run ended" + (f"; still open: {', '.join(res.left)}" if res.left else ""))
+    return res
 
 
 # --- building blocks ----------------------------------------------------------

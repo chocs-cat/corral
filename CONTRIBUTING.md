@@ -22,7 +22,7 @@ The code is laid out in layers, each depending only on the ones above it:
 | `harnesses.py` | the agent CLIs (Claude Code, Codex): versions, install method, upgrading them |
 | `plugin.py` | corral's agent plugin in each harness, read through the harness's own plugin commands; what the TUI's and CLI's automatic offer does, and the cache of the CLI's last look |
 | `crew.py` | the records of each orchestrator's crew (DEC-40): the locked state file, and following herdr's panes through moves and restarts |
-| `ops.py` | the operations: `up`, `tab`, `add_agent`, `stop`, `close`, `reveal`, `fresh`, `close_others`, `favorite`, `move_favorite` |
+| `ops.py` | the operations: `up`, `tab`, `add_agent`, `stop`, `close`, `reveal`, `fresh`, `close_others`, `favorite`, `move_favorite`, and an orchestrator's crew: `crews`, `crew_goal`, `crew_add`, `crew_report`, `crew_end` |
 | `cli.py` | argparse front end, human and `--json` output |
 | `tui/app.py` | the Textual app; calls `ops` in worker threads |
 | `tui/dialogs.py` | modal dialogs: agent picker, favorite command picker, stop picker, confirm; and what every dialog is built from: the base of those that ask a question, clickable key hints, a scrolling body, the editors' foot |

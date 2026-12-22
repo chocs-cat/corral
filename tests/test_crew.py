@@ -8,28 +8,7 @@ import pytest
 from corral import crew, ops
 from corral.crew import CrewError
 from corral.herdr import HerdrError
-
-
-@pytest.fixture
-def boss(herdr, cfg, root, monkeypatch) -> str:
-    """The pane of an orchestrator, which this process runs in."""
-    pane = session(herdr, root)
-    sit_in(monkeypatch, herdr, pane)
-    ops.name_orchestrator(herdr, cfg)
-    return pane
-
-
-def session(herdr, root) -> str:
-    """An agent's pane in a workspace of its own."""
-    _, _, pane = herdr.create_workspace(str(root / "courses"), "courses")
-    herdr.agent_start(f"agent-{pane}".replace(":", "-"), "claude", pane, 0, [])
-    return pane
-
-
-def sit_in(monkeypatch, herdr, pane: str) -> None:
-    """Run what follows in `pane`, as an agent there does."""
-    monkeypatch.setenv("HERDR_PANE_ID", pane)
-    monkeypatch.setenv("HERDR_WORKSPACE_ID", herdr.panes[pane]["ws"])
+from tests.crew_helpers import hire, session, sit_in
 
 
 def look(herdr) -> list[crew.Crew]:
@@ -37,12 +16,6 @@ def look(herdr) -> list[crew.Crew]:
     with ops._changing_crews(herdr):
         pass
     return crew.load(herdr.socket())
-
-
-def hire(herdr, cfg, root, project="shop", **kw) -> str:
-    """A worker the current session opens in a project; its pane."""
-    res = ops.up(herdr, cfg, root / project, agents=["sonnet"], new=True, **kw)
-    return res.tabs[-1].pane
 
 
 # --- what is recorded ------------------------------------------------------------

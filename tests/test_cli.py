@@ -9,18 +9,6 @@ from corral import cli
 from tests.fake_herdr import fail
 
 
-@pytest.fixture
-def run(monkeypatch, herdr, root, tmp_path):
-    monkeypatch.setattr(cli, "Herdr", lambda: herdr)
-    monkeypatch.setenv("CORRAL_CONFIG", str(tmp_path / "none.toml"))
-    monkeypatch.setenv("CORRAL_ROOT", str(root))
-
-    def _run(*argv):
-        return cli.main(list(argv))
-
-    return _run
-
-
 def test_up_json(run, root, capsys):
     assert run("up", str(root / "courses"), "--json", "--no-focus") == 0
     out = json.loads(capsys.readouterr().out)
