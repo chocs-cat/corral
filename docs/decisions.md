@@ -764,3 +764,21 @@ most Homebrew users are, so a failure only macOS has is found by whoever
 installs it there. The formula has no platform-specific part, and the tests
 run on macOS locally before each push, from the source tree rather than from
 Homebrew.
+
+## DEC-39: CI doesn't repeat on master what passed on the pull request (2026-12)
+
+A pull request has to be up to date to merge, so the squash commit on
+`master` usually holds exactly the files its last CI run tested, and testing
+them again only spent runner time. CI on `master` now skips lint, the tests and
+the packaging check when the pushed git tree is the one that a pull request run
+in this repository tested with every job passing. The alternatives were to
+keep repeating it, or to stop running CI on `master` at all, which would miss
+a merge that combines changes nobody tested together.
+
+- **Any doubt runs everything:** a failed lookup, no match, another tree, a
+  run from a fork, or a run that skipped jobs. So a docs-only pull request,
+  whose run skips the checks, gets a full run on `master`.
+- **The tree is the one tested,** GitHub's merge of the branch into `master`
+  at the time, not the branch's own.
+- **CI passed still reports on `master`,** and pull request runs are as before.
+  (#195)

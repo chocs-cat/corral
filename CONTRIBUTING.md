@@ -52,7 +52,10 @@ only once the **CI passed** check is green. That check needs lint (ruff and
 ty), the tests on Linux with Python 3.11 and 3.15 (the oldest and newest
 supported), and a packaging check that installs the built wheel and sdist and runs `corral`; a PR that
 only changes paths nothing there reads (`docs/`, agent instructions, this
-file; `SKIP` in `ci.yml` lists them) skips them, and the check passes. PR titles
+file; `SKIP` in `ci.yml` lists them) skips them, and the check passes. After the
+merge, CI on `master` skips them too when they all passed in the PR's own run on
+exactly the same files (`scripts/already_passed.py`, DEC-39); a merged docs-only
+PR gets the full run there. Re-running that workflow by hand runs everything. PR titles
 must be Conventional Commits. Dependabot opens grouped update PRs weekly
 (`ci(deps)`, `build(deps)`), which don't trigger a release on their own.
 
