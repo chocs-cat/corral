@@ -94,6 +94,10 @@ class StopResult:
     action: str = ""  # stopped | would-stop | failed
     error: str = ""
 
+    @property
+    def ok(self) -> bool:
+        return self.action != "failed"
+
 
 @dataclass
 class CloseResult:
@@ -104,6 +108,10 @@ class CloseResult:
     agents: list[str] = field(default_factory=list)
     action: str = ""  # closed | would-close | refused | failed
     error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.action in ("closed", "would-close")
 
 
 @dataclass

@@ -13,7 +13,7 @@ from textual.widgets._header import HeaderTitle
 from corral import cli, config, ops
 from corral.tui.app import AgentPicker, CommandPicker, Confirm, CorralApp, FixedHeader, ProjectTable
 from corral.tui.keys import GROUPS, KeysBar, KeysPanel
-from tests.fake_herdr import FakeHerdr
+from tests.fake_herdr import FakeHerdr, fail
 from tests.tui_helpers import settle, wait_for
 
 B = "•"
@@ -193,6 +193,46 @@ async def test_a_command_not_delivered_is_reported_and_the_tab_stays(
     assert "trust" in notes[-1][0]
     assert herdr.prompts == []
     assert "💎" in [t["label"] for t in herdr.tabs.values()]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("op", ["up", "stop", "close"])
+async def test_the_log_ends_in_failed_when_part_of_an_operation_failed(
+    herdr, cfg, monkeypatch, op, fails
+):
+    ws = ""
+    if op != "up":
+        ws = ops.up(herdr, cfg, cfg.root / "courses", agents=["sonnet", "opus/high"]).workspace
+    if fails and op == "up":
+        herdr.fail_start.add("claude")
+    elif fails:
+        name = {"stop": "close_pane", "close": "close_workspace"}[op]
+        real, stuck = getattr(herdr, name), []
+
+        def close(target):
+            if not stuck:  # only the first one won't go
+                stuck.append(target)
+                raise fail("internal", "won't close")
+            real(target)
+
+        monkeypatch.setattr(herdr, name, close)
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        if op == "up":
+            await pilot.press("o")
+        elif op == "stop":
+            app.run_op("courses", "stop", ops.stop, cfg, list(herdr.agents), ws=ws)
+        else:
+            await pilot.press("x")
+            await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+            await pilot.press("y")
+        await settle(pilot, app)
+        last = app.query_one("#log", RichLog).lines[-1].text.strip()
+    assert last == ("failed" if fails else "done")
+    if op == "stop":
+        assert len(herdr.agents) == (1 if fails else 0)  # the other one still went
 
 
 async def test_close_asks_first(herdr, cfg):
