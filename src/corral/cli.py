@@ -150,7 +150,7 @@ def cmd_stop(ctx: Ctx) -> int:
         report=ctx.report,
     )
     ctx.emit(res)
-    return EXIT_OK if all(r.action != "failed" for r in res) else EXIT_FAILED
+    return EXIT_OK if all(r.ok for r in res) else EXIT_FAILED
 
 
 def cmd_close(ctx: Ctx) -> int:
@@ -160,7 +160,7 @@ def cmd_close(ctx: Ctx) -> int:
         ctx.herdr, a.workspace, include_self=a.include_self, dry_run=a.dry_run, report=ctx.report
     )
     ctx.emit(res)
-    return EXIT_OK if all(r.action in ("closed", "would-close") for r in res) else EXIT_FAILED
+    return EXIT_OK if all(r.ok for r in res) else EXIT_FAILED
 
 
 def cmd_reveal(ctx: Ctx) -> int:

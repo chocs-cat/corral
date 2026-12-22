@@ -784,16 +784,17 @@ class CorralApp(App):
 
     @work(group="ops")
     async def run_op(self, rel: str, title: str, fn, *args, **kwargs) -> None:
-        """Run an ops.* function in a thread; stream its report lines."""
+        """Run an ops.* function in a thread; stream its report lines. The log
+        ends in "failed" when it raised or its result says any part failed."""
         self.query_one("#log", RichLog).write(Text(f"$ {title}", style="bold"))
         self.busy.add(rel)
         self.render_table()
         ok = True
         try:
             out = await asyncio.to_thread(fn, self.herdr, *args, report=self._reporter(), **kwargs)
-            if isinstance(out, ops.OthersResult):
-                ok = out.ok
-            elif isinstance(out, ops.TabResult) and out.failed:
+            if not isinstance(out, ops.TabResult):
+                ok = all(r.ok for r in (out if isinstance(out, list) else [out]))
+            elif out.failed:
                 ok = False
                 why = out.prompt_error or out.error
                 title_ = "Command not sent" if out.prompt_error else "Agent not started"
