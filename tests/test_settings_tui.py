@@ -773,6 +773,36 @@ async def test_closing_the_screen_while_harnesses_are_checked(app, monkeypatch):
         assert not isinstance(app.screen, SettingsScreen)
 
 
+async def test_upgrade_all_waits_for_the_first_check(app, monkeypatch, harness_calls):
+    """Claude Code is known to be missing, Codex not looked at yet."""
+    release, on_codex = threading.Event(), threading.Event()
+    real = harnesses.status_of
+
+    def status_of(name, *args, **kw):
+        if name == "codex":
+            on_codex.set()
+            release.wait(10)
+        return real(name, *args, **kw)
+
+    monkeypatch.setattr(harnesses, "status_of", status_of)
+    notes = []
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, app)
+        monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(message))
+        try:
+            await pilot.press("U")
+            await wait_for(pilot, on_codex.is_set)
+            await pilot.press("a")
+            await wait_for(pilot, lambda: bool(notes))
+        finally:
+            release.set()
+        assert "still checking" in notes[0]
+        await settle(pilot, app)
+        await pilot.press("a")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+    assert harness_calls == []
+
+
 async def test_harnesses_tab_shows_versions_and_saves_the_command(app, cfg_path, harness_calls):
     async with app.run_test(size=(160, 60)) as pilot:
         s = await open_settings(pilot, app)

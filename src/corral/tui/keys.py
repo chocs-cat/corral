@@ -48,22 +48,32 @@ GROUPS: dict[str, tuple[str, ...]] = {
 class KeysBar(Footer):
     """The keys worth showing now. `useful` names the actions that would do
     something, most useful first; the bar takes those that fit its width
-    beside the ones it always shows, and leaves the rest to the panel."""
+    beside the ones it always shows, and leaves the rest to the panel. While
+    `instead` gives any keys, the bar shows those and no others."""
 
     DEFAULT_CSS = """
     KeysBar #keys-gap { width: 1fr; height: 1; }
     KeysBar.-compact FooterKey.-joined, KeysBar.-compact FooterKey.-end { margin-right: 0; }
     """
 
-    def __init__(self, bindings: Iterable[Binding], useful: Callable[[], list[str]]) -> None:
+    def __init__(
+        self,
+        bindings: Iterable[Binding],
+        useful: Callable[[], list[str]],
+        instead: Callable[[], list[Binding]],
+    ) -> None:
         super().__init__(compact=True, show_command_palette=False)
         self.first: dict[str, Binding] = {}
         for b in bindings:
             self.first.setdefault(b.action, b)
         self.useful = useful
+        self.instead = instead
         self.fitted_width = 0
 
     def compose(self) -> ComposeResult:
+        if only := self.instead():
+            yield from (self._key(b, b.description) for b in only)
+            return
         room = self.size.width - sum(self._width(a) for a in LEFT + RIGHT) + 1
         shown = []
         for action in self.useful():

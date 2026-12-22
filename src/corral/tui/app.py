@@ -99,6 +99,15 @@ class ProjectTable(DataTable):
         self.corral.toggle_current()
 
 
+class FilterBox(Input):
+    """The filter: enter or ↓ goes to the list, which shows what it found."""
+
+    BINDINGS = [
+        Binding("enter", "submit", "List", key_display="enter", tooltip="Go to the list"),
+        Binding("down", "submit", "List", show=False),
+    ]
+
+
 class FixedHeader(Header):
     """A Header that stays one line: Textual's grows taller on click."""
 
@@ -162,7 +171,9 @@ class CorralApp(App):
         ),
         Binding("K,shift+up", "move_favorite(-1)", "Move up", tooltip="Move a favorite up"),
         Binding("J,shift+down", "move_favorite(1)", "Move down", tooltip="Move a favorite down"),
-        Binding("slash", "filter", "Filter", tooltip="Filter the list by path"),
+        Binding(
+            "slash", "filter", "Filter", tooltip="Filter the list by path; enter or ↓ goes to it"
+        ),
         Binding("g", "rescan", "Refresh", tooltip="Refresh the projects and their workspaces"),
         Binding(
             "U",
@@ -217,12 +228,12 @@ class CorralApp(App):
     def compose(self) -> ComposeResult:
         yield FixedHeader()
         yield Static(id="error")
-        yield Input(placeholder="filter projects (matches the path)…", id="filter")
+        yield FilterBox(placeholder="filter projects (matches the path)…", id="filter")
         with Horizontal(id="main"):
             yield ProjectTable(id="projects", cursor_type="row", zebra_stripes=True)
             yield Static(id="details")
         yield RichLog(id="log", markup=False, highlight=False, wrap=True, max_lines=2000)
-        yield KeysBar(self.main_keys(), self.useful_actions)
+        yield KeysBar(self.main_keys(), self.useful_actions, self.filter_keys)
 
     def on_mount(self) -> None:
         self.title = f"corral {__version__}"
@@ -315,6 +326,16 @@ class CorralApp(App):
         if p and self.cfg.favorite_commands:  # last: it takes no other key's room
             out.append("add_command")
         return out
+
+    def filter_keys(self) -> list[Binding]:
+        """What the keys bar shows instead while the filter has the focus,
+        where the other keys only type; none when it hasn't."""
+        with contextlib.suppress(NoMatches):  # before the box is mounted
+            box = self.query_one("#filter", FilterBox)
+            if box.screen.focused is box:
+                keys = [*Binding.make_bindings(FilterBox.BINDINGS), *self.main_keys()]
+                return [b for b in keys if b.action == "clear_filter" or b.key == "enter"]
+        return []
 
     def action_keys(self) -> None:
         self.push_screen(KeysPanel(self.main_keys()))
@@ -768,7 +789,11 @@ class CorralApp(App):
 
     @on(Input.Submitted, "#filter")
     def filter_submitted(self) -> None:
-        self.query_one("#projects", DataTable).focus()
+        """Go to the list; an empty filter closes too."""
+        if self.filter_text:
+            self.query_one("#projects", DataTable).focus()
+        else:
+            self.action_clear_filter()
 
     def action_clear_filter(self) -> None:
         box = self.query_one("#filter", Input)
