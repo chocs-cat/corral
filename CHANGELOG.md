@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.17.1](https://github.com/chocs-cat/corral/compare/v0.17.0...v0.17.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* fail cleanly on an unknown ~user in a path ([#185](https://github.com/chocs-cat/corral/issues/185)) ([1a5e285](https://github.com/chocs-cat/corral/commit/1a5e2852798d0d84bcc56bfea32a92d1c8e69f07))
+* **tui:** answer dialogs with the mouse and fit them on 80x24 ([#175](https://github.com/chocs-cat/corral/issues/175)) ([9defcc2](https://github.com/chocs-cat/corral/commit/9defcc27194b731a76ab24f844043114d7039c3f))
+* **tui:** end the log in "failed" when part of an operation failed ([#167](https://github.com/chocs-cat/corral/issues/167)) ([f8f03ef](https://github.com/chocs-cat/corral/commit/f8f03ef6fa61001e1e5952c868d83ebc717a8b9c))
+* **tui:** keep a favorites change on screen when a rescan is running ([#169](https://github.com/chocs-cat/corral/issues/169)) ([35ccb0c](https://github.com/chocs-cat/corral/commit/35ccb0c098c848cee70835ef676ec3296ae9bcd5))
+* **tui:** keep close questions in view, off other dialogs and to the left mouse button ([#189](https://github.com/chocs-cat/corral/issues/189)) ([631013d](https://github.com/chocs-cat/corral/commit/631013d1b49e5a5cb2a1b1d5884b1cb235b50fb7)), refs [#177](https://github.com/chocs-cat/corral/issues/177) [#178](https://github.com/chocs-cat/corral/issues/178)
+* **tui:** keep config file changes made while the settings screen was open ([#180](https://github.com/chocs-cat/corral/issues/180)) ([fbd5582](https://github.com/chocs-cat/corral/commit/fbd5582a7ef158f2b0f766ae9472ad703e50e9d2)), refs [#101](https://github.com/chocs-cat/corral/issues/101)
+* **tui:** make the settings root check follow the edited prune list ([#179](https://github.com/chocs-cat/corral/issues/179)) ([2f747e2](https://github.com/chocs-cat/corral/commit/2f747e29b676c8b56e2ec53ddd239507d3ffecff)), refs [#43](https://github.com/chocs-cat/corral/issues/43)
+* **tui:** make the settings screen's lists, labels and folder picker respond as they look ([#187](https://github.com/chocs-cat/corral/issues/187)) ([0e561b6](https://github.com/chocs-cat/corral/commit/0e561b60e41aa9ec9f7619d8aef7139166ee43dc))
+* **tui:** show the filter's own keys, and don't call harnesses missing before the first check ([#188](https://github.com/chocs-cat/corral/issues/188)) ([e7b0794](https://github.com/chocs-cat/corral/commit/e7b0794916bc57ddfa5173992bd33803140b87da))
+
 ## [0.17.0](https://github.com/chocs-cat/corral/compare/v0.16.0...v0.17.0) (2026-12-22)
 
 
