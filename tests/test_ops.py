@@ -1166,6 +1166,85 @@ def test_a_leading_space_slash_command_is_sent_as_is(herdr, cfg, root, clock):
     assert herdr.prompts == [(res.pane, " /compact")]
 
 
+# --- orchestrator tabs (DEC-36) -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "prompt", "expected"),
+    [
+        ("claude", "/corral:orchestrator", True),
+        ("claude", " /corral:orchestrator", True),
+        ("claude", " /corral:orchestrator unattended ship it", True),
+        ("claude", "\n/corral:orchestrator\nship it", True),
+        ("codex", "$corral:orchestrator ship it", True),
+        ("codex", " $corral:orchestrator", True),
+        ("claude", "$corral:orchestrator", False),  # the other harness's form starts nothing
+        ("codex", " /corral:orchestrator", False),
+        ("gemini", " /corral:orchestrator", False),
+        ("claude", " /corral:orchestrators", False),
+        ("claude", "explain /corral:orchestrator", False),
+        ("claude", "", False),
+        ("claude", None, False),
+    ],
+)
+def test_the_orchestrator_command_in_each_harness(kind, prompt, expected):
+    assert ops.is_orchestrator_prompt(kind, prompt) is expected
+
+
+def test_a_tab_opened_for_the_orchestrator_gets_its_name(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    go = " /corral:orchestrator unattended ship it"
+    [orch] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt=go)
+    assert (orch.label, orch.agent, orch.prompted) == ("💎", "claude-orch-sonnet-medium", True)
+    assert herdr.prompts == [(orch.pane, go)]
+    # It isn't the plain Sonnet•medium tab: asking for that opens one.
+    [plain] = ops.tab(herdr, cfg, ["sonnet"], ws=ws)
+    assert (plain.label, plain.action) == (f"Sonnet{B}medium", "added")
+    assert plain.agent == "claude-sonnet-medium"
+    assert labels_in(herdr, ws)[1:] == ["💎", f"Sonnet{B}medium"]
+
+
+def test_up_names_only_the_tabs_whose_harness_reads_the_command(herdr, cfg, root, clock):
+    agents, go = ["opus/high", "sol/high"], "$corral:orchestrator go"
+    want = ["courses", f"Opus{B}high", "💎"]
+    planned = ops.up(herdr, cfg, root / "courses", agents=agents, prompt=go, dry_run=True)
+    assert [t.label for t in planned.tabs] == want
+    res = ops.up(herdr, cfg, root / "courses", agents=agents, prompt=go)
+    assert [t.label for t in res.tabs] == want
+    assert labels_in(herdr, res.workspace) == want
+
+
+def test_an_empty_orchestrator_tab_leaves_names_alone(herdr, cfg, root, clock, monkeypatch):
+    cfg.orchestrator_tab = ""
+    ws, tab, pane = herdr.create_workspace(str(root / "courses"), "courses")
+    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt=" /corral:orchestrator")
+    assert res.label == f"Sonnet{B}medium"
+    monkeypatch.setenv("HERDR_PANE_ID", pane)
+    assert ops.name_orchestrator(herdr, cfg).action == "off"
+    assert herdr.tabs[tab]["label"] == "1"
+
+
+def test_stop_refuses_a_label_two_orchestrators_share(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    go = " /corral:orchestrator"
+    a, b = ops.tab(herdr, cfg, ["opus/high", "sonnet"], ws=ws, prompt=go)
+    [res] = ops.stop(herdr, cfg, ["💎"], ws=ws)
+    assert (res.action, res.error) == ("failed", f"ambiguous: {a.pane}, {b.pane}")
+    assert set(herdr.agents) == {a.pane, b.pane}
+    [res] = ops.stop(herdr, cfg, [a.pane], ws=ws)
+    assert res.action == "stopped"
+    [res] = ops.stop(herdr, cfg, ["💎"], ws=ws)  # one left: the label is enough
+    assert (res.action, res.pane) == ("stopped", b.pane)
+
+
+def test_stop_all_leaves_an_orchestrator_running(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    [orch] = ops.tab(herdr, cfg, ["opus/high"], ws=ws, prompt=" /corral:orchestrator")
+    [plain] = ops.tab(herdr, cfg, ["opus/high"], ws=ws)
+    assert [r.pane for r in ops.stop(herdr, cfg, [], ws=ws, all_=True)] == [plain.pane]
+    assert set(herdr.agents) == {orch.pane}
+
+
 # --- close the others from Control Center (DEC-35) ------------------------------
 
 

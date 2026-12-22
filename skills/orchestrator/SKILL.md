@@ -13,7 +13,16 @@ watch them, read what they produced, and decide what comes next. Use the
 `corral` skill for the CLI's details; this one says how to run a crew with
 it safely.
 
-Settle the mode (below), ask the user for the goal if they haven't given one,
+First, name this session's tab so the user can find it:
+
+```sh
+corral name-orchestrator --json
+```
+
+It renames only the tab it runs in, to the name the user configured. If it
+fails, say so in one line and carry on; never rename a tab any other way.
+
+Then settle the mode (below), ask the user for the goal if they haven't given one,
 then plan which agents you need: which project each works in, which model and
 effort, and the task each one gets.
 

@@ -4,6 +4,7 @@
     corral --fresh [-y] [-n]    start over with one Control Center workspace
     corral up [DIR] ...         build / focus a project workspace
     corral tab SPEC... ...      open agent tab(s)
+    corral name-orchestrator    give this session's own tab the orchestrator name
     corral stop TARGET... ...   stop agents
     corral close WS... ...      close whole workspaces
     corral reveal [TARGET]      open a folder in the file manager
@@ -126,6 +127,14 @@ def cmd_tab(ctx: Ctx) -> int:
     )
     ctx.emit(res)
     return EXIT_FAILED if any(r.failed for r in res) else EXIT_OK
+
+
+def cmd_name_orchestrator(ctx: Ctx) -> int:
+    if ctx.cfg.orchestrator_tab:  # else there is nothing to do in herdr
+        ctx.need_herdr()
+    res = ops.name_orchestrator(ctx.herdr, ctx.cfg, report=ctx.report)
+    ctx.emit(res)
+    return EXIT_FAILED if res.action == "failed" else EXIT_OK
 
 
 def cmd_stop(ctx: Ctx) -> int:
@@ -471,6 +480,7 @@ def cmd_config(ctx: Ctx) -> int:
             "nested_folders": cfg.nested_folders,
             "prune": sorted(cfg.prune),
             "default_agents": list(cfg.default_agents),
+            "orchestrator_tab": cfg.orchestrator_tab,
             "refresh_seconds": cfg.refresh_seconds,
             "agent_timeout_ms": cfg.agent_timeout_ms,
             "utility": asdict(cfg.utility),
@@ -734,7 +744,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="open agent tab(s)",
         description='Open agent tabs named "<Model>•<effort>". If the '
         "workspace already has that model/effort, focus it; "
-        '--new adds another, suffixed "-2", "-3", ...',
+        '--new adds another, suffixed "-2", "-3", ... A new tab whose --prompt '
+        "starts the orchestrator skill gets the config's `orchestrator_tab` name instead.",
     )
     tab.add_argument("spec", nargs="+", help='"model[/effort]" (effort defaults to medium)')
     tab.add_argument("-w", "--workspace", help="workspace id (default: $HERDR_WORKSPACE_ID)")
@@ -752,18 +763,34 @@ def build_parser() -> argparse.ArgumentParser:
     )
     tab.set_defaults(func=cmd_tab)
 
+    no = sub.add_parser(
+        "name-orchestrator",
+        parents=[common],
+        help="give this session's own tab the orchestrator name",
+        description="Rename the herdr tab this command runs in to the config's "
+        "`orchestrator_tab`; the orchestrator skill runs it when it starts. It takes no "
+        "target and never renames another tab. When `orchestrator_tab` is empty it "
+        "changes nothing.",
+    )
+    no.set_defaults(func=cmd_name_orchestrator)
+
     st = sub.add_parser(
         "stop",
         parents=[common],
         help="stop agents (closes their panes)",
         description="Stop agents by closing the pane hosting each. A target is "
-        'a live agent name, a pane id, or a tab label ("Opus•high").',
+        'a live agent name, a pane id, or a tab label ("Opus•high"); a label several '
+        "agent tabs share is refused.",
     )
     st.add_argument("target", nargs="*")
     st.add_argument(
         "-w", "--workspace", help="workspace for labels and --all (default: $HERDR_WORKSPACE_ID)"
     )
-    st.add_argument("--all", action="store_true", help="every running agent tab in the workspace")
+    st.add_argument(
+        "--all",
+        action="store_true",
+        help="every running <Model>•<effort> tab in the workspace (not an orchestrator's)",
+    )
     st.add_argument("-n", "--dry-run", action="store_true", help="report only")
     st.set_defaults(func=cmd_stop)
 

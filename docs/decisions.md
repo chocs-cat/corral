@@ -683,3 +683,22 @@ The TUI has an action for it:
   else still goes. It closes only the workspaces it named when it asked.
 - **TUI only.** The behaviour lives in `ops.py`, but there is no CLI command
   and no `--json` result, and agents don't run it, as with `--fresh`. (#146)
+
+## DEC-36: An orchestrator's tab has a name of its own (2026-12)
+
+A session running `/corral:orchestrator` looked like any other agent tab. Its
+tab now gets a recognisable name:
+
+- **One setting holds it.** `orchestrator_tab`, default `💎`, in the config
+  file and the settings screen. An empty value turns the naming off.
+- **A tab opened for it is named at once.** When corral opens a new agent tab
+  whose first prompt is the orchestrator command, in the form that tab's
+  harness uses, the tab gets this name instead of `Model•effort`.
+- **A session already open names itself.** The skill runs `corral
+  name-orchestrator`, which takes no target and only ever renames the
+  caller's own tab.
+- **The name replaces the whole tab name.** An orchestrator's tab no longer
+  counts as the plain `Model•effort` tab, so asking for that model opens a new
+  one instead of focusing the orchestrator. So a name that itself reads as
+  `Model•effort` is refused.
+- **A failed rename is reported and doesn't stop the session.** (#155)

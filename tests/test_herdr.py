@@ -125,6 +125,12 @@ def test_success_returns_result(stub):
     assert stub.calls() == [["workspace", "list"]]
 
 
+def test_own_tab_asks_herdr_for_the_calling_pane(stub):
+    stub({"stdout": ok({"pane": {"pane_id": "w1:p2", "tab_id": "w1:t3"}})})
+    assert Herdr().own_tab() == "w1:t3"
+    assert stub.calls() == [["pane", "current", "--current"]]
+
+
 def test_agent_get_not_found_is_none(stub):
     stub({"exit": 1, "stderr": err("agent_not_found", "agent target nope not found")})
     assert Herdr().agent_get("nope") is None

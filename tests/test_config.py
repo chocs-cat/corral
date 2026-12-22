@@ -40,6 +40,16 @@ def test_default_toml_round_trips(tmp_path, monkeypatch):
     assert cfg.nested_folders is False
 
 
+@pytest.mark.parametrize(
+    ("body", "name"),
+    [("", "💎"), ('orchestrator_tab = " Boss "\n', "Boss"), ('orchestrator_tab = " "\n', "")],
+)
+def test_orchestrator_tab(tmp_path, body, name):
+    f = tmp_path / "c.toml"
+    f.write_text(body)
+    assert config.load(f).orchestrator_tab == name
+
+
 def test_nested_folders(tmp_path):
     f = tmp_path / "c.toml"
     f.write_text("nested_folders = true\n")
@@ -90,6 +100,8 @@ args = "-m gpt-5.6-luna -c model_reasoning_effort={effort}"
         ("root = 3\n", "root: expected str"),
         ('nested_folders = "yes"\n', "nested_folders: expected bool"),
         ("root = \n", "Invalid"),
+        ("orchestrator_tab = 3\n", "orchestrator_tab: expected str"),
+        ('orchestrator_tab = "Opus • high"\n', "orchestrator_tab: .* reads as a Model"),
     ],
 )
 def test_bad_config(tmp_path, body, msg):

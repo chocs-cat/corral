@@ -132,6 +132,7 @@ def mac(monkeypatch) -> None:
 def _no_self_ws(monkeypatch):
     monkeypatch.delenv("HERDR_WORKSPACE_ID", raising=False)
     monkeypatch.delenv("HERDR_ENV", raising=False)
+    monkeypatch.delenv("HERDR_PANE_ID", raising=False)
 
 
 @pytest.fixture(autouse=True)

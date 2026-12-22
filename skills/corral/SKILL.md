@@ -19,6 +19,11 @@ A corral workspace has one shape:
 A second tab of the same model and effort is `Sonnet•medium-2`, then `-3`.
 The agent in it is named after the label (`claude-sonnet-medium-2`).
 
+A session running the orchestrator skill has the config's `orchestrator_tab`
+(default `💎`) as its whole tab label instead. It is not a `<Model>•<effort>`
+tab: asking for its model opens a new tab. Several can share the label, so
+address them by pane id.
+
 **Use the CLI with `--json`, not the TUI.** Bare `corral` opens an
 interactive TUI meant for the human. Every command takes `--json`: the result
 is JSON on stdout, progress lines go to stderr. Exit codes: `0` ok, `1` some
@@ -114,17 +119,29 @@ space, `" /compact"`. Text starting with `-` must be written
 `--prompt=TEXT` (`--prompt="-v is the verbose flag"`); with a space the CLI
 reads it as an option and exits `2`.
 
+When the prompt is the orchestrator command in the agent's own form
+(`" /corral:orchestrator <goal>"` for claude, `'$corral:orchestrator <goal>'`
+for codex), the new tab's `label` is `orchestrator_tab` and its agent is named
+like `claude-orch-opus-high`. Start one only when the user asks.
+
+`corral name-orchestrator --json` gives the tab it runs in that name. It takes
+no target; the orchestrator skill runs it, you don't need to. The result is
+`{action, label, tab, error}`, `action` `renamed`, `off` (`orchestrator_tab`
+is empty) or `failed` (exit `1`); outside a herdr pane it exits `2`.
+
 ## Stopping agents, closing workspaces
 
 ```sh
 corral stop "Opus•high" -w w5 --json         # by tab label, agent name, or pane id
-corral stop --all -w w5 --json               # every running agent tab in w5
+corral stop --all -w w5 --json               # every running <Model>•<effort> tab in w5
 corral close courses --dry-run --json        # what would go: tabs, running agents
 corral close w5 --json                       # by id or exact label
 ```
 
 Stopping closes the agent's pane; herdr has no `agent stop`. When the user says
-to stop something, just do it.
+to stop something, just do it. `--all` leaves an orchestrator's tab running. A
+label several agent tabs share fails (`ambiguous: ` and their pane ids): pass
+the pane id.
 
 Closing a workspace takes every tab, pane and agent with it, and herdr doesn't
 ask for confirmation. Run `--dry-run` first and be sure of the id. corral
@@ -218,7 +235,9 @@ also lists the plain folders there. `favorites` is the list of favorite
 projects, in order, as absolute or `~` paths (`favorites = ["~/Code/shop/api"]`,
 a top-level key, so above the first table); a relative entry exits 2, and one
 that matches no project is ignored. `corral favorite` changes it, and
-`corral config show` prints it as written. People can also change every setting
+`corral config show` prints it as written. `orchestrator_tab` (also top-level)
+is the label of an orchestrator's tab, `""` to leave those tabs' labels alone;
+one that reads as `<Model>•<effort>` exits 2. People can also change every setting
 from the TUI's settings screen (press `,`), so point a user there rather than
 hand-editing the file for them unless they ask.
 

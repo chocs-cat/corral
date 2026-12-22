@@ -846,3 +846,15 @@ def test_a_first_favorite_is_a_top_level_key(tmp_path, text):
     if "[" in text:
         assert out.index("favorites") < out.index("[utility]")
     assert out.replace('favorites = ["~/Code/shop/api"]\n', "") == text
+
+
+@pytest.mark.parametrize("name", ["Boss", ""])
+def test_the_orchestrator_tab_is_written_once_changed(cfg_file, name):
+    before = cfg_file.read_text()
+    c = config.load_file(cfg_file)
+    config.save(c, cfg_file)
+    assert cfg_file.read_text() == before  # the default isn't added
+    c.orchestrator_tab = name
+    config.save(c, cfg_file)
+    assert config.load_file(cfg_file).orchestrator_tab == name
+    assert cfg_file.read_text().replace(f'orchestrator_tab = "{name}"\n', "") == before

@@ -758,6 +758,14 @@ class SettingsScreen(Screen[Config | None]):
                 yield Static(
                     "seconds to wait for a new agent to be ready (max 300)", classes="hint"
                 )
+                with Horizontal(classes="row"):
+                    yield Label("Orchestrator tab", classes="field")
+                    yield Input(c.orchestrator_tab, id="orchestrator-tab")
+                yield Static(
+                    "the name of a tab running the orchestrator skill, instead of "
+                    "Model•effort; empty: those tabs keep their names",
+                    classes="hint",
+                )
             with TabPane("Utility tab", id="tab-utility"):
                 yield Static(self.util_note(), classes="note", id="util-note")
                 with Horizontal(classes="row"):
@@ -1593,6 +1601,7 @@ class SettingsScreen(Screen[Config | None]):
             prune=frozenset(_split_list(self.query_one("#prune", Input).value))
             | (DEFAULT_PRUNE if self.prune_extra_only else frozenset()),
             default_agents=tuple(self.default_agents),
+            orchestrator_tab=self.query_one("#orchestrator-tab", Input).value.strip(),
             refresh_seconds=refresh,
             agent_timeout_ms=int(timeout * 1000),
             utility=utility,

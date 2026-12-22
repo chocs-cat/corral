@@ -1,7 +1,7 @@
-"""The operations behind every command: build a workspace, open an
-agent tab, stop agents, close workspaces, reveal a folder in the file
-manager, start herdr over with one workspace, close every workspace but Control
-Center, mark favorite projects.
+"""The operations behind every command: build a workspace, open an agent tab,
+name an orchestrator's tab, stop agents, close workspaces, reveal a folder in
+the file manager, start herdr over with one workspace, close every workspace
+but Control Center, mark favorite projects.
 
 Each takes a Herdr (real or fake), reports progress lines through `report`,
 and returns a result dataclass that the CLI prints or dumps as JSON.
@@ -73,6 +73,16 @@ class UpResult:
     @property
     def ok(self) -> bool:
         return not any(t.failed for t in self.tabs)
+
+
+@dataclass
+class NameResult:
+    """Naming the caller's own tab as an orchestrator's (DEC-36)."""
+
+    action: str  # renamed | off (the setting is empty) | failed
+    label: str = ""
+    tab: str = ""
+    error: str = ""
 
 
 @dataclass
@@ -269,6 +279,44 @@ def prompt_tabs(h: Herdr, results: list[TabResult], text: str, report: Report = 
             report(f"  prompted {r.label}")
 
 
+# --- orchestrator tabs (DEC-36) -------------------------------------------------
+
+# What starts the orchestrator skill, by the agent kind that reads it so.
+ORCHESTRATOR_COMMANDS = {
+    "claude": "/corral:orchestrator",
+    "codex": "$corral:orchestrator",
+}
+
+
+def is_orchestrator_prompt(kind: str, prompt: str | None) -> bool:
+    """Whether `prompt` starts the orchestrator skill in an agent of `kind`:
+    its first word is that harness's command, whatever space comes before it
+    (herdr needs some before a "/") and whatever goal follows."""
+    words = (prompt or "").split(maxsplit=1)
+    return bool(words) and words[0] == ORCHESTRATOR_COMMANDS.get(kind)
+
+
+def name_orchestrator(h: Herdr, cfg: Config, *, report: Report = _quiet) -> NameResult:
+    """Give the tab this process runs in the orchestrator's tab name. It
+    takes no target, so it can't rename another session's tab. A herdr error
+    is the result's, not raised: the session goes on without the name."""
+    label = cfg.orchestrator_tab
+    if not label:
+        report("orchestrator_tab is empty; tab not renamed")
+        return NameResult("off")
+    if not os.environ.get("HERDR_PANE_ID"):
+        raise ConfigError("not running inside a herdr pane; no tab to name")
+    tab = ""
+    try:
+        tab = h.own_tab()
+        h.rename_tab(tab, label)
+    except HerdrError as e:
+        report(f"FAILED to name this tab {label} — {e}", error=True)
+        return NameResult("failed", label, tab, str(e))
+    report(f"named this tab {label} ({tab})")
+    return NameResult("renamed", label, tab)
+
+
 # --- building blocks ----------------------------------------------------------
 
 GIT_TIMEOUT_S = 10
@@ -360,6 +408,7 @@ def make_agent_tab(
     new: bool = False,
     focus: bool = False,
     timeout_ms: int | None = None,
+    prompt: str | None = None,
     report: Report = _quiet,
     snap: Snapshot | None = None,
 ) -> TabResult:
@@ -367,7 +416,10 @@ def make_agent_tab(
 
     If the workspace already has a tab of that model and effort (suffixed or
     legacy-spaced included) it is focused instead, unless `new`, which adds
-    another labelled with the next free suffix ("Sonnet•medium-2")."""
+    another labelled with the next free suffix ("Sonnet•medium-2").
+
+    `prompt` is the first prompt the caller will send (prompt_tabs): a new
+    tab it makes an orchestrator gets that name instead (DEC-36)."""
     key, effort = parse_spec(spec)
     try:
         model = cfg.model(key)
@@ -386,11 +438,16 @@ def make_agent_tab(
         return TabResult(same[0].label, "have")
 
     label = labels.next_free([t.label for t in existing], model.display, effort)
+    name = labels.agent_name(model.tool, label)
+    if cfg.orchestrator_tab and is_orchestrator_prompt(model.tool, prompt):
+        # The agent's name still says the model, and leaves the plain tab's free.
+        name = labels.agent_name(model.tool, f"orch-{label}")
+        label = cfg.orchestrator_tab
     _, pane = h.create_tab(ws, cwd, label)
     try:
         name = start_agent(
             h,
-            labels.agent_name(model.tool, label),
+            name,
             model.tool,
             pane,
             timeout_ms or cfg.agent_timeout_ms,
@@ -518,7 +575,10 @@ def up(
             res.tabs.append(TabResult(label, "build"))
         for s in specs:
             key, effort = parse_spec(s)
-            lbl = labels.tab_label(cfg.model(key).display, effort)
+            model = cfg.model(key)
+            lbl = labels.tab_label(model.display, effort)
+            if cfg.orchestrator_tab and is_orchestrator_prompt(model.tool, prompt):
+                lbl = cfg.orchestrator_tab
             report(f"  build  {lbl}")
             res.tabs.append(TabResult(lbl, "build"))
         return res
@@ -534,7 +594,9 @@ def up(
     snap = h.snapshot()
     for s in specs:
         res.tabs.append(
-            make_agent_tab(h, cfg, ws, cwd, s, timeout_ms=timeout_ms, report=report, snap=snap)
+            make_agent_tab(
+                h, cfg, ws, cwd, s, timeout_ms=timeout_ms, prompt=prompt, report=report, snap=snap
+            )
         )
         snap = h.snapshot()
     if prompt is not None:
@@ -590,6 +652,7 @@ def tab(
                 new=new,
                 focus=focus,
                 timeout_ms=timeout_ms,
+                prompt=prompt,
                 report=report,
                 snap=snap,
             )
@@ -602,20 +665,17 @@ def tab(
     return out
 
 
-def resolve_agent(h: Herdr, snap: Snapshot, target: str, ws: str) -> tuple[str, str] | None:
+def resolve_agent(h: Herdr, snap: Snapshot, target: str, ws: str) -> list[tuple[str, str]]:
     """A live agent name, a pane id hosting one, or a tab label in ws
-    ("Sonnet•medium-2"; the spaced legacy form matches too) -> (pane, name)."""
+    ("Sonnet•medium-2"; the spaced legacy form matches too) -> its (pane,
+    name). More than one when agent tabs share the label, as orchestrators'
+    do (DEC-36)."""
     a = h.agent_get(target)
     if a:
-        return a.pane_id, a.name
-    if not ws:
-        return None
+        return [(a.pane_id, a.name)]
     want = labels.normalize(target)
-    for t in snap.tabs_in(ws):
-        if labels.normalize(t.label) == want:
-            a = snap.agent_on_tab(t.id)
-            return (a.pane_id, a.name) if a else None
-    return None
+    tabs = [t for t in snap.tabs_in(ws) if labels.normalize(t.label) == want] if ws else []
+    return [(a.pane_id, a.name) for t in tabs if (a := snap.agent_on_tab(t.id))]
 
 
 def stop(
@@ -650,14 +710,21 @@ def stop(
             report(f"  nothing running in {ws}")
     else:
         for target in targets:
-            hit = resolve_agent(h, snap, target, ws)
-            if not hit:
+            hits = resolve_agent(h, snap, target, ws)
+            if len(hits) > 1:
+                panes = ", ".join(pane for pane, _ in hits)
+                report(
+                    f"  FAILED  {target} — label is shared by {panes}; pass a pane id", error=True
+                )
+                out.append(StopResult(target, action="failed", error=f"ambiguous: {panes}"))
+                continue
+            if not hits:
                 report(
                     f"  FAILED  {target} — no live agent by that name/pane/tab-label", error=True
                 )
                 out.append(StopResult(target, action="failed", error="not found"))
                 continue
-            todo.append((target, *hit))
+            todo.append((target, *hits[0]))
 
     for target, pane, name in todo:
         tag = f"{target} ({name})" if name and name != target else target
