@@ -170,12 +170,22 @@ corral crew goal "Release 0.18"         # what the run is for
 corral crew add w5:p3                   # an agent it opened before it headed a crew
 corral crew report w5:p3 --issue 149 --pr 168
 corral crew report w5:p3 --needs-you "Shall I push?"   # a question for you
+corral crew finish w5:p3                # its result is recorded: close its tab
 corral crew end                         # the run is over
 ```
 
 An agent in the crew can `report` on itself, without a pane id. An empty value
 (`--needs-you ""`) clears one; a question also clears once its agent works
-again. After `end`, a crew is forgotten when its last tab closes. If the
+again.
+
+`finish` closes the agent's tab by default, but not a pane you split beside it.
+`finished = "keep"` under `[crew]` (settings screen: Agents) leaves it open, and
+`--keep` or `--close` overrides that. It refuses an agent that is working,
+blocked, waiting on you or has unfinished agents of its own, and never closes
+one put in with `add`. An agent kept open and given more work counts as
+unfinished again.
+
+After `end`, a crew is forgotten when its last tab closes. If the
 orchestrator's own tab closes first, its agents stay a crew without an
 orchestrator.
 
@@ -298,7 +308,7 @@ open.
 
 Press `,` in the TUI for the settings screen. Its tabs cover the project root
 (with a folder browser), the agent tabs a new workspace gets, the name of
-an orchestrator's tab and your favorite commands, the utility tab's layout, commands and sizes, Control
+an orchestrator's tab, whether its finished agents' tabs close, your favorite commands, the utility tab's layout, commands and sizes, Control
 Center's tabs, the model matrix and effort levels, the commands that upgrade
 Claude Code and Codex, whether corral offers its agent plugin, and a few
 advanced options.
@@ -367,6 +377,9 @@ efforts = ["low", "high"]           # the levels offered, lowest first
 
 [plugin]
 install = false                     # don't offer or update corral's agent plugin
+
+[crew]
+finished = "keep"                   # leave a finished worker's tab open; default "close"
 ```
 
 ### The utility tab's layout

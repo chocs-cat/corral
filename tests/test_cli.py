@@ -61,6 +61,7 @@ def test_config_init_and_show(run, tmp_path, capsys):
     shown = json.loads(capsys.readouterr().out)
     assert shown["file"] == str(target)
     assert shown["nested_folders"] is False
+    assert shown["crew"] == {"finished": "close"}
     assert list(shown).index("nested_folders") == list(shown).index("scan_depth") + 1
 
 

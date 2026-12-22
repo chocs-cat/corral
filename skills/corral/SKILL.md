@@ -159,6 +159,7 @@ corral crew add w5:p3 --json                          # an agent opened before i
 corral crew report w5:p3 --issue 149 --pr 168 --json  # what a worker is on
 corral crew report w5:p3 --needs-you "Shall I push?" --json   # a question for the user
 corral crew report --pr 168 --json                    # a worker, on itself
+corral crew finish w5:p3 --json                       # its result is recorded; close its tab
 corral crew end --json                                # the run is over
 ```
 
@@ -177,9 +178,9 @@ pane, so run them from the orchestrator's own session. The one exception is
 `report`: any worker may run it on itself, with no pane id, and it goes to the
 crew of whoever opened it. A pane that isn't in the crew is refused, nothing
 changes and the exit code is `1`; outside a herdr pane they exit `2`. Their
-result is `{action, pane, left, error}`: `action` is `set`, `added`,
-`reported`, `ended`, `refused` or `failed`, and `left` lists the panes still
-open at `end`.
+result is `{action, pane, closed, note, left, error}`: `action` is `set`,
+`added`, `reported`, `finished`, `ended`, `refused` or `failed`, and `left`
+lists the panes still open at `end`.
 
 - `add` takes the pane id of a running agent that is in no crew. Use it only
   for one this session opened itself. corral never closes it.
@@ -188,6 +189,14 @@ open at `end`.
 - A question clears by itself once its worker starts working again. One a
   worker reports on itself stays through the end of that turn. If it was
   settled some other way, clear it with `--needs-you ""`.
+- `finish` says you have a worker's result, and closes its tab (its own pane,
+  as `stop` does) unless the config's `[crew] finished` is `"keep"`; `--keep`
+  and `--close` override that. `closed` says whether the tab is closed. It is
+  refused while the worker is `working`, `blocked` or waiting on the user (a
+  `question`), or heads a crew with unfinished workers. One put in with `add` is
+  recorded and stays open, and `note` says so. When the close fails, `action` is
+  still `finished`, `error` says why and the exit code is `1`. Running it again
+  tries again. A worker left open and given more work is unfinished again.
 - After `end`, workers whose tabs are open stay listed until they close.
   Opening another agent before then resumes the run. After that, or for a new
   goal, `corral name-orchestrator` starts the next one.
@@ -305,7 +314,8 @@ one that reads as `<Model>•<effort>` exits 2. `favorite_commands` (top-level
 too) lists the first prompts the TUI offers for a new agent (`a` and `c`
 there), in order, `["/corral:orchestrator"]` without the setting and `[]` for
 none; each is one line of text, and anything else exits 2. The CLI doesn't use
-it: pass `--prompt`. People can also change every setting
+it: pass `--prompt`. `[crew] finished` (`"close"`, or `"keep"`) says whether
+`corral crew finish` closes the worker's tab. People can also change every setting
 from the TUI's settings screen (press `,`), so point a user there rather than
 hand-editing the file for them unless they ask.
 

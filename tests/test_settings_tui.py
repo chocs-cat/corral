@@ -1004,6 +1004,20 @@ async def test_the_plugin_switch_saves_and_reloads(app, cfg_path, harness_calls)
     assert cfg_path.read_text().startswith("# mine\n")
 
 
+async def test_the_finished_workers_switch_saves_and_reloads(app, cfg_path):
+    async with app.run_test(size=(160, 60)) as pilot:
+        s = await open_settings(pilot, app)
+        assert s.query_one("#crew-close", Switch).value is True
+        s.query_one("#crew-close", Switch).value = False
+        await pilot.press("ctrl+s")
+        await settle(pilot, app)
+        assert app.cfg.crew_finished == "keep"
+        s = await open_settings(pilot, app)
+        assert s.query_one("#crew-close", Switch).value is False
+    assert saved(cfg_path)["crew"] == {"finished": "keep"}
+    assert cfg_path.read_text().startswith("# mine\n")
+
+
 async def test_an_unknown_user_in_the_root_is_refused_not_a_crash(app, cfg_path):
     """#50: the root check runs as you type, and saving checks again."""
     before = cfg_path.read_text()

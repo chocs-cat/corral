@@ -6,6 +6,7 @@ import pytest
 
 from corral import cli, crew
 from tests.crew_helpers import hire, session, sit_in
+from tests.fake_herdr import fail
 
 
 @pytest.fixture
@@ -113,7 +114,7 @@ def test_unreadable_records_fail_the_command(herdr, boss, ask):
 
 @pytest.mark.parametrize(
     "argv",
-    [("goal", "x"), ("add", "w1:p1"), ("report", "--issue", "1"), ("end",)],
+    [("goal", "x"), ("add", "w1:p1"), ("report", "--issue", "1"), ("finish", "w1:p1"), ("end",)],
     ids=lambda a: a[0],
 )
 def test_only_a_crews_own_sessions_change_it(herdr, cfg, root, boss, ask, run, monkeypatch, argv):
@@ -227,6 +228,129 @@ def test_a_workers_own_question_outlives_the_turn_it_asked_in(
     assert show()["workers"][0]["question"] == "Push?"
     herdr.turn(pane, "working", "done")  # answered; no look saw it work
     assert show()["workers"][0]["question"] == ""
+
+
+# --- finish ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("setting", "flag", "closes"),
+    [
+        ("close", (), True),
+        ("close", ("--keep",), False),
+        ("keep", (), False),
+        ("keep", ("--close",), True),
+    ],
+)
+def test_finishing_closes_the_workers_own_pane_unless_kept(
+    herdr, cfg, root, boss, ask, show, tmp_path, setting, flag, closes
+):
+    conf = tmp_path / "crew.toml"
+    conf.write_text(f'[crew]\nfinished = "{setting}"\n')
+    pane = hire(herdr, cfg, root)
+    beside = herdr.split(pane, "right", str(root), focus=False)  # the user's
+    herdr.turn(pane, "working", "done")
+    code, res = ask("crew", "finish", pane, *flag, "--config", str(conf))
+    assert (code, res["action"], res["closed"]) == (0, "finished", closes)
+    assert (pane in herdr.panes) is not closes
+    assert beside in herdr.panes
+    [w] = show()["workers"]  # counted either way, until the run ends
+    assert (w["finished"], w["open"], w["status"]) == (
+        True,
+        not closes,
+        "closed" if closes else "done",
+    )
+    ask("crew", "end")
+    assert len(ask("crew")[1]["crews"]) == (0 if closes else 1)
+
+
+@pytest.mark.parametrize("flag", [(), ("--keep",), ("--close",)])
+@pytest.mark.parametrize("why", ["working", "blocked", "question", "own question", "own crew"])
+def test_a_busy_worker_is_not_finished(herdr, cfg, root, boss, ask, monkeypatch, why, flag):
+    pane = hire(herdr, cfg, root)
+    if why in ("working", "blocked"):
+        herdr.turn(pane, why)
+    elif why == "question":
+        ask("crew", "report", pane, "--needs-you", "Push?")
+    else:
+        sit_in(monkeypatch, herdr, pane)
+        if why == "own crew":  # idle while it waits for its own worker
+            ask("name-orchestrator")
+            hire(herdr, cfg, root)
+        else:
+            herdr.turn(pane, "working")
+            ask("crew", "report", "--needs-you", "Push?")
+            herdr.turn(pane, "done")
+        sit_in(monkeypatch, herdr, boss)
+    ask("crew")
+    before, panes = crew.load(herdr.socket()), set(herdr.panes)
+    code, res = ask("crew", "finish", pane, *flag)
+    assert (code, res["action"], res["closed"]) == (cli.EXIT_FAILED, "refused", False)
+    assert res["error"]
+    assert crew.load(herdr.socket()) == before
+    assert set(herdr.panes) == panes
+
+
+def test_finish_takes_only_the_callers_workers(herdr, cfg, root, boss, ask, monkeypatch):
+    mine = hire(herdr, cfg, root)
+    other = session(herdr, root)
+    sit_in(monkeypatch, herdr, other)
+    ask("name-orchestrator")
+    panes = set(herdr.panes)
+    for pane in (mine, boss, other):  # another crew's, its head, itself
+        assert ask("crew", "finish", pane, "--close")[0] == cli.EXIT_FAILED
+    sit_in(monkeypatch, herdr, mine)
+    assert ask("crew", "finish", mine)[0] == cli.EXIT_FAILED  # nor a worker itself
+    assert set(herdr.panes) == panes
+
+
+def test_an_added_worker_is_never_closed(herdr, root, boss, ask, show):
+    pane = session(herdr, root)
+    ask("crew", "add", pane)
+    code, res = ask("crew", "finish", pane, "--close")
+    assert (code, res["action"], res["closed"]) == (0, "finished", False)
+    assert "didn't open it" in res["note"]
+    assert pane in herdr.agents
+    assert show()["workers"][0]["finished"]
+
+
+def test_a_failed_close_still_records_the_result(herdr, cfg, root, boss, ask, show, monkeypatch):
+    pane = hire(herdr, cfg, root)
+    real = herdr.close_pane
+
+    def close_pane(pane):
+        raise fail("internal", "can't close it")
+
+    monkeypatch.setattr(herdr, "close_pane", close_pane)
+    code, res = ask("crew", "finish", pane)
+    assert (code, res["action"], res["closed"]) == (cli.EXIT_FAILED, "finished", False)
+    assert "can't close it" in res["error"]
+    assert show()["workers"][0]["finished"]
+    monkeypatch.setattr(herdr, "close_pane", real)
+    assert ask("crew", "finish", pane)[1]["closed"]  # again closes it
+
+
+def test_nothing_closes_when_the_result_cannot_be_saved(herdr, cfg, root, boss, ask, monkeypatch):
+    pane = hire(herdr, cfg, root)
+
+    def save(*args):
+        raise crew.CrewError("disk full")
+
+    monkeypatch.setattr(crew, "save", save)
+    code, res = ask("crew", "finish", pane)
+    assert (code, res["action"], res["closed"]) == (cli.EXIT_FAILED, "failed", False)
+    assert pane in herdr.agents
+
+
+@pytest.mark.parametrize("work", [("working",), ("working", "done"), ("working", "blocked")])
+def test_more_work_unfinishes_a_kept_worker(herdr, cfg, root, boss, ask, show, work):
+    pane = hire(herdr, cfg, root)
+    herdr.turn(pane, "working", "done")
+    ask("crew", "finish", pane, "--keep")
+    herdr.restart()  # is not work
+    assert show()["workers"][0]["finished"]
+    herdr.turn(pane, *work)
+    assert not show()["workers"][0]["finished"]
 
 
 # --- end -------------------------------------------------------------------------

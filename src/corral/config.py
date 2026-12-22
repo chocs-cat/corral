@@ -34,6 +34,9 @@ in order (DEC-37); corral.ops turns one into what an agent is sent.
 
 [plugin] `install` is the off switch for offering, installing and re-pinning
 corral's agent plugin (DEC-33); corral.plugin does the rest.
+
+[crew] `finished` says whether finishing a worker closes its tab (DEC-40);
+corral.ops applies it.
 """
 
 from __future__ import annotations
@@ -262,6 +265,9 @@ def builtin_models() -> tuple[ModelSpec, ...]:
 
 
 PERCENT_MIN, PERCENT_MAX = 10, 90
+
+# What becomes of the tab of a worker whose result is recorded (DEC-40).
+CREW_FINISHED = ("close", "keep")
 
 # The agent CLIs corral can upgrade: Claude Code and Codex.
 HARNESS_NAMES = ("claude", "codex")
@@ -523,6 +529,7 @@ class Config:
     hide_models: frozenset[str] = frozenset()  # built-ins not offered
     favorites: tuple[str, ...] = ()  # absolute or ~ paths, as written (DEC-32)
     plugin_install: bool = True  # offer and re-pin corral's plugin (DEC-33)
+    crew_finished: str = "close"  # a finished worker's tab: "close" or "keep" (DEC-40)
     path: Path | None = None  # file it was loaded from, if any
 
     @property
@@ -869,6 +876,17 @@ def from_dict(data: dict) -> Config:
             raise ConfigError(f"plugin: unknown key(s): {', '.join(unknown)}")
         if "install" in table:
             cfg.plugin_install = _expect(table, "install", bool, "plugin.")
+    if "crew" in data:
+        table = _expect(data, "crew", dict)
+        unknown = sorted(set(table) - {"finished"})
+        if unknown:
+            raise ConfigError(f"crew: unknown key(s): {', '.join(unknown)}")
+        if table.get("finished", "close") not in CREW_FINISHED:
+            raise ConfigError(
+                f"crew.finished: expected {' or '.join(map(repr, CREW_FINISHED))}, "
+                f"got {table['finished']!r}"
+            )
+        cfg.crew_finished = table.get("finished", "close")
     return cfg
 
 
@@ -956,6 +974,7 @@ def to_data(cfg: Config) -> dict:
         "control_center": cfg.control_center.data(),
         "favorites": list(cfg.favorites),
         "plugin": {"install": cfg.plugin_install},
+        "crew": {"finished": cfg.crew_finished},
     }
     if cfg.prune != DEFAULT_PRUNE:
         if cfg.prune > DEFAULT_PRUNE:
@@ -1618,6 +1637,12 @@ git_only = true
 # `corral plugin install` still works.
 # [plugin]
 # install = false
+
+# An orchestrator's crew, the agents it opens (`corral crew`): whether
+# recording a worker's result with `corral crew finish` closes its tab
+# ("close") or leaves it open ("keep"). `--keep` and `--close` override it.
+# [crew]
+# finished = "keep"
 
 # Custom models, added to the built-ins; one with a built-in's key replaces
 # it. `tool` is the herdr agent kind (claude, codex, gemini, opencode, ...).

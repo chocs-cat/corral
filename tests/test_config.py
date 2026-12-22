@@ -117,6 +117,8 @@ args = "-m gpt-5.6-luna -c model_reasoning_effort={effort}"
         ("orchestrator_tab = 3\n", "orchestrator_tab: expected str"),
         ('orchestrator_tab = "Opus • high"\n', "orchestrator_tab: .* reads as a Model"),
         ('favorite_commands = "/x"\n', "favorite_commands: expected list"),
+        ('[crew]\nfinished = "stop"\n', "crew.finished: expected 'close' or 'keep', got 'stop'"),
+        ("[crew]\ngroups = 1\n", r"crew: unknown key\(s\): groups"),
         ('favorite_commands = ["/x", 3]\n', r"favorite_commands\[1\]: expected a command as text"),
         ('favorite_commands = [" "]\n', r"favorite_commands\[0\]: the command is empty"),
         ('favorite_commands = ["a\\nb"]\n', r"favorite_commands\[0\]: .* one line"),

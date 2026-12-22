@@ -5,7 +5,7 @@
     corral up [DIR] ...         build / focus a project workspace
     corral tab SPEC... ...      open agent tab(s)
     corral name-orchestrator    make this session an orchestrator, and name its tab
-    corral crew [goal|add|report|end]  an orchestrator's crew: show or update it
+    corral crew [goal|add|report|finish|end]  an orchestrator's crew: show or update it
     corral stop TARGET... ...   stop agents
     corral close WS... ...      close whole workspaces
     corral reveal [TARGET]      open a folder in the file manager
@@ -200,6 +200,10 @@ def cmd_crew_add(ctx: Ctx) -> int:
 def cmd_crew_report(ctx: Ctx) -> int:
     a = ctx.args
     return _crew_change(ctx, ops.crew_report, a.pane, issue=a.issue, pr=a.pr, needs_you=a.needs_you)
+
+
+def cmd_crew_finish(ctx: Ctx) -> int:
+    return _crew_change(ctx, ops.crew_finish, ctx.cfg, ctx.args.pane, close=ctx.args.close)
 
 
 def cmd_crew_end(ctx: Ctx) -> int:
@@ -560,6 +564,7 @@ def cmd_config(ctx: Ctx) -> int:
             "hide_models": sorted(cfg.hide_models),
             "favorites": list(cfg.favorites),
             "plugin": {"install": cfg.plugin_install},
+            "crew": {"finished": cfg.crew_finished},
         }
         print(json.dumps(shown, indent=2, ensure_ascii=False))
     return EXIT_OK
@@ -889,6 +894,24 @@ def build_parser() -> argparse.ArgumentParser:
     _number_options(cr, "it works on")
     cr.add_argument("--needs-you", metavar="TEXT", help="the question the user has to answer")
     cr.set_defaults(func=cmd_crew_report)
+    cf = cw_sub.add_parser(
+        "finish",
+        parents=[common],
+        help="record a worker's result, and close its tab",
+        description="Say a worker's result is recorded, and close its tab unless the "
+        'config\'s [crew] finished is "keep". Refused while the worker is working, blocked, '
+        "waiting on the user, or heading a crew with unfinished workers. An agent put in "
+        "the crew with `add` is never closed.",
+    )
+    cf.add_argument("pane", help="the worker's pane id")
+    tab_stays = cf.add_mutually_exclusive_group()
+    tab_stays.add_argument(
+        "--keep", dest="close", action="store_false", default=None, help="leave its tab open"
+    )
+    tab_stays.add_argument(
+        "--close", dest="close", action="store_true", default=None, help="close its tab"
+    )
+    cf.set_defaults(func=cmd_crew_finish)
     ce = cw_sub.add_parser(
         "end",
         parents=[common],

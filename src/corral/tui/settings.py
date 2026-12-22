@@ -884,6 +884,14 @@ class SettingsScreen(Screen[Config | None]):
                     "Model•effort; empty: those tabs keep their names",
                     classes="hint",
                 )
+                with Horizontal(classes="row"):
+                    yield SwitchLabel("Close finished", classes="field")
+                    yield Switch(c.crew_finished == "close", id="crew-close")
+                yield Static(
+                    "close the tab of an orchestrator's agent once its result is recorded; "
+                    "off: it stays open",
+                    classes="hint",
+                )
                 yield Static("Favorite commands", classes="section")
                 yield Static(
                     "What you can send a new agent as its first prompt, in order: "
@@ -1851,6 +1859,7 @@ class SettingsScreen(Screen[Config | None]):
             custom_models=tuple(self.custom),
             hide_models=frozenset(self.hidden),
             plugin_install=self.query_one("#plugin-install", Switch).value,
+            crew_finished="close" if self.query_one("#crew-close", Switch).value else "keep",
         )
 
     def dirty(self) -> bool:

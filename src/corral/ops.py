@@ -134,8 +134,10 @@ class CrewView:
 class CrewResult:
     """A change to a crew."""
 
-    action: str  # set | added | reported | ended | refused | failed
+    action: str  # set | added | reported | finished | ended | refused | failed
     pane: str = ""  # the worker's
+    closed: bool = False  # finish: the worker's pane is closed
+    note: str = ""  # finish: why it wasn't, when it was meant to be
     left: list[str] = field(default_factory=list)  # end: the panes still open
     error: str = ""
 
@@ -675,6 +677,57 @@ def crew_report(
     res = _change_crew(h, change, report)
     if res.ok:
         report(f"reported for {res.pane}")
+    return res
+
+
+def crew_finish(
+    h: Herdr, cfg: Config, pane: str, *, close: bool | None = None, report: Report = _quiet
+) -> CrewResult:
+    """Record that a worker's result is in, and close its pane, as `stop`
+    does: a pane the user split beside it stays. `close` overrides the
+    [crew] finished setting; a worker added by hand is never closed (DEC-34).
+
+    Refused, whatever `close` says, for a worker that is still busy: working,
+    blocked, waiting on the user, or with unfinished workers of its own, which
+    it looks idle waiting for."""
+    want = cfg.crew_finished == "close" if close is None else close
+
+    def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
+        worker = _own_worker(found, me, pane)
+        agent = snap.agent_in(worker.pane) if worker.open else None
+        if agent and agent.status in ("working", "blocked"):
+            raise _Refused(f"{worker.pane} is {agent.status}")
+        if worker.question:
+            raise _Refused(f"{worker.pane} is waiting on the user: {worker.question}")
+        heads = next((c for c in found if c.head and c.head.pane == worker.pane), None)
+        if worker.open and heads and (busy := heads.unfinished()):
+            panes = ", ".join(w.pane for w in busy)
+            raise _Refused(f"{worker.pane} heads a crew with unfinished workers: {panes}")
+        worker.finish(agent)
+        res = CrewResult("finished", worker.pane, closed=not worker.open)
+        if not (want and worker.open):
+            return res
+        if worker.added:
+            res.note = "corral didn't open it, so its tab stays"
+            return res
+        # Closed right after the look that found it idle, and only once the
+        # result is on disk: closing first could lose it.
+        crew.save(h.socket(), found)
+        try:
+            h.close_pane(worker.pane)
+        except HerdrError as e:
+            if e.code != "pane_not_found":
+                res.error = f"finished, but its tab didn't close: {e.message}"
+                return res
+        worker.open, res.closed = False, True
+        return res
+
+    res = _change_crew(h, change, report)
+    if res.action == "finished":
+        detail = " and closed" if res.closed else (f" ({res.note})" if res.note else "")
+        report(f"finished {res.pane}{detail}")
+        if res.error:
+            report(f"FAILED — {res.error}", error=True)
     return res
 
 
