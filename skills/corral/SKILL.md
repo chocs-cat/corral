@@ -92,6 +92,9 @@ The result is a list of `{label, action, agent, pane, error, prompted,
 prompt_error}`, one per spec. `action` is `added`, `have` (an existing tab,
 focused) or `failed`; `agent` and `pane` are the new agent's name and pane
 id. `up`'s result carries the same objects in `tabs`, the utility tab first.
+`up`'s own `action` is `created`, `focused`, `planned` (`--dry-run`) or
+`failed`, with `error` saying why: the path names a `~user` that doesn't exist
+(exit 1). A path that isn't a directory is a usage error (exit 2).
 
 ### Giving a new agent its first prompt
 

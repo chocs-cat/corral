@@ -966,3 +966,18 @@ async def test_the_plugin_switch_saves_and_reloads(app, cfg_path, harness_calls)
         assert s.query_one("#plugin-install", Switch).value is False
     assert saved(cfg_path)["plugin"] == {"install": False}
     assert cfg_path.read_text().startswith("# mine\n")
+
+
+async def test_an_unknown_user_in_the_root_is_refused_not_a_crash(app, cfg_path):
+    """#50: the root check runs as you type, and saving checks again."""
+    before = cfg_path.read_text()
+    async with app.run_test(size=(80, 24)) as pilot:
+        s = await open_settings(pilot, app)
+        s.query_one("#root", Input).value = "~nosuchuser-zz"
+        await settle(pilot, app)
+        assert "no such folder" in str(s.query_one("#root-status").render())
+        await pilot.press("ctrl+s")
+        await settle(pilot, app)
+        assert app.screen is s
+        assert any("no such user" in n.message for n in app._notifications)
+    assert cfg_path.read_text() == before
