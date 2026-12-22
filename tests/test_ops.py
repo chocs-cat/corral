@@ -1266,6 +1266,28 @@ def test_a_command_opens_a_new_tab_beside_the_same_model(herdr, cfg, root, clock
     assert list(herdr.ws) == [ws]
 
 
+def test_add_agent_uses_a_workspace_that_appears_while_it_looks(
+    herdr, cfg, root, clock, monkeypatch
+):
+    path = root / "courses"
+    look = herdr.snapshot
+    opened: list[str] = []
+
+    def snapshot():
+        snap = look()
+        if not opened:  # someone else opens the project right after the first look
+            opened.append(herdr.create_workspace(str(path), "courses")[0])
+        return snap
+
+    monkeypatch.setattr(herdr, "snapshot", snapshot)
+    res = ops.add_agent(herdr, cfg, path, "sonnet/medium", label="courses", command="go")
+    assert (res.action, res.label, res.prompted) == ("added", f"Sonnet{B}medium", True)
+    assert herdr.prompts == [(res.pane, "go")]
+    assert list(herdr.ws) == opened
+    assert herdr.panes[res.pane]["ws"] == opened[0]
+    assert not herdr.focused
+
+
 def test_an_empty_orchestrator_tab_leaves_names_alone(herdr, cfg, root, clock, monkeypatch):
     cfg.orchestrator_tab = ""
     ws, tab, pane = herdr.create_workspace(str(root / "courses"), "courses")
