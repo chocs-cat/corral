@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.17.0](https://github.com/chocs-cat/corral/compare/v0.16.0...v0.17.0) (2026-12-22)
+
+
+### Features
+
+* name an orchestrator's tab with a configurable string ([#160](https://github.com/chocs-cat/corral/issues/160)) ([5cfed56](https://github.com/chocs-cat/corral/commit/5cfed5627da906305e59c39390182d2885454e3b)), refs [#155](https://github.com/chocs-cat/corral/issues/155)
+* **tui:** send a favorite command to a new agent session ([#162](https://github.com/chocs-cat/corral/issues/162)) ([05824bd](https://github.com/chocs-cat/corral/commit/05824bd1b530f0b05fb954622be5c1f140959386)), refs [#156](https://github.com/chocs-cat/corral/issues/156) [#94](https://github.com/chocs-cat/corral/issues/94)
+* **tui:** shorten the keys bar and list every key in a ? panel ([#159](https://github.com/chocs-cat/corral/issues/159)) ([34761da](https://github.com/chocs-cat/corral/commit/34761da5b971c2bd5eb5f924a71e0425a10267b5))
+
+
+### Bug Fixes
+
+* **cli:** name the agents stop --all leaves running ([#164](https://github.com/chocs-cat/corral/issues/164)) ([8e2f22a](https://github.com/chocs-cat/corral/commit/8e2f22a342b6b8e067f2a2e18c994f0d4b460383))
+* **tui:** draw project names in the normal text colour ([#157](https://github.com/chocs-cat/corral/issues/157)) ([cd6598d](https://github.com/chocs-cat/corral/commit/cd6598dcb44929d83c94dd6b248696aff6a85229))
+* **tui:** open the agent when its workspace appears mid-build ([#165](https://github.com/chocs-cat/corral/issues/165)) ([1ad88a6](https://github.com/chocs-cat/corral/commit/1ad88a6670e5cfa27f4c80d811e854197aa63056))
+
 ## [0.16.0](https://github.com/chocs-cat/corral/compare/v0.15.1...v0.16.0) (2026-12-21)
 
 
