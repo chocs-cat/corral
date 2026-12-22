@@ -899,8 +899,9 @@ in herdr's config. Without the plugin corral reports nothing to herdr.
   under its XDG data directory and runs `herdr plugin link`; they only call the
   installed corral. So nothing is downloaded, and it always matches corral.
   Installing it from GitHub pinned to the release tag, as DEC-33 does for the
-  harnesses, was turned down: herdr never updates a pinned plugin, and herdr's
-  server may not have corral on its PATH, which written files can name.
+  harnesses, was turned down: it needs a download at every upgrade, and
+  herdr's server may not have corral on its PATH, whereas files corral writes
+  can say where it is.
 - **Writing herdr's config is careful.** corral shows the exact change and
   asks; keeps the file's comments, and follows a symlink; checks a copy with
   `herdr config check` before replacing the file, and doesn't touch it when
