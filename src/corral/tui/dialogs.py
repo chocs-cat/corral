@@ -7,16 +7,22 @@ title and body are shown as written.
 
 A dialog is a `.dialog` container whose keys are named in a `KeyHints` row,
 docked at its foot so it stays in view when the rest is taller than the
-terminal. What is above it scrolls: a list by itself, or a `DialogBody`."""
+terminal. What is above it scrolls: a list by itself, or a `DialogBody`.
+
+A dialog that asks before something is done is a `Question`: no message covers
+it."""
 
 from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
 
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
-from textual.screen import ModalScreen
+from textual.events import Click
+from textual.screen import ModalScreen, ScreenResultType
 from textual.style import Style
 from textual.widgets import Button, Label, OptionList, SelectionList, Static
 from textual.widgets.option_list import Option
@@ -24,6 +30,9 @@ from textual.widgets.option_list import Option
 from corral import labels, ops
 from corral.config import Config, ModelSpec
 from corral.projects import AgentTab
+
+if TYPE_CHECKING:
+    from corral.tui.app import CorralApp
 
 
 def as_written(text: str | Content) -> Content:
@@ -33,7 +42,7 @@ def as_written(text: str | Content) -> Content:
 
 class KeyHints(Label):
     """A dialog's keys, each hint clickable. A hint is its text and the screen
-    action a click runs, the one its key runs; a hint without an action is
+    action a left click runs, the one its key runs; a hint without an action is
     plain text. `[b]…[/b]` marks up the keys: never pass text corral doesn't
     control."""
 
@@ -54,6 +63,15 @@ class KeyHints(Label):
         row = Content(gap).join(parts)
         super().__init__(Content("\n").join([row, Content(note)]) if note else row, classes=classes)
         self.auto_links = False  # looks like text, not like links
+
+    def on_click(self, event: Click) -> None:
+        """Only the left button answers: terminals use the others to paste or
+        for a menu."""
+        if event.button != 1:
+            # Widget's own handler runs the action, here and in each container
+            # the click would bubble up to.
+            event.prevent_default()
+            event.stop()
 
 
 class DialogBody(VerticalScroll):
@@ -257,7 +275,22 @@ class StopPicker(ModalScreen[list[str] | None]):
         self.dismiss(None)
 
 
-class Confirm(ModalScreen[bool]):
+class Question(ModalScreen[ScreenResultType]):
+    """A dialog asking whether to go ahead. The app holds its messages back
+    while one is open, so nothing covers what it asks."""
+
+    @property
+    def corral(self) -> CorralApp:
+        return cast("CorralApp", self.app)
+
+    def on_mount(self) -> None:
+        self.corral.hold_messages()
+
+    def on_unmount(self) -> None:
+        self.corral.release_messages()
+
+
+class Confirm(Question[bool]):
     BINDINGS = [
         Binding("y", "answer(True)", "Yes"),
         Binding("n,escape", "answer(False)", "No"),
@@ -283,7 +316,7 @@ class Confirm(ModalScreen[bool]):
         self.dismiss(yes)
 
 
-class PluginOffer(ModalScreen[str]):
+class PluginOffer(Question[str]):
     """DEC-33's question: install corral's plugin into the harnesses that
     lack it? Returns "install", "later" (asked again at the next start) or
     "never" (saves installing as off)."""

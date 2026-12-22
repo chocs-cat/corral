@@ -11,7 +11,7 @@ import asyncio
 import contextlib
 import subprocess
 from collections.abc import Generator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
 
@@ -24,6 +24,7 @@ from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
 from textual.events import Click
+from textual.notifications import Notification, Notify
 from textual.widgets import (
     DataTable,
     Header,
@@ -36,7 +37,14 @@ from corral import __version__, config, labels, ops, plugin, projects, tools
 from corral.config import CONTROL_CENTER, Config, ConfigError
 from corral.herdr import Herdr, HerdrError, Workspace
 from corral.projects import AgentTab, Project, Tree
-from corral.tui.dialogs import AgentPicker, CommandPicker, Confirm, PluginOffer, StopPicker
+from corral.tui.dialogs import (
+    AgentPicker,
+    CommandPicker,
+    Confirm,
+    PluginOffer,
+    Question,
+    StopPicker,
+)
 from corral.tui.keys import KeysBar, KeysPanel
 from corral.tui.settings import SettingsScreen
 from corral.tui.upgrades import UpgradeScreen
@@ -209,6 +217,7 @@ class CorralApp(App):
         self.auto_expanded: set[str] = set()  # unfolded once for an open workspace
         self.busy: set[str] = set()
         self.asking = False  # a close question is being prepared or is on screen
+        self.held: list[Notification] = []  # messages waiting for a question's answer
         self.filter_text = ""
         self.self_ws = ops.self_workspace()
         self.in_control_center = False  # self_ws is labelled Control Center (DEC-35)
@@ -411,6 +420,36 @@ class CorralApp(App):
             self.notify(
                 "corral won't offer its plugin again; turn it back on in Settings (Harnesses)",
                 markup=False,
+            )
+
+    # messages and questions: a message shown over a question could hide what
+    # it asks, so messages wait until it is answered; none is dropped
+
+    def question_open(self) -> bool:
+        return any(isinstance(s, Question) for s in self.screen_stack)
+
+    def on_notify(self, event: Notify) -> None:
+        if self.question_open():
+            event.prevent_default()  # stops App's own handler, which shows it
+            self.held.append(event.notification)
+
+    def hold_messages(self) -> None:
+        """Take the messages on screen away until the question is answered;
+        each then gets the time it had left."""
+        self.held += [replace(n, timeout=n.time_left) for n in self._notifications]
+        self.clear_notifications()
+
+    def release_messages(self) -> None:
+        if self.question_open():
+            return
+        held, self.held = self.held, []
+        for n in held:
+            self.notify(
+                n.message,
+                title=n.title,
+                severity=n.severity,
+                timeout=n.timeout,
+                markup=n.markup,
             )
 
     # upgrades
@@ -1004,6 +1043,17 @@ class CorralApp(App):
         finally:
             self.asking = False
 
+    async def ask_to_close(self, what: str, key: str, question: Confirm) -> bool:
+        """Ask a close question, unless another dialog or screen has opened
+        while it was being prepared: then drop it, and log that. Asked once
+        the other one closes, it would be about a key pressed a while ago."""
+        if len(self.screen_stack) > 1:
+            self.log_line(f"{what}: not asked, another dialog was open -- press {key} to try again")
+            return False
+        # Not push_screen_wait: it yields before pushing, so a dialog could
+        # still open between the check and the question.
+        return await asyncio.shield(self.push_screen(question, wait_for_dismiss=True))
+
     @work(group="ops")
     async def action_close_ws(self) -> None:
         p = self.target(need_ws=True)
@@ -1026,7 +1076,9 @@ class CorralApp(App):
             if not ok:
                 self.log_line(f"  close plan failed: {plan}", error=True)
                 return
-            if await self.push_screen_wait(
+            if await self.ask_to_close(
+                f"close {ws.id} '{ws.label}'",
+                "x",
                 Confirm(
                     Content.assemble(
                         "Close workspace ",
@@ -1035,7 +1087,7 @@ class CorralApp(App):
                         "This cannot be undone.",
                     ),
                     plan.strip(),
-                )
+                ),
             ):
                 self.run_op(p.rel, f"close {ws.id}", ops.close, [ws.id])
 
@@ -1057,7 +1109,8 @@ class CorralApp(App):
             if not plan.workspaces:
                 self.notify("No other workspaces to close", markup=False)
                 return
-            if await self.push_screen_wait(Confirm(others_question(plan), others_body(plan))):
+            question = Confirm(others_question(plan), others_body(plan))
+            if await self.ask_to_close("close others", "X", question):
                 self.run_op(OTHERS, "close others", ops.close_others, plan)
 
     def action_reveal(self) -> None:

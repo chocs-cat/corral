@@ -24,7 +24,7 @@ The code is laid out in layers, each depending only on the ones above it:
 | `ops.py` | the operations: `up`, `tab`, `add_agent`, `stop`, `close`, `reveal`, `fresh`, `close_others`, `favorite`, `move_favorite` |
 | `cli.py` | argparse front end, human and `--json` output |
 | `tui/app.py` | the Textual app; calls `ops` in worker threads |
-| `tui/dialogs.py` | modal dialogs: agent picker, favorite command picker, stop picker, confirm; and what every dialog is built from: clickable key hints, a scrolling body, the editors' foot |
+| `tui/dialogs.py` | modal dialogs: agent picker, favorite command picker, stop picker, confirm; and what every dialog is built from: the base of those that ask a question, clickable key hints, a scrolling body, the editors' foot |
 | `tui/keys.py` | the main screen's keys bar and the `?` panel; both read the bindings in `app.py` |
 | `tui/settings.py` | the settings screen (`,`) over `ops.save_settings` |
 | `tui/upgrades.py` | the upgrades screen (`U`): harness versions and upgrading them |
