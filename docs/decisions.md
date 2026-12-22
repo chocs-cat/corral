@@ -701,4 +701,7 @@ tab now gets a recognisable name:
   counts as the plain `Model•effort` tab, so asking for that model opens a new
   one instead of focusing the orchestrator. So a name that itself reads as
   `Model•effort` is refused.
+- **`corral stop --all` leaves it running.** It stops `Model•effort` tabs, and an
+  orchestrator's is no longer one. Naming the tab, its agent or its pane still
+  stops it, and so does the TUI's Stop, which lists it as a running agent.
 - **A failed rename is reported and doesn't stop the session.** (#155)
