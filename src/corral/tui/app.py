@@ -25,7 +25,6 @@ from textual.css.query import NoMatches
 from textual.events import Click
 from textual.widgets import (
     DataTable,
-    Footer,
     Header,
     Input,
     RichLog,
@@ -37,6 +36,7 @@ from corral.config import CONTROL_CENTER, Config, ConfigError
 from corral.herdr import Herdr, HerdrError, Workspace
 from corral.projects import AgentTab, Project, Tree
 from corral.tui.dialogs import AgentPicker, Confirm, PluginOffer, StopPicker
+from corral.tui.keys import KeysBar, KeysPanel
 from corral.tui.settings import SettingsScreen
 from corral.tui.upgrades import UpgradeScreen
 
@@ -71,9 +71,9 @@ class ProjectTable(DataTable):
     """DataTable whose left/right fold the tree instead of moving columns."""
 
     BINDINGS = [
-        Binding("right,l", "expand", "Expand", show=False),
-        Binding("left,h", "collapse", "Collapse", show=False),
-        Binding("space", "toggle_fold", "Fold"),
+        Binding("right,l", "expand", "Expand", tooltip="Unfold the row, or go to its first child"),
+        Binding("left,h", "collapse", "Collapse", tooltip="Fold the row, or go to its parent"),
+        Binding("space", "toggle_fold", "Fold", tooltip="Fold or unfold the row"),
     ]
 
     @property
@@ -121,24 +121,37 @@ class CorralApp(App):
     """
 
     BINDINGS = [
-        Binding("o", "open", "Open"),
-        Binding("a", "add_agent", "Add agent"),
-        Binding("u", "utility", "Utility"),
-        Binding("s", "stop", "Stop"),
-        Binding("x", "close_ws", "Close WS"),
-        # shown, and run, only in Control Center (DEC-35; check_action)
-        Binding("X", "close_others", "Close others"),
-        Binding("r", "reveal", "Reveal"),
-        Binding("f", "favorite", "Favorite"),
-        # shown in the footer only on a favorite (check_action)
-        Binding("K,shift+up", "move_favorite(-1)", "Move up"),
-        Binding("J,shift+down", "move_favorite(1)", "Move down"),
-        Binding("slash", "filter", "Filter"),
-        Binding("g", "rescan", "Refresh"),
-        Binding("U", "upgrades", "Upgrades"),
-        Binding("comma", "settings", "Settings"),
-        Binding("escape", "clear_filter", "Clear filter", show=False),
-        Binding("q", "quit", "Quit"),
+        # The label is for the keys bar, the tooltip for the ? panel (tui/keys.py).
+        Binding("o", "open", "Open", tooltip="Build the project's workspace, or switch to it"),
+        Binding("a", "add_agent", "Add agent", tooltip="Add an agent tab: pick a model and effort"),
+        Binding("u", "utility", "Utility", tooltip="Open with only the utility tab"),
+        Binding("s", "stop", "Stop", tooltip="Stop running agents: pick which"),
+        Binding("x", "close_ws", "Close WS", tooltip="Close the project's workspace; asks first"),
+        # runs only in Control Center (DEC-35; check_action)
+        Binding(
+            "X",
+            "close_others",
+            "Close others",
+            tooltip="Close all other workspaces (Control Center only)",
+        ),
+        Binding("r", "reveal", "Reveal", tooltip="Open the folder in the file manager"),
+        Binding(
+            "f", "favorite", "Favorite", tooltip="Add the project to the favorites, or take it off"
+        ),
+        Binding("K,shift+up", "move_favorite(-1)", "Move up", tooltip="Move a favorite up"),
+        Binding("J,shift+down", "move_favorite(1)", "Move down", tooltip="Move a favorite down"),
+        Binding("slash", "filter", "Filter", tooltip="Filter the list by path"),
+        Binding("g", "rescan", "Refresh", tooltip="Refresh the projects and their workspaces"),
+        Binding(
+            "U",
+            "upgrades",
+            "Upgrades",
+            tooltip="Claude Code's and Codex's versions, and upgrading them",
+        ),
+        Binding("question_mark", "keys", "Keys", tooltip="Show this list"),
+        Binding("comma", "settings", "Settings", tooltip="Change corral's settings"),
+        Binding("escape", "clear_filter", "Clear filter", tooltip="Clear the filter"),
+        Binding("q", "quit", "Quit", tooltip="Quit corral"),
     ]
 
     def __init__(
@@ -186,7 +199,7 @@ class CorralApp(App):
             yield ProjectTable(id="projects", cursor_type="row", zebra_stripes=True)
             yield Static(id="details")
         yield RichLog(id="log", markup=False, highlight=False, wrap=True, max_lines=2000)
-        yield Footer()
+        yield KeysBar(self.main_keys(), self.useful_actions)
 
     def on_mount(self) -> None:
         self.title = f"corral {__version__}"
@@ -227,20 +240,59 @@ class CorralApp(App):
     MAIN_SCREEN_ACTIONS = frozenset(
         {"open", "add_agent", "utility", "stop", "close_ws", "close_others", "reveal",
          "favorite", "move_favorite", "filter", "rescan", "clear_filter", "upgrades",
-         "settings", "quit"}
+         "keys", "settings", "quit"}
     )  # fmt: skip
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        # False: disabled, and hidden from the footer
+        # False: disabled. What the keys bar shows is useful_actions' business.
         if action in self.MAIN_SCREEN_ACTIONS and len(self.screen_stack) > 1:
             return False
-        if action == "move_favorite":  # the footer has no room for them elsewhere
+        if action == "move_favorite":
             with contextlib.suppress(NoMatches):  # before the list is mounted
                 return self.current_rel() in self.favs
             return False
         if action == "close_others":
             return self.in_control_center
         return True
+
+    # keys
+
+    def main_keys(self) -> list[Binding]:
+        """The main screen's bindings, one per key."""
+        palette = Binding(
+            self.COMMAND_PALETTE_BINDING,
+            "command_palette",
+            tooltip="Command palette: themes, screenshots and more",
+        )
+        return list(Binding.make_bindings([*ProjectTable.BINDINGS, *CorralApp.BINDINGS, palette]))
+
+    def useful_actions(self) -> list[str]:
+        """What the keys bar shows besides its fixed keys: the actions that
+        would do something on the selected row or in the current state, the
+        first ones kept when the bar is short of room. It disables nothing."""
+        out: list[str] = []
+        try:
+            p = self.current()
+            filtering = self.query_one("#filter", Input).has_class("visible")
+        except NoMatches:  # before the list is mounted
+            return out
+        s = self.st(p.rel) if p else NodeState()
+        if filtering:
+            out.append("clear_filter")
+        if any(a.running and a.pane_id for a in s.agents):
+            out.append("stop")
+        if s.ws and s.ws.id != self.self_ws:  # its own workspace it won't close
+            out.append("close_ws")
+        if self.in_control_center:
+            out.append("close_others")
+        if p and p.rel in self.favs:
+            out.append("move_favorite")
+        if p and self.shown_children(p.rel) and not self.filter_text:
+            out.append("toggle_fold")
+        return out
+
+    def action_keys(self) -> None:
+        self.push_screen(KeysPanel(self.main_keys()))
 
     # corral's plugin (DEC-33 "What the automatic path does")
 
@@ -601,7 +653,7 @@ class CorralApp(App):
     @on(DataTable.RowHighlighted, "#projects")
     def row_highlighted(self) -> None:
         self.update_details()
-        # Move up/down show only on a favorite. The table can still post this
+        # The keys bar follows the row. The table can still post this
         # while the app shuts down, when there is no screen left to refresh.
         if self.screen_stack:
             self.refresh_bindings()
@@ -678,6 +730,7 @@ class CorralApp(App):
     def action_filter(self) -> None:
         box = self.query_one("#filter", Input)
         box.add_class("visible")
+        self.refresh_bindings()
         box.focus()
 
     @on(Input.Changed, "#filter")

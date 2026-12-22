@@ -198,6 +198,11 @@ TUI or edit the file.
 
 ### TUI keys
 
+The bar at the bottom shows the main keys, plus those that do something on the
+selected row: Stop with running agents, Close WS on an open workspace, and so
+on, as far as they fit. `?` lists every key; they all work whether or not the
+bar shows them.
+
 | Key | Action |
 |---|---|
 | `o` / enter | open: build the workspace, or switch to it |
@@ -205,12 +210,13 @@ TUI or edit the file.
 | `u` | open with only the utility tab (switches to an existing workspace) |
 | `s` | stop running agents (pick them) |
 | `x` | close the workspace: shows what goes with it, runs on `y` |
-| `X` | close every other workspace: only in Control Center, where the footer shows it; asks first |
+| `X` | close every other workspace: only in Control Center; asks first |
 | `r` | reveal: open the folder in Finder (xdg-open on Linux), with or without a workspace |
 | `f` | make the project a favorite, or stop it being one |
-| `K` `J` (shift+↑ ↓) | move a favorite up or down in the favorites section (shown in the footer on a favorite) |
+| `K` `J` (shift+↑ ↓) | move a favorite up or down in the favorites section |
 | `→` `←` space | unfold / fold / toggle the tree |
-| `/` `g` `q` | filter, refresh, quit |
+| `/` `g` `q` | filter (esc clears it), refresh, quit |
+| `?` | list every key |
 | `U` | upgrades: Claude Code's and Codex's versions, and upgrading them |
 | `,` | settings |
 
