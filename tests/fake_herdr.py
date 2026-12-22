@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 
 from corral.herdr import Agent, HerdrError, Pane, Snapshot, Tab, Workspace, parse_response
 
@@ -86,6 +87,9 @@ class FakeHerdr:
                 for pane, a in self.agents.items()
             ],
         )
+
+    def own_tab(self) -> str:
+        return self._need("pane", self.panes, os.environ["HERDR_PANE_ID"])["tab"]
 
     # writes
 

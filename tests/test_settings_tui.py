@@ -92,6 +92,19 @@ async def test_save_applies_root_and_utility(app, cfg_path, tmp_path):
     assert cfg_path.read_text().endswith(control)  # unchanged there, so kept
 
 
+async def test_the_orchestrator_tab_name_is_edited_and_can_be_emptied(app, cfg_path):
+    async with app.run_test(size=(160, 50)) as pilot:
+        for name in ("Boss", ""):
+            s = await open_settings(pilot, app)
+            field = s.query_one("#orchestrator-tab", Input)
+            assert field.value == ("💎" if name else "Boss")
+            field.value = name
+            await pilot.press("ctrl+s")
+            await settle(pilot, app)
+            assert app.cfg.orchestrator_tab == name
+            assert saved(cfg_path)["orchestrator_tab"] == name
+
+
 async def test_nested_folders_switch_rescans_and_saves(app, cfg_path, tmp_path):
     other = tmp_path / "Work"
     (other / "alpha" / "notes").mkdir(parents=True)

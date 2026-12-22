@@ -112,6 +112,7 @@ corral up ~/Code/api --agent opus/high --agent sol/xhigh
 corral tab opus/high                    # an agent tab in the workspace you're in
 corral tab sonnet --new                 # another one: Sonnet•medium-2
 corral tab opus/high --prompt "fix the failing tests"   # and give its agent a first task
+corral name-orchestrator                # name the tab you're in as an orchestrator's (💎)
 corral stop "Opus•high"                 # by tab label, agent name or pane id
 corral close courses --dry-run          # what closing would take with it
 corral reveal shop/api                  # open its folder in Finder (xdg-open on Linux)
@@ -135,6 +136,14 @@ prompted, and the command exits `1`. A prompt starting with `/` is refused,
 as herdr refuses it: send a slash command with a leading space (`" /compact"`).
 Text starting with `-` goes as `--prompt=TEXT` (`--prompt="-v is verbose"`),
 or it's read as an option.
+
+A new agent tab whose first prompt is the [orchestrator](#agent-skill)
+command (`" /corral:orchestrator …"` for Claude Code, `'$corral:orchestrator …'`
+for Codex) is named `💎` instead of `Model•effort`, or whatever
+`orchestrator_tab` says. It doesn't count as that model's tab: asking for the
+model opens a new one, and `corral stop --all` leaves the orchestrator
+running. When two agent tabs share a name, `corral stop` refuses it; give the
+pane id.
 
 ### Starting fresh
 
@@ -223,10 +232,11 @@ bar shows them.
 ## Configure
 
 Press `,` in the TUI for the settings screen. Its tabs cover the project root
-(with a folder browser), the agent tabs a new workspace gets, the utility tab's
-layout, commands and sizes, Control Center's tabs, the model matrix and
-effort levels, the commands that upgrade Claude Code and Codex, whether corral
-offers its agent plugin, and a few advanced options.
+(with a folder browser), the agent tabs a new workspace gets and the name of
+an orchestrator's tab, the utility tab's layout, commands and sizes, Control
+Center's tabs, the model matrix and effort levels, the commands that upgrade
+Claude Code and Codex, whether corral offers its agent plugin, and a few
+advanced options.
 Saving writes the config file and keeps its comments and layout. If the root
 doesn't exist when the TUI starts, the settings screen opens so you can
 choose one.
@@ -246,6 +256,7 @@ root = "~/Code"                     # also --root / $CORRAL_ROOT
 scan_depth = 3
 nested_folders = false              # also list plain nested folders
 default_agents = ["sonnet/medium"]
+orchestrator_tab = "💎"             # an orchestrator session's tab name; "" = don't rename
 hide_models = ["5.6-sol"]           # built-in models you don't want offered
 favorites = ["~/Code/shop/api", "~"]  # favorite projects, in order
 
@@ -383,7 +394,11 @@ The `corral` plugin gives coding agents two skills:
   `/corral:orchestrator unattended <goal>` to leave it running: it answers
   what the goal clearly covers, accepts the folder-trust prompt only for
   project folders you named, stops its finished agents, leaves workspaces
-  open, and reports what it decided and what still waits for you.
+  open, and reports what it decided and what still waits for you. Its tab is
+  named `💎` so you can find it, also when you start it in a session that is
+  already open: the skill runs `corral name-orchestrator`, which only ever
+  renames the tab it runs in. `orchestrator_tab` in the config (settings
+  screen: Agents) changes the name; `""` turns it off.
 
 The repo is a plugin marketplace for both Claude Code and Codex, and corral
 installs the plugin for you. When the TUI starts, or a command runs at a

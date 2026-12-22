@@ -246,6 +246,12 @@ class Herdr:
     def snapshot(self) -> Snapshot:
         return Snapshot(self.workspaces(), self.tabs(), self.panes(), self.agents())
 
+    def own_tab(self) -> str:
+        """The tab of the pane this process runs in. herdr resolves the caller
+        itself, so it is right after the pane moved to another tab too. Only
+        for a process inside a pane ($HERDR_PANE_ID set)."""
+        return self.call("pane", "current", "--current")["pane"]["tab_id"]
+
     # writes
 
     def create_workspace(self, cwd: str, label: str) -> tuple[str, str, str]:

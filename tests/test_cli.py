@@ -706,3 +706,31 @@ def test_refused_prompts_are_usage_errors_before_herdr(run, herdr, argv, capsys)
     assert run(*argv) == cli.EXIT_USAGE
     assert "corral:" in capsys.readouterr().err
     assert herdr.calls == []
+
+
+# --- name-orchestrator (DEC-36) -----------------------------------------------
+
+
+def test_name_orchestrator_renames_only_its_own_tab(run, herdr, root, monkeypatch, capsys):
+    ws, first, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    mine, pane = herdr.create_tab(ws, str(root), "Opus•high")
+    monkeypatch.setenv("HERDR_PANE_ID", pane)
+    assert run("name-orchestrator", "--json") == cli.EXIT_OK
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"action": "renamed", "label": "💎", "tab": mine, "error": ""}
+    assert {t: v["label"] for t, v in herdr.tabs.items()} == {first: "1", mine: "💎"}
+    with pytest.raises(SystemExit):  # it takes no target
+        run("name-orchestrator", first)
+
+
+def test_name_orchestrator_reports_a_failed_rename(run, herdr, monkeypatch, capsys):
+    monkeypatch.setenv("HERDR_PANE_ID", "w9:p9")
+    assert run("name-orchestrator", "--json") == cli.EXIT_FAILED
+    out = json.loads(capsys.readouterr().out)
+    assert out["action"] == "failed"
+    assert "not found" in out["error"]
+
+
+def test_name_orchestrator_outside_herdr_is_a_usage_error(run, capsys):
+    assert run("name-orchestrator", "--json") == cli.EXIT_USAGE
+    assert "herdr pane" in capsys.readouterr().err

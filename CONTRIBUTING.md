@@ -16,7 +16,7 @@ The code is laid out in layers, each depending only on the ones above it:
 |---|---|
 | `herdr.py` | typed wrapper over the `herdr` CLI; raises `HerdrError(code, message)` |
 | `config.py` | XDG TOML config over built-in defaults, including the built-in models read from Claude Code and Codex; `save` writes it back, keeping comments (tomlkit) |
-| `labels.py` | `Model•effort[-N]` tab labels and agent names |
+| `labels.py` | `Model•effort[-N]` tab labels and agent names (an orchestrator's tab name is a setting, applied in `ops.py`) |
 | `projects.py` | scanning the root, workspace matching |
 | `tools.py` | the program a pane's command runs and whether it's installed; installing yazi and lazygit |
 | `harnesses.py` | the agent CLIs (Claude Code, Codex): versions, install method, upgrading them |

@@ -26,6 +26,9 @@ Center's Corral tab (DEC-31); corral.ops builds them.
 (DEC-32); corral.ops matches them against the scanned projects and changes
 the list.
 
+`orchestrator_tab` names the tabs of orchestrator sessions, "" for none
+(DEC-36); corral.ops applies it.
+
 [plugin] `install` is the off switch for offering, installing and re-pinning
 corral's agent plugin (DEC-33); corral.plugin does the rest.
 """
@@ -47,6 +50,8 @@ from pathlib import Path
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
 from tomlkit.items import AoT, Array, InlineTable, Null, Table, Whitespace
+
+from corral import labels
 
 EFFORT = "{effort}"
 
@@ -503,6 +508,7 @@ class Config:
     nested_folders: bool = False  # also list plain nested folders (DEC-24)
     prune: frozenset[str] = DEFAULT_PRUNE
     default_agents: tuple[str, ...] = ("sonnet/medium",)
+    orchestrator_tab: str = "💎"  # an orchestrator's tab name, "" = not renamed (DEC-36)
     refresh_seconds: float = 3.0
     agent_timeout_ms: int = 60000
     utility: Utility = field(default_factory=Utility)
@@ -756,6 +762,14 @@ def from_dict(data: dict) -> Config:
         cfg.prune = cfg.prune | frozenset(_expect(data, "prune_extra", list))
     if "default_agents" in data:
         cfg.default_agents = tuple(_expect(data, "default_agents", list))
+    if "orchestrator_tab" in data:
+        name = _expect(data, "orchestrator_tab", str).strip()
+        if labels.parse(name):  # it would count as that model's tab (DEC-36)
+            raise ConfigError(
+                f"orchestrator_tab: '{name}' reads as a Model{labels.BULLET}effort tab name; "
+                "use another"
+            )
+        cfg.orchestrator_tab = name
     if "refresh_seconds" in data:
         cfg.refresh_seconds = float(_expect(data, "refresh_seconds", (int, float)))
     if "agent_timeout_ms" in data:
@@ -877,6 +891,7 @@ def to_data(cfg: Config) -> dict:
         "scan_depth": cfg.scan_depth,
         "nested_folders": cfg.nested_folders,
         "default_agents": list(cfg.default_agents),
+        "orchestrator_tab": cfg.orchestrator_tab,
         "refresh_seconds": float(cfg.refresh_seconds),
         "agent_timeout_ms": cfg.agent_timeout_ms,
         "utility": {"enabled": u.enabled, "panes": [_pane_data(p) for p in u.panes]},
@@ -1443,6 +1458,11 @@ nested_folders = false
 
 # Agent tabs a new workspace gets, as "model/effort" specs.
 default_agents = ["sonnet/medium"]
+
+# The tab name of a session running the orchestrator skill
+# (/corral:orchestrator, or $corral:orchestrator in Codex), in place of
+# "Model•effort". "" leaves those tabs' names alone.
+orchestrator_tab = "💎"
 
 # Built-in models come from the agent CLIs installed here, each with its own
 # effort levels: Claude Code's aliases (opus, sonnet, fable, haiku and any
