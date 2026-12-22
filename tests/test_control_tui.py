@@ -114,7 +114,7 @@ async def test_a_list_made_in_the_screen_is_what_fresh_builds(herdr, cfg_path, r
         await accept(pilot, app, s)
         await press(pilot, s, "up")
         await press(pilot, s, "up")
-        assert [r[:2] for r in table(s)[1:]] == [
+        assert [[r[0], r[2]] for r in table(s)[1:]] == [
             ["Notes", "plain shell"],
             ["Monitor", "env --x"],
             ["Opus•high", "opus/high"],
@@ -200,7 +200,7 @@ async def test_a_missing_folder_or_program_is_pointed_out_not_refused(herdr, cfg
         await pilot.press("escape")
         await wait_for(pilot, lambda: app.screen is e)
         await accept(pilot, app, s)
-        assert [r[3] for r in table(s)[1:]] == [
+        assert [r[1] for r in table(s)[1:]] == [
             "✗ no-such-zz[/x] is not installed",
             "✗ no such folder",
         ]
