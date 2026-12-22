@@ -1297,6 +1297,26 @@ def test_stop_all_leaves_an_orchestrator_running(herdr, cfg, root, clock):
     assert set(herdr.agents) == {orch.pane}
 
 
+def test_stop_all_names_the_agents_it_leaves_running(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    [orch] = ops.tab(herdr, cfg, ["opus/high"], ws=ws, prompt=" /corral:orchestrator")
+    other = ops.up(herdr, cfg, root / "shop", agents=["sonnet"]).tabs[-1]
+    lines: list[str] = []
+
+    def stop_all() -> str:
+        lines.clear()
+        ops.stop(herdr, cfg, [], ws=ws, all_=True, report=lambda s, error=False: lines.append(s))
+        return "\n".join(lines)
+
+    said = stop_all()  # only the orchestrator is there
+    assert "💎" in said
+    assert orch.pane in said
+    assert "nothing running" not in said
+    assert other.pane not in said  # another workspace's agent
+    herdr.close_pane(orch.pane)
+    assert "nothing running" in stop_all()
+
+
 # --- close the others from Control Center (DEC-35) ------------------------------
 
 

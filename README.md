@@ -142,8 +142,8 @@ command (`" /corral:orchestrator …"` for Claude Code, `'$corral:orchestrator �
 for Codex) is named `💎` instead of `Model•effort`, or whatever
 `orchestrator_tab` says. It doesn't count as that model's tab: asking for the
 model opens a new one, and `corral stop --all` leaves the orchestrator
-running. When two agent tabs share a name, `corral stop` refuses it; give the
-pane id.
+running and says so. When two agent tabs share a name, `corral stop` refuses
+it; give the pane id.
 
 ### Starting fresh
 

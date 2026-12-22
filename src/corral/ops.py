@@ -740,24 +740,38 @@ def stop(
     report: Report = _quiet,
 ) -> list[StopResult]:
     """Stop agents by closing the panes hosting them -- herdr's own way to
-    stop an agent; there is no `herdr agent stop`."""
+    stop an agent; there is no `herdr agent stop`.
+
+    `all_` stops the running "Model•effort" tabs and reports every other
+    agent in the workspace, such as an orchestrator, as left running (DEC-36)."""
     ws = ws or self_workspace()
     if all_ and targets:
         raise ConfigError("--all and explicit targets are mutually exclusive")
     if not all_ and not targets:
-        raise ConfigError("give a target, or --all to stop every agent tab in the workspace")
+        raise ConfigError(
+            "give a target, or --all to stop every running <Model>•<effort> tab in the workspace"
+        )
     if all_ and not ws:
         raise ConfigError("no --workspace given and not running inside a herdr pane")
     snap = h.snapshot()
 
     todo: list[tuple[str, str, str]] = []  # (target, pane, name)
     out: list[StopResult] = []
+    left: list[str] = []  # what --all doesn't stop
     if all_:
         for t in agent_tabs(snap, ws, cfg):
             p = labels.parse(t.label)
             if t.running and p and cfg.model_by_display(p.display):
                 todo.append((t.label, t.pane_id, t.name))
-        if not todo:
+        stopping = {pane for _, pane, _ in todo}
+        tab_label = {t.id: t.label for t in snap.tabs_in(ws)}
+        for a in snap.agents:
+            if a.workspace_id == ws and a.pane_id not in stopping:
+                label = tab_label.get(a.tab_id, "")
+                left.append(
+                    " ".join(filter(None, [label, a.name and f"({a.name})", f"({a.pane_id})"]))
+                )
+        if not todo and not left:
             report(f"  nothing running in {ws}")
     else:
         for target in targets:
@@ -790,6 +804,8 @@ def stop(
         except HerdrError as e:
             report(f"  FAILED  {tag} ({pane}): {e.message}", error=True)
             out.append(StopResult(target, pane, name, "failed", e.message))
+    for tag in left:
+        report(f"  {'would leave' if dry_run else 'left'} running: {tag}")
     return out
 
 

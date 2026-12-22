@@ -139,9 +139,10 @@ corral close w5 --json                       # by id or exact label
 ```
 
 Stopping closes the agent's pane; herdr has no `agent stop`. When the user says
-to stop something, just do it. `--all` leaves an orchestrator's tab running. A
-label several agent tabs share fails (`ambiguous: ` and their pane ids): pass
-the pane id.
+to stop something, just do it. `--all` leaves an orchestrator's tab running,
+like any agent tab not named `Model•effort`, and names what it left on stderr
+(stdout without `--json`), not in the JSON. A label several agent tabs share
+fails (`ambiguous: ` and their pane ids): pass the pane id.
 
 Closing a workspace takes every tab, pane and agent with it, and herdr doesn't
 ask for confirmation. Run `--dry-run` first and be sure of the id. corral
