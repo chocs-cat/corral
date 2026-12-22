@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import subprocess
+from collections.abc import Generator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
@@ -121,11 +122,13 @@ class CorralApp(App):
         width: 76; height: auto; max-height: 90%;
         border: thick $accent; background: $surface; padding: 1 2;
     }
-    .dialog .title { margin-bottom: 1; }
-    #picker { height: 12; }
+    .dialog .title { width: 100%; margin-bottom: 1; }  /* the width wraps it */
+    .dialog > .title { dock: top; }
+    /* On a dialog, messages go to the top: its keys and buttons are at its foot. */
+    ModalScreen ToastRack { dock: top; align: right top; margin-bottom: 0; }
+    #picker { height: 12; max-height: 100%; }
     #picker OptionList { width: 1fr; height: 100%; }
-    #agents { height: auto; max-height: 14; }
-    #confirm-body { height: auto; max-height: 20; margin-bottom: 1; }
+    #agents, #commands { height: auto; max-height: 100%; }
     """
 
     BINDINGS = [
@@ -194,6 +197,7 @@ class CorralApp(App):
         self.expanded: set[str] = set()
         self.auto_expanded: set[str] = set()  # unfolded once for an open workspace
         self.busy: set[str] = set()
+        self.asking = False  # a close question is being prepared or is on screen
         self.filter_text = ""
         self.self_ws = ops.self_workspace()
         self.in_control_center = False  # self_ws is labelled Control Center (DEC-35)
@@ -961,6 +965,20 @@ class CorralApp(App):
         title = Content.assemble("Stop agents in ", (p.rel, "bold"), f" ({ws.id})")
         self.push_screen(StopPicker(title, running), picked)
 
+    @contextlib.contextmanager
+    def asking_once(self) -> Generator[bool]:
+        """Around preparing and asking a close question: False when one is
+        already under way. herdr takes a moment to answer, and the key pressed
+        again meanwhile must not ask a second time."""
+        if self.asking:
+            yield False
+            return
+        self.asking = True
+        try:
+            yield True
+        finally:
+            self.asking = False
+
     @work(group="ops")
     async def action_close_ws(self) -> None:
         p = self.target(need_ws=True)
@@ -976,22 +994,25 @@ class CorralApp(App):
                 markup=False,
             )
             return
-        ok, plan = await self.plan(ops.close, [ws.id])
-        if not ok:
-            self.log_line(f"  close plan failed: {plan}", error=True)
-            return
-        if await self.push_screen_wait(
-            Confirm(
-                Content.assemble(
-                    "Close workspace ",
-                    (ws.id, "bold"),
-                    f" '{ws.label}'? Every tab, pane and running agent in it goes too. "
-                    "This cannot be undone.",
-                ),
-                plan.strip(),
-            )
-        ):
-            self.run_op(p.rel, f"close {ws.id}", ops.close, [ws.id])
+        with self.asking_once() as first:
+            if not first:
+                return
+            ok, plan = await self.plan(ops.close, [ws.id])
+            if not ok:
+                self.log_line(f"  close plan failed: {plan}", error=True)
+                return
+            if await self.push_screen_wait(
+                Confirm(
+                    Content.assemble(
+                        "Close workspace ",
+                        (ws.id, "bold"),
+                        f" '{ws.label}'? Every tab, pane and running agent in it goes too. "
+                        "This cannot be undone.",
+                    ),
+                    plan.strip(),
+                )
+            ):
+                self.run_op(p.rel, f"close {ws.id}", ops.close, [ws.id])
 
     @work(group="ops")
     async def action_close_others(self) -> None:
@@ -1000,16 +1021,19 @@ class CorralApp(App):
         if OTHERS in self.busy:
             self.notify("closing the others is still running", severity="warning")
             return
-        try:
-            plan = await asyncio.to_thread(ops.plan_close_others, self.herdr, self.self_ws)
-        except (HerdrError, ConfigError) as e:
-            self.notify(str(e), title="Can't close the others", severity="error", markup=False)
-            return
-        if not plan.workspaces:
-            self.notify("No other workspaces to close", markup=False)
-            return
-        if await self.push_screen_wait(Confirm(others_question(plan), others_body(plan))):
-            self.run_op(OTHERS, "close others", ops.close_others, plan)
+        with self.asking_once() as first:
+            if not first:
+                return
+            try:
+                plan = await asyncio.to_thread(ops.plan_close_others, self.herdr, self.self_ws)
+            except (HerdrError, ConfigError) as e:
+                self.notify(str(e), title="Can't close the others", severity="error", markup=False)
+                return
+            if not plan.workspaces:
+                self.notify("No other workspaces to close", markup=False)
+                return
+            if await self.push_screen_wait(Confirm(others_question(plan), others_body(plan))):
+                self.run_op(OTHERS, "close others", ops.close_others, plan)
 
     def action_reveal(self) -> None:
         # Revealing changes nothing in herdr, so a busy row or one without a

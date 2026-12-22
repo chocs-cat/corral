@@ -55,12 +55,13 @@ def missing(stubs):
     return stubs
 
 
-async def test_install_installs_both(herdr, tmp_path, root, missing, notes):
+@pytest.mark.parametrize("key", ["i", "y"])
+async def test_install_installs_both(herdr, tmp_path, root, missing, notes, key):
     app, _ = app_for(herdr, tmp_path, root)
     async with app.run_test(size=(160, 50)) as pilot:
         offer = await asking(pilot, app)
         assert offer.titles == ["Claude Code", "Codex"]
-        await pilot.press("i")
+        await pilot.press(key)
         await done(pilot, app)
         assert not isinstance(app.screen, PluginOffer)
     assert plugin.status_of("claude").current

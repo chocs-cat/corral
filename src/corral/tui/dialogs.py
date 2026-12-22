@@ -3,7 +3,11 @@
 Textual parses a plain `str` as markup wherever it shows one, so text corral
 doesn't control (names, paths, errors, anything from the config) is always
 passed as `Content` or rich's `Text`, or with `markup=False` (#53). A dialog's
-title and body are shown as written."""
+title and body are shown as written.
+
+A dialog is a `.dialog` container whose keys are named in a `KeyHints` row,
+docked at its foot so it stays in view when the rest is taller than the
+terminal. What is above it scrolls: a list by itself, or a `DialogBody`."""
 
 from __future__ import annotations
 
@@ -13,7 +17,8 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.screen import ModalScreen
-from textual.widgets import Label, OptionList, SelectionList, Static
+from textual.style import Style
+from textual.widgets import Button, Label, OptionList, SelectionList, Static
 from textual.widgets.option_list import Option
 
 from corral import labels, ops
@@ -24,6 +29,62 @@ from corral.projects import AgentTab
 def as_written(text: str | Content) -> Content:
     """Text shown as it is, brackets included."""
     return Content(text) if isinstance(text, str) else text
+
+
+class KeyHints(Label):
+    """A dialog's keys, each hint clickable. A hint is its text and the screen
+    action a click runs, the one its key runs; a hint without an action is
+    plain text. `[b]…[/b]` marks up the keys: never pass text corral doesn't
+    control."""
+
+    DEFAULT_CSS = """
+    KeyHints { dock: bottom; margin-top: 1; width: 100%; }
+    KeyHints.dim { text-style: dim; }
+    """
+
+    def __init__(
+        self, *hints: tuple[str, str], gap: str = "  ", note: str = "", classes: str = ""
+    ) -> None:
+        parts = [
+            Content.from_markup(text).stylize(Style.from_meta({"@click": f"screen.{action}"}))
+            if action
+            else Content.from_markup(text)
+            for text, action in hints
+        ]
+        row = Content(gap).join(parts)
+        super().__init__(Content("\n").join([row, Content(note)]) if note else row, classes=classes)
+        self.auto_links = False  # looks like text, not like links
+
+
+class DialogBody(VerticalScroll):
+    """What a dialog shows above its key hints, scrolling when it's too tall."""
+
+    DEFAULT_CSS = """
+    DialogBody { height: auto; max-height: 100%; }
+    """
+
+
+class EditorFoot(Vertical):
+    """An editor's foot, in view while its fields scroll: the error line, then
+    Save and Cancel with their keys. The ids start with `prefix`."""
+
+    DEFAULT_CSS = """
+    EditorFoot { dock: bottom; height: auto; }
+    EditorFoot .buttons { height: auto; margin-top: 1; }
+    EditorFoot .buttons > Button { margin-right: 1; }
+    EditorFoot KeyHints { dock: none; width: auto; margin: 1 0 0 1; }
+    """
+
+    def __init__(self, prefix: str) -> None:
+        super().__init__()
+        self.prefix = prefix
+
+    def compose(self) -> ComposeResult:
+        yield Static(id=f"{self.prefix}-error")
+        with Horizontal(classes="buttons"):
+            yield Button("Save", variant="primary", id=f"{self.prefix}-save")
+            yield Button("Cancel", id=f"{self.prefix}-cancel")
+            yield KeyHints(("ctrl+s: save", "save"), ("esc: cancel", "cancel"), classes="dim")
 
 
 class AgentPicker(ModalScreen[str | None]):
@@ -53,7 +114,12 @@ class AgentPicker(ModalScreen[str | None]):
                     id="models",
                 )
                 yield OptionList(id="efforts")
-            yield Label("[dim]enter: choose  ←/→: switch list  esc: cancel[/dim]")
+            yield KeyHints(
+                ("enter: choose", "choose"),
+                ("←/→: switch list", "switch_list"),
+                ("esc: cancel", "cancel"),
+                classes="dim",
+            )
 
     def on_mount(self) -> None:
         models = self.query_one("#models", OptionList)
@@ -84,6 +150,15 @@ class AgentPicker(ModalScreen[str | None]):
         if self.model:
             self.dismiss(f"{self.model.key}/{event.option.id}")
 
+    def action_choose(self) -> None:
+        """What enter does in the list that has the focus."""
+        if isinstance(self.focused, OptionList):
+            self.focused.action_select()
+
+    def action_switch_list(self) -> None:
+        on_models = self.focused is self.query_one("#models")
+        self.query_one("#efforts" if on_models else "#models", OptionList).focus()
+
     def key_right(self) -> None:
         self.query_one("#efforts", OptionList).focus()
 
@@ -101,10 +176,6 @@ class CommandPicker(ModalScreen[str | None]):
 
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
-    DEFAULT_CSS = """
-    CommandPicker #commands { height: auto; max-height: 14; margin-bottom: 1; }
-    """
-
     def __init__(self, title: Content, commands: tuple[str, ...], optional: bool) -> None:
         super().__init__()
         self.title_text = title
@@ -114,7 +185,7 @@ class CommandPicker(ModalScreen[str | None]):
         with Vertical(classes="dialog"):
             yield Label(self.title_text, classes="title")
             yield OptionList(*[Content(c or "No command") for c in self.choices], id="commands")
-            yield Label("[dim]enter: choose  esc: cancel[/dim]")
+            yield KeyHints(("enter: choose", "choose"), ("esc: cancel", "cancel"), classes="dim")
 
     def on_mount(self) -> None:
         commands = self.query_one("#commands", OptionList)
@@ -124,6 +195,9 @@ class CommandPicker(ModalScreen[str | None]):
     @on(OptionList.OptionSelected, "#commands")
     def chosen(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(self.choices[event.option_index])
+
+    def action_choose(self) -> None:
+        self.query_one("#commands", OptionList).action_select()
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -156,17 +230,28 @@ class StopPicker(ModalScreen[list[str] | None]):
                 ],
                 id="agents",
             )
-            yield Label(
-                "[dim]space: toggle  a: all  s: stop selected  esc: cancel\n"
-                "Stopping closes the agent's pane.[/dim]"
+            yield KeyHints(
+                ("space: toggle", "toggle_agent"),
+                ("a: all", "select_all"),
+                ("s: stop selected", "stop"),
+                ("esc: cancel", "cancel"),
+                note="Stopping closes the agent's pane.",
+                classes="dim",
             )
+
+    def action_toggle_agent(self) -> None:
+        self.query_one(SelectionList).action_select()
 
     def action_select_all(self) -> None:
         self.query_one(SelectionList).select_all()
 
     def action_stop(self) -> None:
-        chosen = list(self.query_one(SelectionList).selected)
-        self.dismiss(chosen or None)
+        """Stop the ticked agents, and only those: with none ticked, say so
+        rather than guess at the highlighted one."""
+        if chosen := list(self.query_one(SelectionList).selected):
+            self.dismiss(chosen)
+        else:
+            self.notify("Tick an agent first (space)", severity="warning")
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -185,10 +270,14 @@ class Confirm(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
-            yield Label(self.title_text, classes="title")
-            with VerticalScroll(id="confirm-body"):
+            with DialogBody():
+                yield Label(self.title_text, classes="title")
                 yield Static(Content(self.body))
-            yield Label("[b]y[/b] proceed   [b]n[/b] cancel")
+            yield KeyHints(
+                ("[b]y[/b] proceed", "answer(True)"),
+                ("[b]n[/b] cancel", "answer(False)"),
+                gap="   ",
+            )
 
     def action_answer(self, yes: bool) -> None:
         self.dismiss(yes)
@@ -200,7 +289,7 @@ class PluginOffer(ModalScreen[str]):
     "never" (saves installing as off)."""
 
     BINDINGS = [
-        Binding("i", "answer('install')", "Install"),
+        Binding("i,y", "answer('install')", "Install"),
         Binding("n,escape", "answer('later')", "Not now"),
         Binding("d", "answer('never')", "Don't ask again"),
     ]
@@ -213,17 +302,22 @@ class PluginOffer(ModalScreen[str]):
     def compose(self) -> ComposeResult:
         names = " and ".join(self.titles)
         with Vertical(classes="dialog"):
-            yield Label(Content(f"Install corral's plugin in {names}?"), classes="title")
-            yield Static(
-                Content(
-                    "The plugin's skills teach agents corral's CLI, and let a session "
-                    f"orchestrate others (/corral:orchestrator). It is pinned to corral "
-                    f"{self.version}, and kept there when corral is upgraded. Turn this "
-                    "off in Settings (Harnesses); `corral plugin install` works either way."
-                ),
-                id="confirm-body",
+            with DialogBody():
+                yield Label(Content(f"Install corral's plugin in {names}?"), classes="title")
+                yield Static(
+                    Content(
+                        "The plugin's skills teach agents corral's CLI, and let a session "
+                        f"orchestrate others (/corral:orchestrator). It is pinned to corral "
+                        f"{self.version}, and kept there when corral is upgraded. Turn this "
+                        "off in Settings (Harnesses); `corral plugin install` works either way."
+                    )
+                )
+            yield KeyHints(
+                ("[b]i[/b] install", "answer('install')"),
+                ("[b]n[/b] not now", "answer('later')"),
+                ("[b]d[/b] don't ask again", "answer('never')"),
+                gap="   ",
             )
-            yield Label("[b]i[/b] install   [b]n[/b] not now   [b]d[/b] don't ask again")
 
     def action_answer(self, answer: str) -> None:
         self.dismiss(answer)

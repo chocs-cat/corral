@@ -54,7 +54,7 @@ from corral.config import (
     reshape,
 )
 from corral.herdr import AGENT_KINDS
-from corral.tui.dialogs import AgentPicker, Confirm
+from corral.tui.dialogs import AgentPicker, Confirm, DialogBody, EditorFoot, KeyHints
 from corral.tui.upgrades import harness_status
 
 PRESET = {p.key: p for p in PRESETS}
@@ -276,9 +276,13 @@ class FolderPicker(ModalScreen[Path | None]):
             yield Label(self.title_text, classes="title")
             yield FolderTree(self.start)
             yield Static(id="folder-chosen")
-            yield Label(
-                "[dim]↑/↓ move  →/enter open  backspace: parent folder  "
-                "c: choose  esc: cancel[/dim]"
+            yield KeyHints(
+                ("↑/↓ move", ""),
+                ("→/enter open", "open"),
+                ("backspace: parent", "up"),
+                ("c: choose", "choose"),
+                ("esc: cancel", "cancel"),
+                classes="dim",
             )
 
     def on_mount(self) -> None:
@@ -295,6 +299,9 @@ class FolderPicker(ModalScreen[Path | None]):
     def highlighted(self, event: DirectoryTree.NodeHighlighted) -> None:
         if event.node.data is not None:
             self.show(Path(event.node.data.path))
+
+    def action_open(self) -> None:
+        self.query_one(FolderTree).action_select_cursor()
 
     def action_up(self) -> None:
         tree = self.query_one(FolderTree)
@@ -319,8 +326,6 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
     ModelEditor .row > Input, ModelEditor .row > Select { width: 1fr; }
     ModelEditor .hint { margin-left: 12; color: $text-muted; height: auto; margin-bottom: 1; }
     ModelEditor #m-preview { height: auto; }
-    ModelEditor .buttons { height: auto; margin-top: 1; }
-    ModelEditor .buttons > Button { margin-right: 1; }
     """
 
     BINDINGS = [
@@ -347,44 +352,46 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
     def compose(self) -> ComposeResult:
         m = self.model
         with Vertical(classes="dialog"):
-            if m and self.new:
-                title = f"Customize {m.display} (replaces the built-in)"
-            else:
-                title = "Edit model" if m else "Add a model"
-            yield Label(Text(title), classes="title")
-            with Horizontal(classes="row"):
-                yield Label("Key", classes="field")
-                yield Input(m.key if m else "", placeholder="opus", id="m-key")
-            yield Static("what you type: corral tab KEY/high", classes="hint")
-            with Horizontal(classes="row"):
-                yield Label("Tab name", classes="field")
-                yield Input(m.display if m else "", placeholder="Opus", id="m-display")
-            with Horizontal(classes="row"):
-                yield Label("Agent", classes="field")
-                yield Select(
-                    [(Text(k), k) for k in self.kinds],
-                    value=m.tool if m else ("claude" if "claude" in self.kinds else self.kinds[0]),
-                    allow_blank=False,
-                    id="m-tool",
+            with DialogBody(can_focus=False):
+                if m and self.new:
+                    title = f"Customize {m.display} (replaces the built-in)"
+                else:
+                    title = "Edit model" if m else "Add a model"
+                yield Label(Text(title), classes="title")
+                with Horizontal(classes="row"):
+                    yield Label("Key", classes="field")
+                    yield Input(m.key if m else "", placeholder="opus", id="m-key")
+                yield Static("what you type: corral tab KEY/high", classes="hint")
+                with Horizontal(classes="row"):
+                    yield Label("Tab name", classes="field")
+                    yield Input(m.display if m else "", placeholder="Opus", id="m-display")
+                with Horizontal(classes="row"):
+                    yield Label("Agent", classes="field")
+                    yield Select(
+                        [(Text(k), k) for k in self.kinds],
+                        value=m.tool
+                        if m
+                        else ("claude" if "claude" in self.kinds else self.kinds[0]),
+                        allow_blank=False,
+                        id="m-tool",
+                    )
+                yield Static("the herdr agent kind, i.e. the program started", classes="hint")
+                with Horizontal(classes="row"):
+                    yield Label("Arguments", classes="field")
+                    yield Input(
+                        join_args(m.args) if m else "",
+                        placeholder="--model opus --effort {effort}",
+                        id="m-args",
+                    )
+                yield Static(
+                    "passed to the agent; {effort} becomes the effort level", classes="hint"
                 )
-            yield Static("the herdr agent kind, i.e. the program started", classes="hint")
-            with Horizontal(classes="row"):
-                yield Label("Arguments", classes="field")
-                yield Input(
-                    join_args(m.args) if m else "",
-                    placeholder="--model opus --effort {effort}",
-                    id="m-args",
-                )
-            yield Static("passed to the agent; {effort} becomes the effort level", classes="hint")
-            with Horizontal(classes="row"):
-                yield Label("Efforts", classes="field")
-                yield Input(" ".join(m.efforts) if m else "", id="m-efforts")
-            yield Static("the effort levels offered, lowest first", classes="hint")
-            yield Static(id="m-preview")
-            yield Static(id="m-error", classes="error")
-            with Horizontal(classes="buttons"):
-                yield Button("Save", variant="primary", id="m-save")
-                yield Button("Cancel", id="m-cancel")
+                with Horizontal(classes="row"):
+                    yield Label("Efforts", classes="field")
+                    yield Input(" ".join(m.efforts) if m else "", id="m-efforts")
+                yield Static("the effort levels offered, lowest first", classes="hint")
+                yield Static(id="m-preview")
+            yield EditorFoot("m")
 
     def on_mount(self) -> None:
         self.query_one("#m-key" if not self.model else "#m-display", Input).focus()
@@ -448,6 +455,7 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
             return None, "list at least one effort level"
         return ModelSpec(key, str(tool), display, args, levels), ""
 
+    @on(Input.Submitted)
     @on(Button.Pressed, "#m-save")
     def action_save(self) -> None:
         spec, error = self.build()
@@ -466,8 +474,6 @@ class CommandEditor(ModalScreen[str | None]):
 
     DEFAULT_CSS = """
     CommandEditor .hint { color: $text-muted; height: auto; }
-    CommandEditor .buttons { height: auto; margin-top: 1; }
-    CommandEditor .buttons > Button { margin-right: 1; }
     """
 
     BINDINGS = [
@@ -481,19 +487,18 @@ class CommandEditor(ModalScreen[str | None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
-            yield Label(
-                "Edit favorite command" if self.command else "Add a favorite command",
-                classes="title",
-            )
-            yield Input(self.command, placeholder="/corral:orchestrator", id="command")
-            yield Static(
-                "sent to the new agent as its first prompt; write a slash command as you "
-                "would type it",
-                classes="hint",
-            )
-            with Horizontal(classes="buttons"):
-                yield Button("Save", variant="primary", id="command-save")
-                yield Button("Cancel", id="command-cancel")
+            with DialogBody(can_focus=False):
+                yield Label(
+                    "Edit favorite command" if self.command else "Add a favorite command",
+                    classes="title",
+                )
+                yield Input(self.command, placeholder="/corral:orchestrator", id="command")
+                yield Static(
+                    "sent to the new agent as its first prompt; write a slash command as you "
+                    "would type it",
+                    classes="hint",
+                )
+            yield EditorFoot("command")
 
     def on_mount(self) -> None:
         self.query_one("#command", Input).focus()
@@ -525,7 +530,6 @@ class ControlTabEditor(ModalScreen[ControlTab | None]):
     to offer, and `others` are the list's other tabs, whose names are taken."""
 
     DEFAULT_CSS = """
-    ControlTabEditor .dialog { overflow-y: auto; }
     ControlTabEditor .row { height: auto; }
     ControlTabEditor .row > Label.field { width: 12; padding-top: 1; }
     ControlTabEditor .row > Input, ControlTabEditor .row > Select { width: 1fr; }
@@ -533,8 +537,6 @@ class ControlTabEditor(ModalScreen[ControlTab | None]):
     ControlTabEditor .row > Button { margin-left: 1; }
     ControlTabEditor .hint { margin-left: 12; color: $text-muted; height: auto; margin-bottom: 1; }
     ControlTabEditor .unused { display: none; }
-    ControlTabEditor .buttons { height: auto; margin-top: 1; }
-    ControlTabEditor .buttons > Button { margin-right: 1; }
     """
 
     BINDINGS = [
@@ -562,38 +564,36 @@ class ControlTabEditor(ModalScreen[ControlTab | None]):
         t = self.edited
         runs = "agent" if t.agent else "command" if t.command or self.adding else "shell"
         with Vertical(classes="dialog"):
-            yield Label(
-                "Add a Control Center tab" if self.adding else "Edit Control Center tab",
-                classes="title",
-            )
-            with Horizontal(classes="row"):
-                yield Label("Runs", classes="field")
-                yield Select(RUNS, value=runs, allow_blank=False, id="c-runs")
-            with Horizontal(classes="row runs-command"):
-                yield Label("Command", classes="field")
-                yield Input(t.command, placeholder="(plain shell)", id="c-command")
-            yield Static(id="c-command-status", classes="hint runs-command")
-            with Horizontal(classes="row runs-agent"):
-                yield Label("Agent", classes="field")
-                yield Static(id="c-agent")
-                yield Button("Choose…", id="c-agent-pick")
-            with Horizontal(classes="row"):
-                yield Label("Tab name", classes="field")
-                yield Input(t.name, id="c-name")
-            with Horizontal(classes="row"):
-                yield Label("Folder", classes="field")
-                yield Input(
-                    t.folder,
-                    placeholder="~",
-                    id="c-folder",
-                    suggester=PathSuggester(),
+            with DialogBody(can_focus=False):
+                yield Label(
+                    "Add a Control Center tab" if self.adding else "Edit Control Center tab",
+                    classes="title",
                 )
-                yield Button("Browse…", id="c-browse")
-            yield Static(id="c-folder-status", classes="hint")
-            yield Static(id="c-error")
-            with Horizontal(classes="buttons"):
-                yield Button("Save", variant="primary", id="c-save")
-                yield Button("Cancel", id="c-cancel")
+                with Horizontal(classes="row"):
+                    yield Label("Runs", classes="field")
+                    yield Select(RUNS, value=runs, allow_blank=False, id="c-runs")
+                with Horizontal(classes="row runs-command"):
+                    yield Label("Command", classes="field")
+                    yield Input(t.command, placeholder="(plain shell)", id="c-command")
+                yield Static(id="c-command-status", classes="hint runs-command")
+                with Horizontal(classes="row runs-agent"):
+                    yield Label("Agent", classes="field")
+                    yield Static(id="c-agent")
+                    yield Button("Choose…", id="c-agent-pick")
+                with Horizontal(classes="row"):
+                    yield Label("Tab name", classes="field")
+                    yield Input(t.name, id="c-name")
+                with Horizontal(classes="row"):
+                    yield Label("Folder", classes="field")
+                    yield Input(
+                        t.folder,
+                        placeholder="~",
+                        id="c-folder",
+                        suggester=PathSuggester(),
+                    )
+                    yield Button("Browse…", id="c-browse")
+                yield Static(id="c-folder-status", classes="hint")
+            yield EditorFoot("c")
 
     def on_mount(self) -> None:
         self.query_one("#c-runs", Select).focus()
@@ -664,6 +664,7 @@ class ControlTabEditor(ModalScreen[ControlTab | None]):
         start = Path(box.value.strip() or "~")
         self.app.push_screen(FolderPicker(start, "Choose where the tab starts"), chosen)
 
+    @on(Input.Submitted)
     @on(Button.Pressed, "#c-save")
     def action_save(self) -> None:
         tab = self.build()
@@ -727,6 +728,8 @@ class SettingsScreen(Screen[Config | None]):
     SettingsScreen #bottom { height: auto; padding: 0 1; border-top: solid $panel; }
     SettingsScreen #file { width: 1fr; padding-top: 1; color: $text-muted; }
     SettingsScreen #bottom Button { margin-left: 1; }
+    /* Messages go below the tabs, clear of Save and Cancel. */
+    SettingsScreen ToastRack { dock: top; align: right top; margin: 2 0 0 0; }
     """
 
     def __init__(
