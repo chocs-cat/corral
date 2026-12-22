@@ -421,7 +421,7 @@ class CorralApp(App):
         if saved is None:
             return
         if self.root_override:
-            saved.root = Path(self.root_override).expanduser()
+            saved.root = self.cfg.root  # the override, as this session started with it
         self.cfg = saved
         self.sub_title = config.tilde(saved.root)
         self.ptree = Tree(saved.root, {}, [])

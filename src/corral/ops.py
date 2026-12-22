@@ -68,12 +68,13 @@ class UpResult:
     workspace: str
     label: str
     path: str
-    action: str  # created | focused | planned
+    action: str  # created | focused | planned | failed
     tabs: list[TabResult] = field(default_factory=list)
+    error: str = ""
 
     @property
     def ok(self) -> bool:
-        return not any(t.failed for t in self.tabs)
+        return self.action != "failed" and not any(t.failed for t in self.tabs)
 
 
 @dataclass
@@ -563,12 +564,17 @@ def up(
     no existing workspace   -> build it
     existing                -> focus it, change nothing
     new                     -> build another even if the label is taken
+    path has unknown ~user  -> failed
 
     `prompt` goes to each agent tab built, once its agent is ready (DEC-34);
     a workspace only focused gets nothing (DEC-19).
     """
     prompt = check_prompt(prompt)
-    path = path.expanduser().resolve()
+    expanded = expand_user(path)
+    if expanded is None:
+        report(f"FAILED '{path}' — no such user", error=True)
+        return UpResult("", label or "", str(path), "failed", error="no such user")
+    path = expanded.resolve()
     if not path.is_dir():
         raise ConfigError(f"not a directory: {path}")
     label = label or label_for(path, cfg.root)
@@ -660,7 +666,16 @@ def tab(
     snap = h.snapshot()
     if not snap.workspace(ws):
         raise ConfigError(f"no workspace {ws}")
-    cwd = str(Path(cwd).expanduser()) if cwd else (workspace_cwd(snap, ws) or str(Path.cwd()))
+    if cwd:
+        expanded = expand_user(cwd)
+        if expanded is None:
+            error = f"{cwd}: no such user"
+            for s in specs:
+                report(f"  FAILED {s} — {error}", error=True)
+            return [TabResult(s, "failed", error=error) for s in specs]
+        cwd = str(expanded)
+    else:
+        cwd = workspace_cwd(snap, ws) or str(Path.cwd())
     out = []
     for s in specs:
         out.append(
@@ -713,6 +728,8 @@ def add_agent(
         )
         if built.action == "created":
             return built.tabs[-1]
+        if not built.workspace:
+            return TabResult(spec, "failed", error=built.error)
         ws = built.workspace  # it appeared since the look above, so up built nothing
     [res] = tab(
         h,

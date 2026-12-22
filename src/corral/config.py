@@ -574,9 +574,14 @@ class Config:
 
 def config_path() -> Path:
     if env := os.environ.get("CORRAL_CONFIG"):
-        return Path(env).expanduser()
+        return _expand(env, "$CORRAL_CONFIG")
     base = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
-    return Path(base).expanduser() / "corral" / "config.toml"
+    return _expand(base, "$XDG_CONFIG_HOME") / "corral" / "config.toml"
+
+
+def config_file(given: str | None = None) -> Path:
+    """The config file to use: `given` (--config), else config_path()."""
+    return _expand(given, "--config") if given else config_path()
 
 
 def load_file(path: Path | None = None) -> Config:
@@ -601,7 +606,7 @@ def load(path: Path | None = None, root: str | None = None) -> Config:
     cfg = load_file(path)
     override = root_override(root)
     if override:
-        cfg.root = Path(override).expanduser()
+        cfg.root = expand_root(override)
     return cfg
 
 
@@ -764,10 +769,7 @@ def _control_center(table: dict, cfg: Config) -> ControlCenter:
 def from_dict(data: dict) -> Config:
     cfg = Config()
     if "root" in data:
-        root = expand_user(_expect(data, "root", str))
-        if root is None:
-            raise ConfigError(f"root: {data['root']}: no such user")
-        cfg.root = root
+        cfg.root = expand_root(_expect(data, "root", str))
     if "scan_depth" in data:
         cfg.scan_depth = _expect(data, "scan_depth", int)
     if "nested_folders" in data:
@@ -918,6 +920,21 @@ def expand_user(path: str | Path) -> Path | None:
         return Path(path).expanduser()
     except RuntimeError:
         return None
+
+
+def _expand(path: str, what: str) -> Path:
+    """expand_user for a setting: an unknown ~user is a ConfigError that names
+    `what`."""
+    expanded = expand_user(path)
+    if expanded is None:
+        raise ConfigError(f"{what}: {path}: no such user")
+    return expanded
+
+
+def expand_root(root: str) -> Path:
+    """A project root as given (the file's, --root, $CORRAL_ROOT, the settings
+    screen's), with ~ expanded; ConfigError for an unknown ~user."""
+    return _expand(root, "root")
 
 
 def to_data(cfg: Config) -> dict:

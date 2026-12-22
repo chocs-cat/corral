@@ -1016,8 +1016,8 @@ class SettingsScreen(Screen[Config | None]):
     async def _scan_root(self) -> None:
         await asyncio.sleep(0.3)  # debounce typing
         status = self.query_one("#root-status", Static)
-        root = Path(self.query_one("#root", Input).value.strip() or "~").expanduser()
-        if not root.is_dir():
+        root = config.expand_user(self.query_one("#root", Input).value.strip() or "~")
+        if root is None or not root.is_dir():
             status.update(Text("✗ no such folder", style="red"))
             return
         try:
@@ -1707,6 +1707,7 @@ class SettingsScreen(Screen[Config | None]):
         root_text = self.query_one("#root", Input).value.strip()
         if not root_text:
             raise ConfigError("project root: enter a folder")
+        root = config.expand_root(root_text)
         depth = number("scan-depth", "scan depth", int)
         if not 0 <= depth <= 10:
             raise ConfigError("scan depth: use 0 to 10")
@@ -1734,7 +1735,7 @@ class SettingsScreen(Screen[Config | None]):
         utility = Utility(enabled, tuple(panes))
         return replace(
             self.orig,
-            root=Path(root_text).expanduser(),
+            root=root,
             scan_depth=depth,
             nested_folders=self.query_one("#nested-folders", Switch).value,
             prune=self.read_prune(),

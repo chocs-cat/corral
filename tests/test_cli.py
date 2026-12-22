@@ -734,3 +734,50 @@ def test_name_orchestrator_reports_a_failed_rename(run, herdr, monkeypatch, caps
 def test_name_orchestrator_outside_herdr_is_a_usage_error(run, capsys):
     assert run("name-orchestrator", "--json") == cli.EXIT_USAGE
     assert "herdr pane" in capsys.readouterr().err
+
+
+# --- an unknown ~user in a path (#50) ------------------------------------------
+
+
+def test_up_with_an_unknown_user_is_a_failed_target(run, herdr, capsys):
+    assert run("up", "~nosuchuser-zz/x", "--json") == cli.EXIT_FAILED
+    out, err = capsys.readouterr()
+    res = json.loads(out)
+    assert (res["action"], res["error"]) == ("failed", "no such user")
+    assert "FAILED '~nosuchuser-zz/x'" in err
+    assert not herdr.snapshot().workspaces
+
+
+def test_tab_with_an_unknown_user_cwd_fails_each_tab(run, herdr, root, capsys):
+    run("up", str(root / "courses"), "--no-agent", "--json")
+    ws = json.loads(capsys.readouterr().out)["workspace"]
+    before = len(herdr.snapshot().tabs_in(ws))
+    argv = ("tab", "opus", "sonnet", "-w", ws, "--cwd", "~nosuchuser-zz", "--json")
+    assert run(*argv) == cli.EXIT_FAILED
+    res = json.loads(capsys.readouterr().out)
+    assert [r["action"] for r in res] == ["failed", "failed"]
+    assert "no such user" in res[0]["error"]
+    assert len(herdr.snapshot().tabs_in(ws)) == before
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("--config", "~nosuchuser-zz/c.toml", "ls"),
+        ("--config", "~nosuchuser-zz/c.toml", "config", "path"),
+        ("--root", "~nosuchuser-zz", "ls"),
+        ("tui", "~nosuchuser-zz"),
+    ],
+)
+def test_an_unknown_user_in_the_config_file_or_root_is_a_config_error(run, argv, capsys):
+    assert run(*argv) == cli.EXIT_USAGE
+    assert "no such user" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("var", ["CORRAL_CONFIG", "CORRAL_ROOT", "XDG_CONFIG_HOME"])
+def test_an_unknown_user_in_the_environment_is_a_config_error(run, var, monkeypatch, capsys):
+    if var == "XDG_CONFIG_HOME":
+        monkeypatch.delenv("CORRAL_CONFIG")
+    monkeypatch.setenv(var, "~nosuchuser-zz")
+    assert run("ls") == cli.EXIT_USAGE
+    assert "no such user" in capsys.readouterr().err
