@@ -507,7 +507,10 @@ class CorralApp(App):
 
             fav = p.rel in self.favs
             # with favorites, a gutter for their star; without, the list as before
-            name = Text(("★ " if fav else "  ") if self.favs else "", style="yellow")
+            # (styled on its own: a base style would colour the whole cell, #153)
+            name = Text()
+            if self.favs:
+                name.append("★ " if fav else "  ", style="yellow")
             name.append(prefix, style="dim")
             has_kids = bool(self.shown_children(p.rel))
             folded = has_kids and not (filtering or p.rel in self.expanded)

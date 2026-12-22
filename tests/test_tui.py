@@ -262,6 +262,36 @@ async def test_favorites_have_a_section_and_each_project_shows_once(herdr, cfg, 
         assert rows(app) == [*favs, "scratch", "Archive", "cSolveWordle", "MCPs"]
 
 
+@pytest.mark.parametrize("favorite", [False, True])
+async def test_project_names_use_the_normal_text_colour(herdr, cfg, root, favorite):
+    ops.up(herdr, cfg, root / "shop" / "api")  # an open, nested project
+    if favorite:
+        cfg.favorites = (str(root / "courses"), str(root / "MCPs"))
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        table = app.query_one("#projects", DataTable)
+
+        def colours(rel: str, text: str) -> set[str | None]:
+            """The colours `text` is drawn in, on the project's row."""
+            line = table.render_line(table.get_row_index(rel) + table.header_height)
+            segments = [s for s in line if text in s.text]
+            assert segments, f"{text!r} isn't on the row of {rel}"
+            return {s.style.color.name if s.style and s.style.color else None for s in segments}
+
+        normal = app.theme_variables["foreground"].lower()
+        app.move_to("~")
+        await pilot.pause()
+        for rel in ("courses", "MCPs", "cSolveWordle", "Archive", "shop", "shop/api"):
+            assert colours(rel, rel.rpartition("/")[2]) == {normal}, rel
+        assert colours("shop/api", "●") == {"green"}
+        if favorite:
+            assert colours("MCPs", "★") == {"yellow"}
+        app.move_to("courses")  # under the cursor: like the rest of the row
+        await pilot.pause()
+        assert colours("courses", "courses") == colours("courses", "main") != {"yellow"}
+
+
 @pytest.fixture
 def fav_file(tmp_path, root, monkeypatch):
     """A config file the TUI's favorites keys save to, which `corral`
