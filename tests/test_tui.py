@@ -97,8 +97,7 @@ async def test_add_agent_twice_suffixes(herdr, cfg):
         app.move_to("courses")
         for _ in range(2):
             await pilot.press("a")
-            await pilot.pause(0.2)
-            assert isinstance(app.screen, AgentPicker)
+            await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
             await pilot.press("enter", "enter")  # sonnet (default) -> medium
             await wait_for(pilot, lambda: isinstance(app.screen, CommandPicker))
             await pilot.press("enter")  # "No command" is preselected
@@ -243,14 +242,14 @@ async def test_close_asks_first(herdr, cfg):
         await settle(pilot, app)
         app.move_to("courses")
         await pilot.press("x")
-        await pilot.pause(0.5)
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
         assert isinstance(app.screen, Confirm)
         assert "would close" in app.screen.body
         await pilot.press("n")
         await settle(pilot, app)
         assert ws in herdr.ws
         await pilot.press("x")
-        await pilot.pause(0.5)
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
         await pilot.press("y")
         await settle(pilot, app)
         assert ws not in herdr.ws
@@ -261,11 +260,10 @@ async def test_filter_keeps_ancestors(herdr, cfg):
     async with app.run_test(size=(150, 40)) as pilot:
         await settle(pilot, app)
         await pilot.press("slash", *"game", "enter")
-        await pilot.pause(0.2)
-        assert rows(app) == ["Archive", "Archive/2024", "Archive/2024/game-jam"]
+        found = ["Archive", "Archive/2024", "Archive/2024/game-jam"]
+        await wait_for(pilot, lambda: rows(app) == found)
         await pilot.press("escape")
-        await pilot.pause(0.2)
-        assert "courses" in rows(app)
+        await wait_for(pilot, lambda: "courses" in rows(app))
 
 
 async def click_key(pilot, app, description):
@@ -332,10 +330,9 @@ async def test_main_screen_keys_do_nothing_behind_a_dialog(herdr, cfg):
         await settle(pilot, app)
         app.move_to("courses")
         await pilot.press("a")
-        await pilot.pause(0.2)
-        assert isinstance(app.screen, AgentPicker)
+        await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
         await pilot.press("x", "s", "f", "K", "q")
-        await pilot.pause(0.3)
+        await settle(pilot, app)
         assert isinstance(app.screen, AgentPicker)
         assert app.is_running
         assert ws in herdr.ws
@@ -395,16 +392,14 @@ async def test_reveal_does_nothing_behind_another_screen(mac, herdr, cfg, opener
         await settle(pilot, app)
         app.move_to("courses")
         await pilot.press("a")
-        await pilot.pause(0.2)
-        assert isinstance(app.screen, AgentPicker)
+        await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
         await pilot.press("r")
-        await pilot.pause(0.3)
+        await settle(pilot, app)
         assert opener.calls == []
         await pilot.press("escape")
-        await pilot.pause(0.2)
+        await wait_for(pilot, lambda: len(app.screen_stack) == 1)
         await pilot.press("comma")
-        await pilot.pause(0.3)
-        assert len(app.screen_stack) > 1
+        await wait_for(pilot, lambda: len(app.screen_stack) > 1)
         assert not app.check_action("reveal", ())
 
 
@@ -696,7 +691,7 @@ async def test_close_others_asks_naming_agents_then_closes(herdr, cfg, monkeypat
         await settle(pilot, app)
         assert "Close others" in footer(app)
         await pilot.press("X")
-        await pilot.pause(0.5)
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
         assert isinstance(app.screen, Confirm)
         body = app.screen.body
         assert {courses, shop} <= {w.split()[0] for w in body.splitlines() if w.strip()}
@@ -705,7 +700,7 @@ async def test_close_others_asks_naming_agents_then_closes(herdr, cfg, monkeypat
         await settle(pilot, app)
         assert set(herdr.ws) == {cc, courses, shop}
         await pilot.press("X")
-        await pilot.pause(0.5)
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
         await pilot.press("y")
         await settle(pilot, app)
         assert list(herdr.ws) == [cc]
