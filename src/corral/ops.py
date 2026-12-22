@@ -699,21 +699,25 @@ def add_agent(
     prompt = None if command is None else command_prompt(kind, command)
     if not ws and (found := find_workspace(h.snapshot(), label, path)):
         ws = found.id
-    if ws:
-        [res] = tab(
-            h,
-            cfg,
-            [spec],
-            ws=ws,
-            cwd=str(path),
-            new=True,
-            focus=False,
-            prompt=prompt,
-            report=report,
+    if not ws:
+        built = up(
+            h, cfg, path, label=label, agents=[spec], focus=False, prompt=prompt, report=report
         )
-        return res
-    built = up(h, cfg, path, label=label, agents=[spec], focus=False, prompt=prompt, report=report)
-    return built.tabs[-1]
+        if built.action == "created":
+            return built.tabs[-1]
+        ws = built.workspace  # it appeared since the look above, so up built nothing
+    [res] = tab(
+        h,
+        cfg,
+        [spec],
+        ws=ws,
+        cwd=str(path),
+        new=True,
+        focus=False,
+        prompt=prompt,
+        report=report,
+    )
+    return res
 
 
 def resolve_agent(h: Herdr, snap: Snapshot, target: str, ws: str) -> list[tuple[str, str]]:
