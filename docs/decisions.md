@@ -741,3 +741,20 @@ favorite commands, and the TUI sends one to an agent it opens:
   tab gets the orchestrator's name (DEC-36). Other commands go as written.
 - **An undelivered command is reported** in the TUI (trust prompt, agent not
   ready), and the tab stays open. (#156)
+
+## DEC-38: A question is answered on purpose, and in full view (2026-12)
+
+Closing a workspace can't be undone, and three things could get in the way of
+answering its question safely: a stray mouse button, a message on top of it,
+and the question turning up over another dialog, since herdr takes a moment to
+say what would be closed.
+
+- **Only the left mouse button activates a dialog's key hint.** Terminals use
+  the others to paste or for a menu.
+- **No message covers an open question.** This holds for every question that
+  asks whether to go ahead. Messages wait until it is answered, then show for
+  the time they had left, so none is lost.
+- **A close question never opens on top of another dialog.** If one, or another
+  screen, opened while the question was being prepared, the question is dropped
+  and the log says so. Holding it back until the other dialog closes was the
+  alternative; it would ask about a key pressed a while ago. (#177, #178)

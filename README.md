@@ -211,7 +211,12 @@ The bar at the bottom shows the main keys, plus those that do something on the
 selected row: Stop with running agents, Close WS on an open workspace, and so
 on, as far as they fit. `?` lists every key; they all work whether or not the
 bar shows them. While you type a filter, the bar shows only the keys that work
-there. The keys named at the foot of a dialog can be clicked too.
+there. The keys named at the foot of a dialog can be clicked too, with the left
+mouse button.
+
+While corral asks you to confirm something, its messages wait until you have
+answered. If you open another dialog or screen before the question for `x` or
+`X` is ready, corral drops the question, closes nothing and says so in the log.
 
 | Key | Action |
 |---|---|

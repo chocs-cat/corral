@@ -5,7 +5,7 @@ import threading
 
 import pytest
 from textual.content import Content
-from textual.widgets import Input, OptionList, SelectionList, Static
+from textual.widgets import Input, OptionList, RichLog, SelectionList, Static
 from textual.widgets._toast import Toast
 
 from corral import config, ops
@@ -32,12 +32,13 @@ def app(herdr, root, tmp_path, monkeypatch) -> CorralApp:
     return CorralApp(config.load(path), herdr, config_path=path)
 
 
-async def click_hint(pilot, app, text: str) -> None:
+async def click_hint(pilot, app, text: str, button: int = 1) -> None:
     """Click the middle of a hint, where it is on the screen."""
     hints = app.screen.query_one(KeyHints)
     lines = str(hints.render()).split("\n")
     y = next(i for i, line in enumerate(lines) if text in line)
-    assert await pilot.click(hints, offset=(lines[y].index(text) + len(text) // 2, y))
+    at = (lines[y].index(text) + len(text) // 2, y)
+    assert await pilot.click(hints, offset=at, button=button)
     await pilot.pause()
 
 
@@ -129,6 +130,56 @@ async def test_a_workspace_is_closed_or_kept_with_the_mouse(app, root):
         await click_hint(pilot, app, "y proceed")
         await settle(pilot, app)
         assert ws not in app.herdr.ws
+
+
+@pytest.mark.parametrize("button", [2, 3])
+async def test_only_the_left_button_answers(app, root, button):
+    async with app.run_test(size=SIZE) as pilot:
+        ws = await with_shop(pilot, app, root)
+        await pilot.press("x")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        await click_hint(pilot, app, "y proceed", button)
+        await click_hint(pilot, app, "n cancel", button)
+        assert isinstance(app.screen, Confirm)
+        assert ws in app.herdr.ws
+        await pilot.press("n")
+        await settle(pilot, app)
+
+        answers = await show(pilot, app, screens(app, root)["favorite"])  # an editor's foot
+        await click_hint(pilot, app, "esc: cancel", button)
+        assert not answers
+
+
+def messages(app) -> list[str]:
+    return [str(t.render()) for t in app.screen.query(Toast) if t.region.height]
+
+
+@pytest.mark.parametrize("question", ["confirm", "plugin"])
+async def test_messages_wait_for_a_questions_answer(app, question):
+    body = "\n".join(f"  w{i} 'project {i}' {'long ' * 20}" for i in range(40))
+    async with app.run_test(size=SIZE, notifications=True) as pilot:
+        await settle(pilot, app)
+        app.clear_notifications()  # the start-up ones
+        app.notify("first " * 30, timeout=60)
+        app.notify("second", timeout=60)
+        await wait_for(pilot, lambda: len(messages(app)) == 2)
+
+        screen = Confirm("Close?", body) if question == "confirm" else PluginOffer(["Codex"], "1.0")
+        await show(pilot, app, screen)
+        app.notify("[third]", title="While asking", severity="error", timeout=60, markup=False)
+        await wait_for(pilot, lambda: len(app.held) == 3)
+        await pilot.pause()
+        assert not messages(app)
+        dialog = screen.query_one(".dialog")
+        for x, y in [(x, y) for x in range(80) for y in range(24)]:
+            if dialog.region.contains(x, y):
+                assert dialog in screen.get_widget_at(x, y)[0].ancestors_with_self
+
+        await pilot.press("n")
+        await wait_for(pilot, lambda: len(messages(app)) == 3)
+        assert "While asking" in messages(app)[-1]
+        assert "[third]" in messages(app)[-1]
+        assert not app.held
 
 
 async def test_the_pickers_choose_with_the_mouse(app, root):
@@ -241,10 +292,11 @@ async def test_enter_in_a_text_field_saves(app, root):
         assert answers[0].name == "Logs"
 
 
-@pytest.mark.parametrize("key", ["x", "X"])
-async def test_a_repeated_close_key_asks_once(app, root, monkeypatch, key):
+def slow_question(app, monkeypatch, key: str) -> tuple[list[str], threading.Event]:
+    """Hold up what `x` or `X` asks herdr until the event is set. The list
+    gets each request; `X` needs corral to run in Control Center."""
     ready = threading.Event()
-    asked = []
+    asked: list[str] = []
     name = "close" if key == "x" else "plan_close_others"
     real = getattr(ops, name)
 
@@ -253,14 +305,49 @@ async def test_a_repeated_close_key_asks_once(app, root, monkeypatch, key):
         ready.wait(10)
         return real(*args, **kwargs)
 
+    monkeypatch.setattr(ops, name, slow)
     if key == "X":
         monkeypatch.setenv(
             "HERDR_WORKSPACE_ID", app.herdr.create_workspace("/", "Control Center")[0]
         )
         app.self_ws = ops.self_workspace()
+    return asked, ready
+
+
+@pytest.mark.parametrize("key", ["x", "X"])
+@pytest.mark.parametrize("other", ["s", "comma"])
+async def test_a_close_question_never_opens_over_another_dialog(app, root, monkeypatch, key, other):
+    asked, ready = slow_question(app, monkeypatch, key)
     async with app.run_test(size=SIZE) as pilot:
         ws = await with_shop(pilot, app, root)
-        monkeypatch.setattr(ops, name, slow)
+        before = set(app.herdr.ws)
+        try:
+            await pilot.press(key)
+            await wait_for(pilot, lambda: bool(asked))
+            await pilot.press(other)
+            await wait_for(pilot, lambda: len(app.screen_stack) == 2)
+        finally:
+            ready.set()
+        opened = app.screen
+        assert isinstance(opened, StopPicker if other == "s" else SettingsScreen)
+        await settle(pilot, app)  # a question would hold this up
+        assert app.screen is opened
+        assert set(app.herdr.ws) == before
+        log = " ".join(line.text for line in app.query_one("#log", RichLog).lines)
+        assert "not asked" in log
+        assert (ws if key == "x" else "close others") in log
+
+        await pilot.press("escape")
+        await wait_for(pilot, lambda: len(app.screen_stack) == 1)
+        await pilot.press(key)  # the next press asks again
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+
+
+@pytest.mark.parametrize("key", ["x", "X"])
+async def test_a_repeated_close_key_asks_once(app, root, monkeypatch, key):
+    asked, ready = slow_question(app, monkeypatch, key)
+    async with app.run_test(size=SIZE) as pilot:
+        ws = await with_shop(pilot, app, root)
         try:
             await pilot.press(key, key, key)
             await wait_for(pilot, lambda: bool(asked))
