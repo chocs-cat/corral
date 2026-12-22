@@ -52,6 +52,16 @@ and says when an override is active.
 layout; saving unchanged settings leaves the file byte-for-byte alone. A new
 file starts from the commented `DEFAULT_TOML`.
 
+The settings screen re-reads the file when it saves and changes only the
+settings edited there; everything else stays as the file now has it. A list
+(models, panes, favorite commands, Control Center tabs) is one setting. When
+the file and the screen both changed a setting, the screen's value wins: the
+user has just pressed Save. When the file can't be read or the result isn't
+valid, nothing is saved and the screen keeps its edits.
+
+Changed 2026-12: added what happens to changes made to the file while the
+screen is open, because saving used to undo them.
+
 ## DEC-7: The settings screen ignores dotfile managers (2026-09)
 
 Saving writes the config file (through a symlink, if it is one) and nothing

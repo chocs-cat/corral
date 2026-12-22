@@ -2,7 +2,7 @@
 add an agent to a project (with a favorite command as its first prompt),
 name an orchestrator's tab, stop agents, close workspaces, reveal a folder in
 the file manager, start herdr over with one workspace, close every workspace
-but Control Center, mark favorite projects.
+but Control Center, mark favorite projects, save edited settings.
 
 Each takes a Herdr (real or fake), reports progress lines through `report`,
 and returns a result dataclass that the CLI prints or dumps as JSON.
@@ -18,7 +18,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 from corral import config, labels, tools
@@ -1197,6 +1197,54 @@ def _by_path(tree: Tree) -> dict[Path, str]:
         if (real := _real(p.path)) is not None:
             out.setdefault(real, rel)
     return out
+
+
+def _merge_settings(base: Config, edited: Config, current: Config) -> Config:
+    """`current` with the settings that differ between `base` and `edited`
+    taken from `edited`. A list is one setting; the utility tab's switch and
+    its panes are two, and so is each harness's."""
+
+    def pick(b, e, c):
+        return c if e == b else e
+
+    def pick_fields(b, e, c, skip: tuple[str, ...] = ()):
+        names = [f.name for f in fields(c) if f.name not in skip]
+        return replace(c, **{n: pick(getattr(b, n), getattr(e, n), getattr(c, n)) for n in names})
+
+    merged = pick_fields(base, edited, current, ("utility", "harnesses", "builtin_models", "path"))
+    merged.utility = pick_fields(base.utility, edited.utility, current.utility)
+    merged.harnesses = {
+        name: pick(base.harnesses.get(name), edited.harnesses.get(name, h), h)
+        for name, h in current.harnesses.items()
+    }
+    return merged
+
+
+def _check_settings(cfg: Config) -> None:
+    config.from_dict(config.to_data(cfg))
+    if not cfg.root.is_dir():
+        raise ConfigError(f"project root: {config.tilde(cfg.root)} is not a folder")
+
+
+def save_settings(base: Config, edited: Config, path: Path) -> Config:
+    """Save what was edited between `base` and `edited` to the config file at
+    `path`, and return the settings it then holds. The file is re-read and
+    only those settings change, so edits made to it since `base` was loaded
+    are kept; where both changed the same setting, `edited` wins (DEC-6).
+    ConfigError, with nothing written, when the file can't be read any more or
+    the result isn't valid."""
+    current = config.load_file(path)
+    if base.path and not current.path:
+        raise ConfigError(f"{path}: the file is gone")
+    merged = _merge_settings(base, edited, current)
+    try:
+        _check_settings(merged)
+    except ConfigError as e:
+        _check_settings(edited)  # wrong whatever the file says now: say just that
+        raise ConfigError(f"{e} (the config file has changed since it was opened)") from None
+    config.save(merged, path)
+    merged.path = path
+    return merged
 
 
 def favorite_projects(cfg: Config, tree: Tree) -> list[str]:

@@ -584,13 +584,14 @@ def load_file(path: Path | None = None) -> Config:
     --root and $CORRAL_ROOT override a session, but never belong in the file."""
     path = path or config_path()
     data: dict = {}
-    if path.is_file():
-        try:
+    try:
+        found = path.is_file()
+        if found:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
-        except (OSError, tomllib.TOMLDecodeError) as e:
-            raise ConfigError(f"{path}: {e}") from e
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        raise ConfigError(f"{path}: {e}") from e
     cfg = from_dict(data)
-    cfg.path = path if path.is_file() else None
+    cfg.path = path if found else None
     return cfg
 
 
@@ -614,6 +615,14 @@ def _expect(data: dict, key: str, kind: type | tuple[type, ...], where: str = ""
     if not isinstance(v, kind):
         raise ConfigError(f"{where}{key}: expected {getattr(kind, '__name__', kind)}")
     return v
+
+
+def _strings(data: dict, key: str) -> list[str]:
+    value = _expect(data, key, list)
+    for i, v in enumerate(value):
+        if not isinstance(v, str):
+            raise ConfigError(f"{key}[{i}]: expected text, got {v!r}")
+    return value
 
 
 def _percent(table: dict, key: str, default: int) -> int:
@@ -755,17 +764,20 @@ def _control_center(table: dict, cfg: Config) -> ControlCenter:
 def from_dict(data: dict) -> Config:
     cfg = Config()
     if "root" in data:
-        cfg.root = Path(_expect(data, "root", str)).expanduser()
+        root = expand_user(_expect(data, "root", str))
+        if root is None:
+            raise ConfigError(f"root: {data['root']}: no such user")
+        cfg.root = root
     if "scan_depth" in data:
         cfg.scan_depth = _expect(data, "scan_depth", int)
     if "nested_folders" in data:
         cfg.nested_folders = _expect(data, "nested_folders", bool)
     if "prune" in data:
-        cfg.prune = frozenset(_expect(data, "prune", list))
+        cfg.prune = frozenset(_strings(data, "prune"))
     if "prune_extra" in data:
-        cfg.prune = cfg.prune | frozenset(_expect(data, "prune_extra", list))
+        cfg.prune = cfg.prune | frozenset(_strings(data, "prune_extra"))
     if "default_agents" in data:
-        cfg.default_agents = tuple(_expect(data, "default_agents", list))
+        cfg.default_agents = tuple(_strings(data, "default_agents"))
     if "orchestrator_tab" in data:
         name = _expect(data, "orchestrator_tab", str).strip()
         if labels.parse(name):  # it would count as that model's tab (DEC-36)
@@ -817,6 +829,8 @@ def from_dict(data: dict) -> Config:
             args = m.get("args", [])
             if isinstance(args, str):
                 args = args.split()
+            if not isinstance(args, list):
+                raise ConfigError(f"{where}args: expected array")
             levels = m.get("efforts", [])
             if not isinstance(levels, list):
                 raise ConfigError(f"{where}efforts: expected array")
@@ -1398,23 +1412,32 @@ def _place_tabs(text: str, tabs: str) -> str:
 def save(cfg: Config, path: Path) -> None:
     """Write cfg to path, keeping the file's comments and layout.
 
-    A key is written if the file already has it or its value differs from
-    the default, so saving an untouched default leaves the file alone. A new
-    file starts from DEFAULT_TOML. Invalid settings raise ConfigError before
-    anything is written; a symlinked file is written through the link."""
+    A setting the file already says, however it words it, is left alone
+    (DEC-6). Any other is written if the file has its key or its value differs
+    from the default. A new file starts from DEFAULT_TOML. Invalid settings
+    raise ConfigError before anything is written; a symlinked file is written
+    through the link."""
     data = to_data(cfg)
     from_dict(data)  # validate
     try:
         text = path.read_text(encoding="utf-8") if path.is_file() else DEFAULT_TOML
         doc = tomlkit.parse(text)
         in_file = tomllib.loads(text)
-    except (OSError, TOMLKitError, tomllib.TOMLDecodeError) as e:
+    except (OSError, UnicodeDecodeError, TOMLKitError, tomllib.TOMLDecodeError) as e:
         raise ConfigError(f"{path}: {e}") from e
+    try:
+        now = to_data(from_dict(in_file))
+    except ConfigError:  # a file that doesn't load: write every setting
+        now = {}
     defaults = to_data(Config())
-    for key in ("prune", "prune_extra"):
-        if key in doc and key not in data:
-            del doc[key]
+    prune_keys = ("prune", "prune_extra")  # one setting, in two forms
+    if not now or any(now.get(k) != data.get(k) for k in prune_keys):
+        for key in prune_keys:
+            if key in doc and key not in data:
+                del doc[key]
     for key, value in data.items():
+        if key in now and now[key] == value:
+            continue
         if key not in doc and value == defaults.get(key):
             continue
         if key in ("models", "hide_models") and not value:
