@@ -210,7 +210,8 @@ TUI or edit the file.
 The bar at the bottom shows the main keys, plus those that do something on the
 selected row: Stop with running agents, Close WS on an open workspace, and so
 on, as far as they fit. `?` lists every key; they all work whether or not the
-bar shows them. The keys named at the foot of a dialog can be clicked too.
+bar shows them. While you type a filter, the bar shows only the keys that work
+there. The keys named at the foot of a dialog can be clicked too.
 
 | Key | Action |
 |---|---|
@@ -225,7 +226,8 @@ bar shows them. The keys named at the foot of a dialog can be clicked too.
 | `f` | make the project a favorite, or stop it being one |
 | `K` `J` (shift+↑ ↓) | move a favorite up or down in the favorites section |
 | `→` `←` space | unfold / fold / toggle the tree |
-| `/` `g` `q` | filter (esc clears it), refresh, quit |
+| `/` | filter the list by path: enter or `↓` goes to the list, esc clears the filter |
+| `g` `q` | refresh, quit |
 | `?` | list every key |
 | `U` | upgrades: Claude Code's and Codex's versions, and upgrading them |
 | `,` | settings |

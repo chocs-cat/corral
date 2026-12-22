@@ -268,6 +268,49 @@ async def test_filter_keeps_ancestors(herdr, cfg):
         assert "courses" in rows(app)
 
 
+async def click_key(pilot, app, description):
+    key = next(k for k in app.screen.query(FooterKey) if k.description == description)
+    assert await pilot.click(key)
+
+
+async def test_the_filter_shows_its_own_keys_and_leads_to_the_list(herdr, cfg):
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, app)
+        table, box = app.query_one(ProjectTable), app.query_one("#filter", Input)
+        typing = {"List", "Clear filter"}
+        await pilot.press("slash", *"game")
+        await wait_for(pilot, lambda: footer(app) == typing)
+        await pilot.press("down")
+        await wait_for(pilot, lambda: footer(app) >= {"Open", "Quit", "Clear filter"})
+        assert app.focused is table
+        assert rows(app) == ["Archive", "Archive/2024", "Archive/2024/game-jam"]
+
+        await pilot.press("slash")  # both keys answer the mouse too
+        await wait_for(pilot, lambda: footer(app) == typing)
+        await click_key(pilot, app, "List")
+        await wait_for(pilot, lambda: app.focused is table)
+        assert app.filter_text == "game"
+        await pilot.press("slash")
+        await wait_for(pilot, lambda: footer(app) == typing)
+        await click_key(pilot, app, "Clear filter")
+        await wait_for(pilot, lambda: app.focused is table)
+        assert not box.display
+        assert "courses" in rows(app)
+
+
+async def test_enter_closes_an_empty_filter(herdr, cfg):
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, app)
+        box = app.query_one("#filter", Input)
+        await pilot.press("slash")
+        assert box.display
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: app.focused is app.query_one(ProjectTable))
+        assert not box.display
+
+
 async def test_workers_outliving_the_widgets_do_not_crash(herdr, cfg):
     """A refresh or details worker that runs while the app tears down its
     widgets (quit mid-refresh) must return quietly, not raise NoMatches."""

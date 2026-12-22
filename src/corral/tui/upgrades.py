@@ -78,8 +78,8 @@ class UpgradeScreen(Screen[None]):
             yield Static(
                 "The agent CLIs corral starts in agent tabs. Each is upgraded the way it "
                 "was installed (Homebrew, npm, or its own update command) unless you set "
-                "another command in Settings (,) → Harnesses. Agents already running keep "
-                "their version until restarted.",
+                "another command in Settings (press , in the project list) → Harnesses. "
+                "Agents already running keep their version until restarted.",
                 classes="note",
             )
             for h in harnesses.HARNESSES:
@@ -160,6 +160,9 @@ class UpgradeScreen(Screen[None]):
 
     @on(Button.Pressed, "#upgrade-all")
     def action_upgrade_all(self) -> None:
+        if len(self.info) < len(harnesses.HARNESSES):  # the first check's first pass
+            self.notify("still checking what is installed -- try again in a moment")
+            return
         names = [name for name, st in self.info.items() if st.installed]
         if not names:
             self.notify("nothing to upgrade: neither Claude Code nor Codex is installed")
