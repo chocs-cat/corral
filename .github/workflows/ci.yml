@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master, chunk/f20261222-06]
+    branches: [master]
   pull_request:
 
 jobs:
@@ -55,7 +55,7 @@ jobs:
         timeout-minutes: 1
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/already_passed.py "$GITHUB_REPOSITORY" 1f2d10e1e501476580436bd85d1dc25a6744a4aa
+        run: python3 scripts/already_passed.py "$GITHUB_REPOSITORY" "$GITHUB_SHA"
 
   lint:
     name: lint (ruff, ty)
