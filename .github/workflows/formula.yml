@@ -70,29 +70,12 @@ jobs:
           done
           exit 1
 
-  # The checks run on Linux, never on GitHub's macOS runners (DEC-38). The
-  # formula is the same on both, but a failure only macOS would have isn't
-  # seen here. The Ubuntu image has Homebrew but leaves it off PATH.
-  audit:
-    # Beside the install, not after it: brew spends half a minute installing
-    # the audit's own gems.
-    needs: tap
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Audit the tap's formula
-        run: |
-          set -euo pipefail
-          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-          brew tap chocs-cat/tap
-          # Homebrew only audits a formula somebody has trusted.
-          brew trust chocs-cat/tap
-          brew audit --strict chocs-cat/tap/corral-herdr
-
   install:
     needs: tap
+    # Linux, never GitHub's macOS runners (DEC-38). The formula is the same on
+    # both, but a failure only macOS would have isn't seen here.
     runs-on: ubuntu-latest
-    # About 3 minutes, most of it pip building each resource, and the build
+    # Takes about 4: over 2 are pip building each resource, and the build
     # tools it needs, from source, as Homebrew has it do.
     timeout-minutes: 10
     steps:
@@ -101,9 +84,11 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          # The Ubuntu image has Homebrew but leaves it off PATH.
           eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-          # The README's command: installing by full name taps the repo and
-          # trusts the formula.
+          # The README's command, first: installing by full name taps the repo
+          # and trusts the formula, which Homebrew needs before it audits one.
           brew install chocs-cat/tap/corral-herdr
+          brew audit --strict chocs-cat/tap/corral-herdr
           test "$(corral --version)" = "corral $VERSION"
           brew test chocs-cat/tap/corral-herdr
