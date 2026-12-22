@@ -198,7 +198,7 @@ class CorralApp(App):
         self.self_ws = ops.self_workspace()
         self.in_control_center = False  # self_ws is labelled Control Center (DEC-35)
         self.scanned = False
-        self.favorites_lock = asyncio.Lock()
+        self.favorites_lock = asyncio.Lock()  # a save, or a rescan reading the list
         # The plugin look at start (DEC-33): "" until it starts, then
         # looking, waiting (to ask, behind another screen), asking, done.
         self.plugin_look_state = ""
@@ -444,13 +444,16 @@ class CorralApp(App):
     async def action_rescan(self) -> None:
         tree = await asyncio.to_thread(projects.scan, self.cfg)
         # Pick up favorites changed elsewhere (`corral favorite`, an editor):
-        # only that key, so the session's root override stays (DEC-5).
-        with contextlib.suppress(ConfigError):  # a file that won't load: keep ours
-            file_cfg = await asyncio.to_thread(config.load_file, self.config_path)
-            if file_cfg.path:  # and no file at all, too
-                self.cfg.favorites = file_cfg.favorites
-        self.favs = await asyncio.to_thread(ops.favorite_projects, self.cfg, tree)
-        self.ptree = tree
+        # only that key, so the session's root override stays (DEC-5). Under
+        # the lock, so a list read before a favorites key saves can't be shown
+        # after it (#106).
+        async with self.favorites_lock:
+            with contextlib.suppress(ConfigError):  # a file that won't load: keep ours
+                file_cfg = await asyncio.to_thread(config.load_file, self.config_path)
+                if file_cfg.path:  # and no file at all, too
+                    self.cfg.favorites = file_cfg.favorites
+            self.favs = await asyncio.to_thread(ops.favorite_projects, self.cfg, tree)
+            self.ptree = tree
         self.scanned = True
         await self._refresh_herdr()
 
