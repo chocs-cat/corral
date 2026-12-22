@@ -60,6 +60,7 @@ from corral.tui.dialogs import AgentPicker, Confirm, DialogBody, EditorFoot, Key
 from corral.tui.upgrades import harness_status
 
 PRESET = {p.key: p for p in PRESETS}
+SCAN_DEBOUNCE = 0.3  # seconds of no typing before the root is scanned again
 CUSTOM = "custom"  # the #util-shape value for a file layout that is no preset (DEC-28)
 PRESET_NOTE = (
     "The first tab of every workspace. Pick a layout, then give each pane a command, or "
@@ -1072,7 +1073,7 @@ class SettingsScreen(Screen[Config | None]):
             await self._scan_root()
 
     async def _scan_root(self) -> None:
-        await asyncio.sleep(0.3)  # debounce typing
+        await asyncio.sleep(SCAN_DEBOUNCE)
         status = self.query_one("#root-status", Static)
         root = config.expand_user(self.query_one("#root", Input).value.strip() or "~")
         if root is None or not root.is_dir():

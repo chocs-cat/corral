@@ -61,7 +61,19 @@ async def open_settings(pilot, app) -> SettingsScreen:
 
 async def show_tab(pilot, screen, tab: str) -> None:
     screen.query_one(TabbedContent).active = tab
-    await pilot.pause(0.1)
+    await wait_for(pilot, lambda: bool(screen.query_one(f"#{tab}").region.height))
+
+
+async def model_editor(pilot, app) -> ModelEditor:
+    """The model editor just opened, once its fields can be filled in."""
+    await wait_for(
+        pilot,
+        lambda: (
+            isinstance(app.screen, ModelEditor)
+            and any(w.is_mounted for w in app.screen.query("#m-tool"))
+        ),
+    )
+    return app.screen
 
 
 def saved(path: Path) -> dict:
@@ -78,7 +90,7 @@ async def test_save_applies_root_and_utility(app, cfg_path, tmp_path):
         s.query_one("#root", Input).value = str(other)
         await show_tab(pilot, s, "tab-utility")
         s.query_one("#util-cmd-0", Input).value = "htop"
-        await settle(pilot, app, 0.5)
+        await settle(pilot, app)
         assert "1 project" in str(s.query_one("#root-status").render())
         await pilot.press("ctrl+s")
         await settle(pilot, app)
@@ -114,10 +126,10 @@ async def test_nested_folders_switch_rescans_and_saves(app, cfg_path, tmp_path):
         switch = s.query_one("#nested-folders", Switch)
         assert switch.value is False  # the file doesn't set it
         s.query_one("#root", Input).value = str(other)
-        await settle(pilot, app, 0.5)
+        await settle(pilot, app)
         assert "1 project," in str(s.query_one("#root-status").render())
         switch.value = True
-        await settle(pilot, app, 0.5)
+        await settle(pilot, app)
         assert "2 projects," in str(s.query_one("#root-status").render())
         await pilot.press("ctrl+s")
         await settle(pilot, app)
@@ -265,8 +277,7 @@ async def test_custom_again_restores_the_files_shape(herdr, cfg_path, monkeypatc
         assert "Pick a layout" in str(s.query_one("#util-note").render())
         s.query_one("#util-cmd-1", Input).value = "tig"
         s.query_one("#util-pct-1", Input).value = "30"
-        await pilot.pause(0.1)
-        assert [r[0] for r in rows(s)] == ["top", "bottom"]
+        await wait_for(pilot, lambda: [r[0] for r in rows(s)] == ["top", "bottom"])
         await pick(pilot, s, "custom")
         assert rows(s) == [("[files]", "yazi", False, None), ("git", "tig", False, "30")]
         assert s.collect().utility.panes == (
@@ -381,12 +392,10 @@ async def test_the_enabled_switch_disables_the_picker_and_rows(app):
         widgets = [s.query_one("#util-shape"), *s.query("#util-panes Input, #util-panes Switch")]
         assert len(widgets) == 1 + 3 + 3 + 2
         s.query_one("#util-enabled", Switch).value = False
-        await pilot.pause(0.1)
-        assert all(w.disabled for w in widgets)
+        await wait_for(pilot, lambda: all(w.disabled for w in widgets))
         assert "no utility tab" in str(s.query_one("#util-diagram").render())
         s.query_one("#util-enabled", Switch).value = True
-        await pilot.pause(0.1)
-        assert not any(w.disabled for w in widgets)
+        await wait_for(pilot, lambda: not any(w.disabled for w in widgets))
 
 
 async def test_add_remove_and_reorder_default_agents(app, cfg_path):
@@ -394,10 +403,9 @@ async def test_add_remove_and_reorder_default_agents(app, cfg_path):
         s = await open_settings(pilot, app)
         await show_tab(pilot, s, "tab-agents")
         await pilot.click("#agent-add")
-        await pilot.pause(0.2)
-        assert isinstance(app.screen, AgentPicker)
+        await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
         await pilot.press("up", "enter", "down", "enter")  # sonnet is highlighted: opus -> high
-        await pilot.pause(0.2)
+        await wait_for(pilot, lambda: app.screen is s)
         assert s.default_agents == ["sonnet/medium", "opus/high"]
         await pilot.click("#agent-up")  # the new one is highlighted
         assert s.default_agents == ["opus/high", "sonnet/medium"]
@@ -458,37 +466,33 @@ async def test_model_editor_adds_and_edits(app, cfg_path):
         s = await open_settings(pilot, app)
         await show_tab(pilot, s, "tab-models")
         await pilot.click("#model-add")
-        await pilot.pause(0.2)
-        ed = app.screen
-        assert isinstance(ed, ModelEditor)
+        ed = await model_editor(pilot, app)
         ed.query_one("#m-key", Input).value = "gem"
         ed.query_one("#m-display", Input).value = "Gemini"
-        ed.query_one("#m-tool").value = "gemini"
+        ed.query_one("#m-tool", Select).value = "gemini"
         ed.query_one("#m-args", Input).value = "--model pro --effort {effort}"
-        await pilot.pause(0.1)
-        assert "gemini --model pro --effort" in str(ed.query_one("#m-preview").render())
+        preview = ed.query_one("#m-preview")
+        await wait_for(pilot, lambda: "gemini --model pro --effort" in str(preview.render()))
         await pilot.press("ctrl+s")
-        await pilot.pause(0.2)
+        await wait_for(pilot, lambda: app.screen is s)
         assert [m.key for m in s.custom] == ["gem"]
         # a second custom model can't take the first one's key
         await pilot.click("#model-add")
-        await pilot.pause(0.2)
-        app.screen.query_one("#m-key", Input).value = "gem"
-        app.screen.query_one("#m-display", Input).value = "Other"
+        ed = await model_editor(pilot, app)
+        ed.query_one("#m-key", Input).value = "gem"
+        ed.query_one("#m-display", Input).value = "Other"
         await pilot.press("ctrl+s")
         assert isinstance(app.screen, ModelEditor)  # refused
         await pilot.press("escape")
-        await pilot.pause(0.2)
+        await wait_for(pilot, lambda: app.screen is s)
         # customize a built-in: a custom model with its key replaces it
         s.query_one("#builtin-table", DataTable).move_cursor(row=1)  # sonnet
         await pilot.click("#builtin-customize")
-        await pilot.pause(0.2)
-        ed = app.screen
-        assert isinstance(ed, ModelEditor)
+        ed = await model_editor(pilot, app)
         assert ed.query_one("#m-key", Input).disabled
         ed.query_one("#m-display", Input).value = "Son"
         await pilot.press("ctrl+s")
-        await pilot.pause(0.2)
+        await wait_for(pilot, lambda: app.screen is s)
         assert [(m.key, m.display) for m in s.custom] == [("gem", "Gemini"), ("sonnet", "Son")]
         assert "replaced by custom" in str(
             s.query_one("#builtin-table", DataTable).get_row("sonnet")
@@ -496,10 +500,10 @@ async def test_model_editor_adds_and_edits(app, cfg_path):
         # rename a model a default agent uses: the default follows it
         s.query_one("#custom-table", DataTable).move_cursor(row=1)
         await pilot.click("#model-edit")
-        await pilot.pause(0.2)
-        app.screen.query_one("#m-key", Input).value = "son"
+        ed = await model_editor(pilot, app)
+        ed.query_one("#m-key", Input).value = "son"
         await pilot.press("ctrl+s")
-        await pilot.pause(0.2)
+        await wait_for(pilot, lambda: app.screen is s)
         assert s.default_agents == ["son/medium"]
         await pilot.press("ctrl+s")
         await settle(pilot, app)
@@ -518,14 +522,16 @@ async def test_hiding_a_default_agents_model_drops_it_from_defaults(app, cfg_pat
         s = await open_settings(pilot, app)
         await show_tab(pilot, s, "tab-models")
         s.query_one("#builtin-table", DataTable).move_cursor(row=1)  # sonnet
-        await pilot.pause(0.1)
+        await pilot.pause()
         await pilot.click("#builtin-hide")
         assert s.default_agents == []
         assert str(s.query_one("#builtin-hide", Button).label) == "Show"
         s.query_one("#builtin-table", DataTable).move_cursor(row=2)  # fable
-        await pilot.pause(0.1)
+        await pilot.pause()
         await pilot.click("#builtin-hide")
-        await pilot.pause(0.2)
+        hide = s.query_one("#builtin-hide", Button)
+        # A button takes no click while its press animation runs.
+        await wait_for(pilot, lambda: str(hide.label) == "Show" and not hide.has_class("-active"))
         await pilot.click("#builtin-hide")  # and back
         await pilot.press("ctrl+s")
         await settle(pilot, app)
@@ -551,13 +557,11 @@ async def test_cancel_asks_only_when_something_changed(app, cfg_path):
         assert s.query_one("#util-cmd-0", Input).disabled
         assert s.query_one("#util-shape", Select).disabled
         await pilot.press("escape")
-        await pilot.pause(0.3)  # not settle: the cancel worker waits on the dialog
-        assert isinstance(app.screen, Confirm)
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
         await pilot.press("n")
-        await pilot.pause(0.3)
-        assert app.screen is s  # still editing
+        await wait_for(pilot, lambda: app.screen is s)  # still editing
         await pilot.press("escape")
-        await pilot.pause(0.3)
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
         await pilot.press("y")
         await settle(pilot, app)
         assert not isinstance(app.screen, SettingsScreen)
@@ -569,7 +573,7 @@ async def test_bad_values_are_not_saved(app, cfg_path, tmp_path):
     async with app.run_test(size=(160, 50)) as pilot:
         s = await open_settings(pilot, app)
         s.query_one("#root", Input).value = str(tmp_path / "nowhere")
-        await settle(pilot, app, 0.5)
+        await settle(pilot, app)
         assert "no such folder" in str(s.query_one("#root-status").render())
         await pilot.press("ctrl+s")
         await settle(pilot, app)
@@ -597,11 +601,10 @@ async def test_browse_picks_a_folder(app, root):
     async with app.run_test(size=(160, 50)) as pilot:
         s = await open_settings(pilot, app)
         await pilot.click("#browse")
-        await pilot.pause(0.3)
-        assert isinstance(app.screen, FolderPicker)
+        await wait_for(pilot, lambda: isinstance(app.screen, FolderPicker))
         await pilot.press("backspace")  # up to the root's parent
         await pilot.press("c")
-        await pilot.pause(0.2)
+        await wait_for(pilot, lambda: app.screen is s)
         assert Path(s.query_one("#root", Input).value).expanduser() == root.parent
 
 
@@ -623,7 +626,7 @@ async def test_main_screen_keys_do_nothing_on_other_screens(app, herdr, root):
         s = await open_settings(pilot, app)
         s.query_one("#browse").focus()
         await pilot.press("x", "o", "a", "q")
-        await pilot.pause(0.3)
+        await settle(pilot, app)
         assert app.screen is s
         assert app.is_running
         assert ws in herdr.ws
@@ -632,10 +635,9 @@ async def test_main_screen_keys_do_nothing_on_other_screens(app, herdr, root):
         await settle(pilot, app)
         app.move_to("courses")
         await pilot.press("a")
-        await pilot.pause(0.2)
-        assert isinstance(app.screen, AgentPicker)
+        await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
         await pilot.press("x", "s")
-        await pilot.pause(0.3)
+        await settle(pilot, app)
         assert isinstance(app.screen, AgentPicker)
 
 
@@ -682,15 +684,14 @@ async def test_install_a_missing_tool_from_settings(app, no_lazygit):
         s = await open_settings(pilot, app)
         await show_tab(pilot, s, "tab-utility")
         s.query_one("#util-cmd-2", Input).value = "lazygit"
-        await pilot.pause(0.1)
-        assert "install it below" in str(s.query_one("#util-status-2").render())
+        status = s.query_one("#util-status-2")
+        await wait_for(pilot, lambda: "install it below" in str(status.render()))
         assert s.query_one("#tool-lazygit-install").has_class("hidden") is False
         assert "brew install lazygit" in str(s.query_one("#tool-lazygit-status").render())
         s.query_one("#tool-lazygit-install", Button).press()
-        await pilot.pause(0.3)
-        assert isinstance(app.screen, Confirm)
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
         await pilot.press("y")
-        await pilot.pause(0.5)
+        await settle(pilot, app)
         assert app.screen is s
         assert "lazygit" in no_lazygit
         assert "✓" in str(s.query_one("#util-status-2").render())
@@ -814,8 +815,8 @@ async def test_harnesses_tab_shows_versions_and_saves_the_command(app, cfg_path,
         assert not s.query(".harness-upgrade")  # upgrading is the upgrades screen's job
 
         s.query_one("#h-codex-command", Input).value = "brew upgrade --greedy codex"
-        await pilot.pause(0.1)
-        assert "yours, instead of" in str(s.query_one("#h-codex-hint").render())
+        hint = s.query_one("#h-codex-hint")
+        await wait_for(pilot, lambda: "yours, instead of" in str(hint.render()))
         await pilot.press("ctrl+s")
         await settle(pilot, app)
         assert not isinstance(app.screen, SettingsScreen)
@@ -840,17 +841,15 @@ async def test_upgrades_screen(app, harness_calls):
         await pilot.press("x")  # main-screen keys do nothing here
         assert app.screen is u
         await pilot.press("a")  # upgrade all: only codex is installed
-        await pilot.pause(0.3)
-        assert isinstance(app.screen, Confirm)
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
         assert "Codex 1.0 → 1.1" in app.screen.body
         await pilot.press("y")
-        await pilot.pause(0.5)
+        await settle(pilot, app)
         assert app.screen is u
         assert harness_calls == [("codex", ["brew"])]
 
         await pilot.press("escape")
-        await pilot.pause(0.1)
-        assert not isinstance(app.screen, UpgradeScreen)
+        await wait_for(pilot, lambda: not isinstance(app.screen, UpgradeScreen))
 
 
 GRID_50 = """\
@@ -930,8 +929,9 @@ async def test_the_screen_draws_the_layout(herdr, cfg_path, root, monkeypatch):
         want = layout_diagram(reshape(Utility().panes, PRESETS[-1].panes))
         assert str(s.query_one("#util-diagram").render()) == want
         s.query_one("#util-pct-1", Input).value = "30"
-        await pilot.pause(0.1)
-        assert str(s.query_one("#util-diagram").render()) == layout_diagram(s.read_panes())
+        assert layout_diagram(s.read_panes()) != want
+        diagram = s.query_one("#util-diagram")
+        await wait_for(pilot, lambda: str(diagram.render()) == layout_diagram(s.read_panes()))
 
 
 async def test_the_screen_shows_names_literally_and_lists_what_it_cant_draw(

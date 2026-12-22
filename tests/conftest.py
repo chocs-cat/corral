@@ -10,6 +10,7 @@ import pytest
 
 from corral import config, harnesses, ops, plugin
 from corral.config import Config, Utility
+from corral.tui import settings
 from tests.fake_herdr import FakeHerdr
 
 
@@ -77,6 +78,13 @@ def _no_real_plugin_commands(monkeypatch):
 
     monkeypatch.setattr(plugin, "_which", which)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_scan_debounce(monkeypatch):
+    """The settings screen scans the root as it opens, and `settle` waits for
+    that, so its pause for typing would be waited out in every test."""
+    monkeypatch.setattr(settings, "SCAN_DEBOUNCE", 0)
 
 
 @dataclass
