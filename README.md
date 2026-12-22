@@ -68,7 +68,9 @@ open and rename the project's files), and
 [lazygit](https://github.com/jesseduffield/lazygit), a terminal UI for git
 (stage, commit, branch, rebase and push with single keys). A pane whose
 program isn't installed opens a plain shell, and so does lazygit's pane when
-the project isn't in a git repo. corral can install them for you,
+the project isn't in a git repo. A command that herdr fails to launch is a
+failure: `corral up` reports it and exits `1`, and the workspace stays open
+with that pane at a shell. corral can install the two programs for you,
 with Homebrew, pacman, or `go install` for lazygit:
 
 ```sh

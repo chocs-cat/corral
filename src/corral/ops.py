@@ -62,6 +62,10 @@ class TabResult:
         """The tab failed, or its agent should have been prompted and wasn't."""
         return self.action == "failed" or bool(self.prompt_error)
 
+    @property
+    def ok(self) -> bool:
+        return not self.failed
+
 
 @dataclass
 class UpResult:
@@ -376,11 +380,12 @@ def can_run(command: str, folder: Path, report: Report) -> bool:
 
 def build_utility_tab(
     h: Herdr, cfg: Config, tab: str, root_pane: str, cwd: str, label: str, report: Report
-) -> str:
+) -> tuple[str, str]:
     """Label the tab and build the configured panes from its single one, in
     list order: each later pane splits an earlier one (DEC-27). Runs each
-    pane's command (a git-only pane's only inside a git work tree) and
-    returns the pane left with the focus."""
+    pane's command (a git-only pane's only inside a git work tree). Returns
+    the pane left with the focus, and the commands herdr wouldn't launch and
+    why ("" if none): a failure, unlike a command skipped on purpose."""
     u = cfg.utility
     focused = u.focused()
     h.rename_tab(tab, label)
@@ -398,6 +403,7 @@ def build_utility_tab(
             focus=pane.name == focused.name,
             ratio=(100 - pane.percent) / 100,
         )
+    errors: list[str] = []
     in_git: bool | None = None  # asked once, and only if a git-only pane needs it
     for pane in u.panes:
         cmd = pane.command
@@ -414,10 +420,12 @@ def build_utility_tab(
         try:
             h.pane_run(ids[pane.name], cmd)
         except HerdrError as e:
-            report(f"  warn   {cmd} failed to launch: {e.message}", error=True)
+            left = f"pane {ids[pane.name]} left at a shell"
+            report(f"  FAILED {cmd} — didn't launch: {e.message}; {left}", error=True)
+            errors.append(f"{cmd} didn't launch: {e.message}")
     parts = " / ".join(p.command or "shell" for p in u.panes)
     report(f"  added  {label} ({parts})")
-    return ids[focused.name]
+    return ids[focused.name], "; ".join(errors)
 
 
 def make_agent_tab(
@@ -614,8 +622,8 @@ def up(
     report(f"workspace {ws} '{label}' -> {cwd}")
     res = UpResult(ws, label, cwd, "created")
     if cfg.utility.enabled:
-        build_utility_tab(h, cfg, tab1, pane1, cwd, label, report)
-        res.tabs.append(TabResult(label, "added", pane=pane1))
+        _, error = build_utility_tab(h, cfg, tab1, pane1, cwd, label, report)
+        res.tabs.append(TabResult(label, "failed" if error else "added", pane=pane1, error=error))
     else:
         h.rename_tab(tab1, label)
     snap = h.snapshot()
@@ -711,10 +719,11 @@ def add_agent(
     ws: str = "",
     command: str | None = None,
     report: Report = _quiet,
-) -> TabResult:
+) -> list[TabResult]:
     """Open a new agent tab for a project, even beside one of the same model
     and effort: in its workspace (`ws`, else the one found by `label`), or in
-    a workspace built with this agent only. Moves no focus.
+    a workspace built with this agent only. Moves no focus. Returns the tabs
+    it opened, the agent's last: a built workspace's utility tab comes first.
 
     A favorite `command` goes to the new agent, and only to it, as its first
     prompt (DEC-37); when it can't, the result says why and the tab stays."""
@@ -727,11 +736,11 @@ def add_agent(
             h, cfg, path, label=label, agents=[spec], focus=False, prompt=prompt, report=report
         )
         if built.action == "created":
-            return built.tabs[-1]
+            return built.tabs
         if not built.workspace:
-            return TabResult(spec, "failed", error=built.error)
+            return [TabResult(spec, "failed", error=built.error)]
         ws = built.workspace  # it appeared since the look above, so up built nothing
-    [res] = tab(
+    return tab(
         h,
         cfg,
         [spec],
@@ -742,7 +751,6 @@ def add_agent(
         prompt=prompt,
         report=report,
     )
-    return res
 
 
 def resolve_agent(h: Herdr, snap: Snapshot, target: str, ws: str) -> list[tuple[str, str]]:

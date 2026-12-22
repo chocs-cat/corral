@@ -398,6 +398,14 @@ Each pane has:
   missing program. For lazygit, which has nothing to show outside a repo
   (#42).
 
+**A command herdr fails to launch is a failure.** The utility tab's result is
+`failed` and names the command, `corral up` exits 1 and the TUI's log ends in
+"failed"; the workspace and the pane, at a shell, stay open. Keeping it a
+warning, since the pane is still usable, would have let `up` report success
+for a tab that isn't what the config asks for. The two plain-shell cases
+above, a missing program and a git-only pane outside a repo, are intended and
+don't count. (#166)
+
 An empty list, a duplicate name, a `split` naming a missing or later pane,
 another direction, a percent out of range or a second `focus` is a config
 error (exit 2). `enabled = false` still drops the tab.

@@ -56,7 +56,7 @@ def built_utility(herdr, cfg, root, *panes: Pane):
     herdr.focused.clear()
     _, tab, pane = herdr.create_workspace(str(root), "x")
     lay = replace(cfg, utility=Utility(panes=panes))
-    got = ops.build_utility_tab(herdr, lay, tab, pane, str(root), "x", ops._quiet)
+    got, _ = ops.build_utility_tab(herdr, lay, tab, pane, str(root), "x", ops._quiet)
     ids = [p for p, v in herdr.panes.items() if v["tab"] == tab]
     by_name = dict(zip([p.name for p in panes], ids, strict=True))
     splits = [c[1:] for c in herdr.calls if c[0] == "split"]
@@ -1243,7 +1243,7 @@ def test_a_favorite_command_as_each_agent_reads_it(kind, command, sent):
     [("opus/high", " /corral:orchestrator"), ("sol/high", "$corral:orchestrator")],
 )
 def test_the_orchestrator_command_works_on_either_harness(herdr, cfg, root, clock, spec, sent):
-    res = ops.add_agent(
+    *_, res = ops.add_agent(
         herdr, cfg, root / "courses", spec, label="courses", command="/corral:orchestrator"
     )
     assert (res.label, res.prompted) == ("💎", True)
@@ -1257,7 +1257,7 @@ def test_a_command_opens_a_new_tab_beside_the_same_model(herdr, cfg, root, clock
     ws = ops.up(herdr, cfg, path, agents=["sonnet"]).workspace
     # `ws` unknown, as when the workspace opened after the caller last looked
     for known, suffix in ((ws, "-2"), ("", "-3")):
-        res = ops.add_agent(
+        *_, res = ops.add_agent(
             herdr, cfg, path, "sonnet/medium", label="courses", ws=known, command="go"
         )
         assert (res.label, res.prompted) == (f"Sonnet{B}medium{suffix}", True)
@@ -1280,7 +1280,7 @@ def test_add_agent_uses_a_workspace_that_appears_while_it_looks(
         return snap
 
     monkeypatch.setattr(herdr, "snapshot", snapshot)
-    res = ops.add_agent(herdr, cfg, path, "sonnet/medium", label="courses", command="go")
+    [res] = ops.add_agent(herdr, cfg, path, "sonnet/medium", label="courses", command="go")
     assert (res.action, res.label, res.prompted) == ("added", f"Sonnet{B}medium", True)
     assert herdr.prompts == [(res.pane, "go")]
     assert list(herdr.ws) == opened
