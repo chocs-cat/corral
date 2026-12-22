@@ -98,7 +98,8 @@ a bug, stopped and closed the user's real workspace. So:
   `tests/test_settings_tui.py`). They settle with `tests/tui_helpers.settle`,
   which counts a superseded (cancelled) worker as settled and fails with
   `TimeoutError` rather than hanging while a worker waits on a dialog
-  (`push_screen_wait`); use `pilot.pause()` there.
+  (`push_screen_wait`); wait for the dialog with `wait_for` there, not for a
+  fixed time.
 - App-level key bindings fire on every screen. `CorralApp.check_action`
   disables the project list's keys while another screen is on top; add new
   main-screen actions to `MAIN_SCREEN_ACTIONS`.
@@ -106,6 +107,8 @@ a bug, stopped and closed the user's real workspace. So:
   its own.
 - To look at the TUI: in `run_test`, `app.save_screenshot("x.svg")`, then
   `rsvg-convert -w 1400 x.svg -o x.png`.
+- Keep lengthy or repeated test runs to what the question needs: the tests a
+  change touches while you work, the whole gate before a commit.
 - The shell may be zsh, which doesn't word-split `$var`; wrap bash-isms in
   `bash -c`.
 
