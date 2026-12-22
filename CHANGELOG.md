@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.2](https://github.com/chocs-cat/corral/compare/v0.17.1...v0.17.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* count a utility pane whose command fails to launch as a failure ([#196](https://github.com/chocs-cat/corral/issues/196)) ([1f2d10e](https://github.com/chocs-cat/corral/commit/1f2d10e1e501476580436bd85d1dc25a6744a4aa))
+
 ## [0.17.1](https://github.com/chocs-cat/corral/compare/v0.17.0...v0.17.1) (2026-12-22)
 
 
