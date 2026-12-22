@@ -2,6 +2,7 @@
 
 import json
 import os
+import threading
 from itertools import pairwise
 
 import pytest
@@ -574,6 +575,39 @@ async def test_the_bar_shows_the_move_keys_only_on_a_favorite(herdr, root, fav_f
         await press_on(pilot, app, "courses", "f", until=lambda: "Move" in footer(app))
         app.move_to("MCPs")
         await wait_for(pilot, lambda: "Move" not in footer(app))
+
+
+async def test_a_rescan_during_a_favorites_save_keeps_the_new_list(
+    herdr, root, fav_file, monkeypatch
+):
+    """The rescan has read the old list when the key is pressed (#106)."""
+    app = fav_app(herdr, fav_file)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        load, read, release = config.load_file, threading.Event(), threading.Event()
+
+        def slow_load(path=None):
+            cfg = load(path)
+            if not read.is_set():  # the rescan's: hold on to what it read
+                read.set()
+                release.wait(10)
+            return cfg
+
+        monkeypatch.setattr(config, "load_file", slow_load)
+        try:
+            await pilot.press("g")
+            await wait_for(pilot, read.is_set)
+            save_waits = app.favorites_lock.locked()
+            app.move_to("courses")
+            await pilot.press("f")
+            if not save_waits:  # let the save finish first, so the rescan ends last
+                await wait_for(pilot, lambda: app.favs == ["courses"])
+        finally:
+            release.set()
+        await settle(pilot, app)
+        assert app.favs == ["courses"]
+        assert rows(app)[0] == "courses"
+    assert load(fav_file).favorites == (str(root / "courses"),)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
