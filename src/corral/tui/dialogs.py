@@ -10,7 +10,7 @@ docked at its foot so it stays in view when the rest is taller than the
 terminal. What is above it scrolls: a list by itself, or a `DialogBody`.
 
 A dialog that asks before something is done is a `Question`: no message covers
-it (DEC-38)."""
+it."""
 
 from __future__ import annotations
 
@@ -65,8 +65,8 @@ class KeyHints(Label):
         self.auto_links = False  # looks like text, not like links
 
     def on_click(self, event: Click) -> None:
-        """Only the left button answers (DEC-38): terminals use the others to
-        paste or for a menu."""
+        """Only the left button answers: terminals use the others to paste or
+        for a menu."""
         if event.button != 1:
             # Widget's own handler runs the action, here and in each container
             # the click would bubble up to.
@@ -277,7 +277,7 @@ class StopPicker(ModalScreen[list[str] | None]):
 
 class Question(ModalScreen[ScreenResultType]):
     """A dialog asking whether to go ahead. The app holds its messages back
-    while one is open, so nothing covers what it asks (DEC-38)."""
+    while one is open, so nothing covers what it asks."""
 
     @property
     def corral(self) -> CorralApp:

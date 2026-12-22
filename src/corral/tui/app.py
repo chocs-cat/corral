@@ -422,7 +422,8 @@ class CorralApp(App):
                 markup=False,
             )
 
-    # messages and questions (DEC-38)
+    # messages and questions: a message shown over a question could hide what
+    # it asks, so messages wait until it is answered; none is dropped
 
     def question_open(self) -> bool:
         return any(isinstance(s, Question) for s in self.screen_stack)
@@ -1044,7 +1045,8 @@ class CorralApp(App):
 
     async def ask_to_close(self, what: str, key: str, question: Confirm) -> bool:
         """Ask a close question, unless another dialog or screen has opened
-        while it was being prepared: then drop it, and log that (DEC-38)."""
+        while it was being prepared: then drop it, and log that. Asked once
+        the other one closes, it would be about a key pressed a while ago."""
         if len(self.screen_stack) > 1:
             self.log_line(f"{what}: not asked, another dialog was open -- press {key} to try again")
             return False
