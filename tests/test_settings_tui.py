@@ -127,6 +127,37 @@ async def test_nested_folders_switch_rescans_and_saves(app, cfg_path, tmp_path):
     assert saved(cfg_path)["nested_folders"] is True
 
 
+@pytest.mark.parametrize(
+    ("setting", "before", "typed", "after"),
+    [
+        # Only extras in the field: the built-in list (node_modules) still applies.
+        ("", "2 projects,", "beta", "1 project,"),
+        # The file replaces the built-in list, so the field is the whole list.
+        ('prune = ["beta"]\n', "2 projects,", "", "3 projects,"),
+    ],
+)
+async def test_the_root_check_follows_the_prune_field(
+    herdr, cfg_path, tmp_path, monkeypatch, setting, before, typed, after
+):
+    other = tmp_path / "Work"
+    for name in ("alpha", "beta", "node_modules"):
+        (other / name).mkdir(parents=True)
+    app = settings_app(herdr, cfg_path, f'root = "{other}"\n{setting}', monkeypatch)
+    async with app.run_test(size=(160, 50)) as pilot:
+        s = await open_settings(pilot, app)
+
+        def status() -> str:
+            return str(s.query_one("#root-status").render())
+
+        await wait_for(pilot, lambda: before in status())
+        s.query_one("#prune", Input).value = typed
+        await wait_for(pilot, lambda: after in status())
+        await pilot.press("ctrl+s")
+        await settle(pilot, app)
+        listed = [rel for rel in app.ptree.nodes if rel != "~"]
+        assert after.startswith(f"{len(listed)} project")  # the list agrees with the check
+
+
 async def test_nested_folders_switch_shows_the_files_value(herdr, cfg_path, monkeypatch):
     monkeypatch.delenv("CORRAL_ROOT", raising=False)
     cfg_path.write_text(

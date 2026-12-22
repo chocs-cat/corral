@@ -998,6 +998,7 @@ class SettingsScreen(Screen[Config | None]):
 
     @on(Input.Changed, "#root")
     @on(Input.Changed, "#scan-depth")
+    @on(Input.Changed, "#prune")
     @on(Switch.Changed, "#nested-folders")
     def root_changed(self) -> None:
         self.scan_root()
@@ -1024,7 +1025,7 @@ class SettingsScreen(Screen[Config | None]):
             root=root,
             scan_depth=depth,
             nested_folders=self.query_one("#nested-folders", Switch).value,
-            prune=self.orig.prune,
+            prune=self.read_prune(),
         )
         status.update(Text("scanning…", style="dim"))
         tree = await asyncio.to_thread(projects.scan, probe)
@@ -1037,6 +1038,12 @@ class SettingsScreen(Screen[Config | None]):
                 style="green" if n else "yellow",
             )
         )
+
+    def read_prune(self) -> frozenset[str]:
+        """The folder names to skip: the field's, plus the built-in list when
+        the field holds only the extras."""
+        names = frozenset(_split_list(self.query_one("#prune", Input).value))
+        return names | DEFAULT_PRUNE if self.prune_extra_only else names
 
     @on(Button.Pressed, "#browse")
     def browse(self) -> None:
@@ -1727,8 +1734,7 @@ class SettingsScreen(Screen[Config | None]):
             root=Path(root_text).expanduser(),
             scan_depth=depth,
             nested_folders=self.query_one("#nested-folders", Switch).value,
-            prune=frozenset(_split_list(self.query_one("#prune", Input).value))
-            | (DEFAULT_PRUNE if self.prune_extra_only else frozenset()),
+            prune=self.read_prune(),
             default_agents=tuple(self.default_agents),
             orchestrator_tab=self.query_one("#orchestrator-tab", Input).value.strip(),
             favorite_commands=tuple(self.commands),
