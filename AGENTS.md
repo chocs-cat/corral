@@ -87,6 +87,14 @@ a bug, stopped and closed the user's real workspace. So:
   closes every workspace in the server it reaches. `ops.fresh` is tested
   with FakeHerdr, and starting the server with the stub executable, which
   never starts a real one.
+- Never write the user's herdr config, or link a herdr plugin into their
+  herdr, in development or in a test: use temporary files. A named herdr
+  session is not enough to try a plugin in: plugins are registered per user
+  and run in every session. Start a separate server with a clean environment
+  (`env -i`, so no `HERDR_*` variable gets through) and its own `HOME`,
+  `XDG_*` directories and `--session` name, name that session in every
+  command, check that the user's `herdr plugin list` hasn't changed, and stop
+  only that server.
 - A claude agent started in a new directory waits at its trust prompt
   (herdr status `blocked`). That's expected in a scratch root.
 
@@ -205,9 +213,10 @@ the code site and in the doc that carries the rule.
 - **Risky changes:** stored data, job handling, anything that could interrupt
   or lose work in progress, security, and release machinery, plus stopping
   agents and closing workspaces (`stop`, `close`, `--fresh`), saving the
-  config file (`config.save`), and installing or upgrading software
-  (`corral tools install`, `corral harnesses upgrade`). A `relay:quick` that
-  touches one goes to `relay:review` instead of merging itself.
+  config file (`config.save`), writing herdr's config, and installing or
+  upgrading software (`corral tools install`, `corral harnesses upgrade`).
+  A `relay:quick` that touches one goes to `relay:review` instead of merging
+  itself.
 - **Authority:** `README.md` (what corral does), then
   `skills/corral/SKILL.md` (the CLI and its `--json` output, as agents use
   them), then `CONTRIBUTING.md` (module layout, release process), then the

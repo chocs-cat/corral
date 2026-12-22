@@ -678,6 +678,10 @@ by saying so during the session), doesn't stop to ask:
 Unattended by default, and asking for the mode on every run, were turned down.
 Stopping and closing only what it created holds in both modes. (#136)
 
+Changed 2026-12: whether a finished worker's tab closes no longer depends on
+the mode: a setting decides it, `close` by default (DEC-40), because the mode
+says who answers questions, not what to keep.
+
 ## DEC-35: Control Center's TUI closes every other workspace (2026-12)
 
 `corral --fresh` refuses inside herdr (DEC-26), so once you are in Control
@@ -782,3 +786,136 @@ a merge that combines changes nobody tested together.
   at the time, not the branch's own.
 - **CI passed still reports on `master`,** and pull request runs are as before.
   (#195)
+
+## DEC-40: corral records an orchestrator's crew (2026-12)
+
+An orchestrator and the agents it opens (its *workers*) are a crew. corral
+used to forget who opened what. It now records it, so that herdr's sidebar
+(DEC-41) and the orchestrator itself can use it:
+
+- **A session heads a crew once it runs `corral name-orchestrator`,** whether
+  or not its tab is renamed. Every agent it then opens with `corral tab` or
+  `corral up` is recorded as its worker, in whichever project, and a workspace
+  it creates as opened for it. An orchestrator opened by another heads its own
+  crew. Agents opened by any other session are in no crew.
+- **What a crew holds is reported, never guessed.** The orchestrator gives the
+  run's goal, each worker's result and each question it leaves for the user;
+  the orchestrator or the worker gives the issue and pull request numbers.
+  Reading them from branches or titles was turned down: they are often wrong.
+- **`corral crew` is the command.** Bare, it lists this herdr session's crews.
+  `goal TEXT` sets the goal; `add PANE` records an agent the session opened
+  before it headed a crew; `report [PANE]` takes `--issue`, `--pr` and
+  `--needs-you TEXT`, for the caller's own pane by default; `finish PANE`
+  records a worker's result; `end` says the run is over. `corral tab` and
+  `corral up` take `--issue` and `--pr` too. All take `--json`.
+- **Only a crew's own orchestrator changes it,** by the pane the command runs
+  in, except that a worker may `report` on itself. A command naming a pane
+  that isn't in the caller's crew fails and changes nothing.
+- **Finished means its result is recorded,** not that herdr says `done`. A
+  worker that is working, blocked or waiting on the user can't be finished.
+  One given more work is unfinished again, and a question is cleared when its
+  worker starts working again.
+- **`finish` closes the worker's tab by default,** in both of the
+  orchestrator's modes. `[crew] finished = "keep"` leaves it open; the word
+  `keep` or `close` when starting the orchestrator, or `--keep` / `--close` on
+  `finish`, overrides it for a run. Keeping by default was turned down: idle
+  agents pile up. Following the mode was too: it is harder to explain and to
+  set. It is never asked on each run. Workspaces follow DEC-34 as before.
+- **It only closes what corral saw the orchestrator open** (DEC-34). An agent
+  put in the crew with `add` is only recorded as finished; its tab stays.
+- **The records are state, not settings.** They live under corral's XDG state
+  directory, separately for each herdr session, and survive a herdr restart,
+  which keeps pane ids. Workers whose pane is gone drop out, except that
+  finished ones still count until the run ends. If the orchestrator goes
+  first, its workers stay a crew without an orchestrator. An ended crew with no
+  open worker is forgotten.
+
+Recording works with or without herdr connected (DEC-42). (#201)
+
+## DEC-41: What herdr shows of a crew (2026-12)
+
+corral reports values to herdr (`report-metadata`) and a layout in herdr's
+config says where they go. In order of importance: who belongs to whom, which
+issue or pull request, and what it is about.
+
+- **Agents list.** Workers come under their orchestrator, marked `└`, with
+  their project, `#issue · PR #n`, and topic. Crews come first and other agents
+  after them, in the order the user's `agent_panel_sort` gives. herdr allows
+  one agent view at a time, so corral sets its own only while there is a crew,
+  and `[crew] group = false` turns grouping off: workers then keep herdr's
+  order and name their orchestrator instead of showing `└`.
+- **One shape for every agent.** herdr has one line layout for all agents and
+  can't hide a built-in field for some, so agents outside crews get the same
+  shape without the crew lines: name and space, then topic. The name is
+  reported over herdr's own agent name, so an agent corral doesn't reach still
+  shows as `claude`. Reporting all of each line, to keep herdr's default look
+  for ordinary agents, was turned down: an agent corral doesn't reach would
+  show only a dot.
+- **The topic is the session's terminal title,** for every agent. It follows
+  what the session does, which the orchestrator's wording wouldn't. Codex puts
+  the project there unless its `[tui] terminal_title` says otherwise (#204).
+- **Red means someone is waiting.** `BLOCKED` is herdr's own state, a dialog
+  the orchestrator may answer itself. `NEEDS YOU: <question>` is a question
+  the orchestrator left for the user, whether asked in a dialog or in text.
+  Both are bold red, both count as blocked, and the worker stays in its place.
+  One line for both was turned down: it hides which ones need the user.
+- **Finished workers are dim** where corral supplies the value; herdr's own
+  fields (project, topic) stay as they are.
+- **A crew without an orchestrator** gets a `no orchestrator` line at the top
+  of its first worker's entry, as only agents have entries.
+- **Spaces list.** An orchestrator's space shows `💎`, its goal, and its
+  workers in every project counted as blocked, working, idle (its result not
+  recorded yet) and finished; zeros are left out. A space opened by an
+  orchestrator says which one it is for. Spaces are never reordered.
+- **Tab bar.** One total over all crews, nothing when there are none.
+- **Toasts** say when an orchestrator ends its run, and when one leaves the
+  user a question asked in text. herdr already announces dialogs and finished
+  turns, so corral doesn't. `[crew] pr_toasts = true` adds one for each new
+  pull request. A toast can be dropped, so none carries anything the sidebar
+  doesn't.
+- **The sidebar's width is the user's.** Widening it was turned down, as it
+  takes room from every terminal; lines are laid out for herdr's default of 26
+  columns, and herdr cuts longer values. (#201)
+
+## DEC-42: corral connects to herdr only when asked (2026-12)
+
+Installing corral changes nothing in herdr. Showing crews (DEC-41) needs two
+things there: a herdr plugin, which reports the values again after a herdr
+restart (herdr forgets them) and when an agent's state changes, and a layout
+in herdr's config. Without the plugin corral reports nothing to herdr.
+
+- **Offered as DEC-33 offers the agent plugin:** in the TUI at start and by
+  interactive CLI commands, with install, not now, and don't ask again
+  (`[herdr] offer = false`); never by `--json` or non-terminal runs. One yes
+  covers the plugin, both lists and the tab bar entry. The settings screen has
+  the same: the state, install, remove, and the switch for the offer.
+- **`corral herdr` is the command.** Bare, it says what is connected.
+  `install` connects, with `--dry-run` to only show the change, `--yes` to
+  skip the question, and `--plugin-only` to leave herdr's config alone;
+  `print` outputs the layout; `remove` disconnects; `sync` reports the values
+  again, and is what the plugin runs. A run that would have to ask but can't
+  changes nothing and exits 1.
+- **The plugin is corral's own files, linked locally.** corral writes them
+  under its XDG data directory and runs `herdr plugin link`; they only call the
+  installed corral. So nothing is downloaded, and it always matches corral.
+  Installing it from GitHub pinned to the release tag, as DEC-33 does for the
+  harnesses, was turned down: herdr never updates a pinned plugin, and herdr's
+  server may not have corral on its PATH, which written files can name.
+- **Writing herdr's config is careful.** corral shows the exact change and
+  asks; keeps the file's comments, and follows a symlink; checks a copy with
+  `herdr config check` before replacing the file, and doesn't touch it when
+  that fails; keeps a backup; then runs `herdr server reload-config`. It uses
+  `$HERDR_CONFIG_PATH`, else herdr's own default path.
+- **A customized part is never replaced.** The agents list, the spaces list
+  and the tab bar entry are separate parts. One the user has set is left alone,
+  and `corral herdr print` is offered for it.
+- **`remove` takes out only what corral added,** with the plugin, the values
+  and the agent view. A part edited since is left alone and named.
+- **After an upgrade** corral refreshes its plugin without asking, where it
+  would otherwise offer, but asks again before changing the layout. Someone who
+  placed the printed layout by hand is told that it changed; corral doesn't
+  edit it. The printed layout holds no path of its own to the user's home, so
+  it can go in a shared dotfile repo; corral itself ignores dotfile managers
+  (DEC-7).
+- **herdr 0.9.5 or later.** corral still runs on older ones, without offering
+  this. (#201)
