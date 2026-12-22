@@ -863,14 +863,14 @@ class CorralApp(App):
         ok = True
         try:
             out = await asyncio.to_thread(fn, self.herdr, *args, report=self._reporter(), **kwargs)
-            if not isinstance(out, ops.TabResult):
-                ok = all(r.ok for r in (out if isinstance(out, list) else [out]))
-            elif out.failed:
-                ok = False
-                why = out.prompt_error or out.error
-                title_ = "Command not sent" if out.prompt_error else "Agent not started"
+            results = out if isinstance(out, list) else [out]
+            ok = all(r.ok for r in results)
+            agent = results[-1] if results else None  # add_agent's tab for it is the last
+            if isinstance(agent, ops.TabResult) and agent.failed:
+                why = agent.prompt_error or agent.error
+                title_ = "Command not sent" if agent.prompt_error else "Agent not started"
                 self.notify(
-                    f"{rel}, {out.label}: {why}", title=title_, severity="error", markup=False
+                    f"{rel}, {agent.label}: {why}", title=title_, severity="error", markup=False
                 )
         except (HerdrError, ConfigError) as e:
             self.log_line(f"  {e}", error=True)

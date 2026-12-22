@@ -35,6 +35,7 @@ class FakeHerdr:
         self.focused: list[str] = []
         self.busy_once: set[str] = set()  # panes that report agent_pane_busy once
         self.fail_start: set[str] = set()  # agent kinds that fail to start
+        self.fail_run: set[str] = set()  # commands that fail to launch in a pane
         # agent name -> the statuses it reports on each read after starting,
         # the last one repeating ("busy then ready"); other agents are idle.
         self.status_seq: dict[str, list[str]] = {}
@@ -125,7 +126,10 @@ class FakeHerdr:
         return new
 
     def pane_run(self, pane: str, command: str) -> None:
-        self._need("pane", self.panes, pane)["ran"].append(command)
+        p = self._need("pane", self.panes, pane)
+        if command in self.fail_run:
+            raise fail("internal", "can't launch it")
+        p["ran"].append(command)
 
     def rename_tab(self, tab: str, label: str) -> None:
         self._need("tab", self.tabs, tab)["label"] = label

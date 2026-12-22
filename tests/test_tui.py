@@ -196,15 +196,17 @@ async def test_a_command_not_delivered_is_reported_and_the_tab_stays(
 
 
 @pytest.mark.parametrize("fails", [False, True])
-@pytest.mark.parametrize("op", ["up", "stop", "close"])
+@pytest.mark.parametrize("op", ["up", "utility", "add", "stop", "close"])
 async def test_the_log_ends_in_failed_when_part_of_an_operation_failed(
     herdr, cfg, monkeypatch, op, fails
 ):
     ws = ""
-    if op != "up":
+    if op in ("stop", "close"):
         ws = ops.up(herdr, cfg, cfg.root / "courses", agents=["sonnet", "opus/high"]).workspace
     if fails and op == "up":
         herdr.fail_start.add("claude")
+    elif fails and op in ("utility", "add"):
+        herdr.fail_run.add("true")  # what the utility tab's panes run
     elif fails:
         name = {"stop": "close_pane", "close": "close_workspace"}[op]
         real, stuck = getattr(herdr, name), []
@@ -222,6 +224,10 @@ async def test_the_log_ends_in_failed_when_part_of_an_operation_failed(
         app.move_to("courses")
         if op == "up":
             await pilot.press("o")
+        elif op == "utility":
+            await pilot.press("u")
+        elif op == "add":  # builds the workspace, utility tab included
+            app.start_agent(app.node("courses"), "sonnet/medium")
         elif op == "stop":
             app.run_op("courses", "stop", ops.stop, cfg, list(herdr.agents), ws=ws)
         else:

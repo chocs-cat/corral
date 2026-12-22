@@ -29,6 +29,25 @@ def test_up_json(run, root, capsys):
     assert [t["action"] for t in out["tabs"]] == ["added", "added"]
 
 
+def test_up_reports_a_utility_command_that_doesnt_launch(run, herdr, root, capsys):
+    herdr.fail_run.add("true")
+    conf = root.parent / "utility.toml"
+    conf.write_text(
+        '[[utility.panes]]\nname = "files"\ncommand = "true"\n'
+        '[[utility.panes]]\nname = "gone"\ncommand = "no-such-program"\n'
+        'split = "files"\ndirection = "down"\npercent = 50\n'
+    )
+    args = ("--json", "--no-focus", "--config", str(conf))
+    assert run("up", str(root / "courses"), *args) == cli.EXIT_FAILED
+    out = json.loads(capsys.readouterr().out)
+    utility, agent = out["tabs"]
+    assert (out["action"], utility["action"], agent["action"]) == ("created", "failed", "added")
+    assert utility["error"].startswith("true ")
+    assert "no-such-program" not in utility["error"]  # not installed: a plain shell, no failure
+    assert out["workspace"] in herdr.ws
+    assert utility["pane"] in herdr.panes
+
+
 def test_ls_json_matches_workspaces(run, root, capsys):
     run("up", str(root / "shop" / "api"), "--no-focus")
     capsys.readouterr()
