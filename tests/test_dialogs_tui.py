@@ -293,5 +293,7 @@ async def test_a_message_in_settings_leaves_save_clickable(app, root):
         assert toast.region.height
         assert toast.region.bottom <= s.query_one("#bottom").region.y
         depth.value = good
+        # A button takes no click while its press animation runs.
+        await wait_for(pilot, lambda: not s.query_one("#save").has_class("-active"))
         await pilot.click("#save")
         await wait_for(pilot, lambda: app.screen is not s)
