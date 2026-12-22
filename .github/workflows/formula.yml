@@ -1,7 +1,7 @@
 name: Formula
 
 # Write the Homebrew formula for a version on PyPI, push it to
-# chocs-cat/homebrew-tap, then install it from the tap on macOS and test it.
+# chocs-cat/homebrew-tap, then install it from the tap on Linux and test it.
 # The release workflow calls this after publishing; run it by hand to redo a
 # version's formula. Pushing needs the TAP_TOKEN secret (an organization
 # secret): a fine-grained token with Contents read/write on
@@ -72,16 +72,21 @@ jobs:
 
   install:
     needs: tap
-    runs-on: macos-latest
+    # Linux, never GitHub's macOS runners (DEC-38). The formula is the same on
+    # both, but this doesn't see a failure only macOS would have.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Install from the tap and test it
         env:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          # The Ubuntu image has Homebrew but leaves it off PATH.
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           # The README's command, first: installing by full name taps the repo
           # and trusts the formula, which Homebrew needs before it audits one.
-          brew install chocs-cat/tap/corral-herdr
-          brew audit --strict chocs-cat/tap/corral-herdr
+          time brew install chocs-cat/tap/corral-herdr
+          time brew audit --strict chocs-cat/tap/corral-herdr
           test "$(corral --version)" = "corral $VERSION"
-          brew test chocs-cat/tap/corral-herdr
+          time brew test chocs-cat/tap/corral-herdr
