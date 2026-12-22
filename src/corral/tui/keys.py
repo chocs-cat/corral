@@ -1,0 +1,144 @@
+"""The main screen's keys: the bar at its foot, and the panel listing them all.
+
+A key's label in the bar is its binding's description, and its line in the
+panel is the binding's tooltip. What the bar leaves out still works: whether a
+key runs is up to the app's bindings and `check_action`, not the bar."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+
+from rich.table import Table
+from rich.text import Text
+from textual.app import ComposeResult
+from textual.binding import Binding
+from textual.containers import VerticalScroll
+from textual.events import Resize
+from textual.screen import ModalScreen
+from textual.widgets import Footer, Static
+from textual.widgets._footer import FooterKey
+
+# Always in the bar, at its left and right ends.
+LEFT = ("open", "add_agent")
+RIGHT = ("keys", "settings", "quit")
+
+MOVE_UP, MOVE_DOWN = "move_favorite(-1)", "move_favorite(1)"
+
+# The panel's groups, by the bindings' actions.
+GROUPS: dict[str, tuple[str, ...]] = {
+    "Agents": ("add_agent", "stop"),
+    "Workspace": ("open", "utility", "close_ws", "close_others", "reveal"),
+    "List": (
+        "expand",
+        "collapse",
+        "toggle_fold",
+        "favorite",
+        MOVE_UP,
+        MOVE_DOWN,
+        "filter",
+        "clear_filter",
+        "rescan",
+    ),
+    "App": ("keys", "settings", "upgrades", "command_palette", "quit"),
+}
+
+
+class KeysBar(Footer):
+    """The keys worth showing now. `useful` names the actions that would do
+    something, most useful first; the bar takes those that fit its width
+    beside the ones it always shows, and leaves the rest to the panel."""
+
+    DEFAULT_CSS = """
+    KeysBar #keys-gap { width: 1fr; height: 1; }
+    KeysBar.-compact FooterKey.-joined, KeysBar.-compact FooterKey.-end { margin-right: 0; }
+    """
+
+    def __init__(self, bindings: Iterable[Binding], useful: Callable[[], list[str]]) -> None:
+        super().__init__(compact=True, show_command_palette=False)
+        self.first: dict[str, Binding] = {}
+        for b in bindings:
+            self.first.setdefault(b.action, b)
+        self.useful = useful
+        self.fitted_width = 0
+
+    def compose(self) -> ComposeResult:
+        room = self.size.width - sum(self._width(a) for a in LEFT + RIGHT) + 1
+        shown = []
+        for action in self.useful():
+            if (width := self._width(action)) <= room:
+                shown.append(action)
+                room -= width
+        left = [k for action in (*LEFT, *shown) for k in self._keys(action)]
+        right = [k for action in RIGHT for k in self._keys(action)]
+        for end in (left[-1], right[-1]):
+            end.add_class("-end")  # the gap, at least a column, is its margin
+        yield from left
+        yield Static(id="keys-gap")
+        yield from right
+
+    def _keys(self, action: str) -> list[FooterKey]:
+        if action == "move_favorite":  # one entry for the pair: "KJ Move"
+            up, down = self.first[MOVE_UP], self.first[MOVE_DOWN]
+            return [self._key(up, "", "-joined"), self._key(down, "Move")]
+        b = self.first[action]
+        return [self._key(b, b.description)]
+
+    def _key(self, b: Binding, label: str, classes: str = "") -> FooterKey:
+        key = FooterKey(
+            b.key, self.app.get_key_display(b), label, b.action, tooltip=b.tooltip, classes=classes
+        )
+        return key.data_bind(compact=Footer.compact)
+
+    def _width(self, action: str) -> int:
+        """Columns the action takes in the bar, with the gap after it."""
+        return 1 + sum(
+            len(k.key_display) + (len(k.description) + 1 if k.description else 0)
+            for k in self._keys(action)
+        )
+
+    def on_resize(self, event: Resize) -> None:
+        if event.size.width != self.fitted_width:
+            self.fitted_width = event.size.width
+            self.refresh(recompose=True)
+
+
+class KeysPanel(ModalScreen[None]):
+    """Every key of the main screen, grouped by purpose."""
+
+    BINDINGS = [Binding("escape,question_mark,q", "close", "Close")]
+
+    DEFAULT_CSS = """
+    KeysPanel #keys { border-title-style: bold; }
+    KeysPanel #keys Static { height: auto; }
+    """
+
+    def __init__(self, bindings: Iterable[Binding]) -> None:
+        super().__init__()
+        self.keys: dict[str, list[Binding]] = {}
+        for b in bindings:
+            self.keys.setdefault(b.action, []).append(b)
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="keys", classes="dialog") as panel:
+            panel.border_title = "Keys"
+            panel.border_subtitle = "↑/↓: scroll  esc: close"
+            yield Static(self.listing())
+
+    def listing(self) -> Table:
+        table = Table.grid(padding=(0, 2))
+        table.add_column(no_wrap=True)
+        table.add_column()
+        for i, (group, actions) in enumerate(GROUPS.items()):
+            if i:
+                table.add_row()
+            table.add_row(Text(group, style="bold underline"))
+            for action in actions:
+                bound = self.keys[action]
+                names = [self.app.get_key_display(b) for b in bound]
+                if action == "open":
+                    names.append("enter")  # the list's own key for a row
+                table.add_row(Text(", ".join(names), style="bold"), Text(bound[0].tooltip))
+        return table
+
+    def action_close(self) -> None:
+        self.dismiss(None)

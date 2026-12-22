@@ -25,6 +25,7 @@ The code is laid out in layers, each depending only on the ones above it:
 | `cli.py` | argparse front end, human and `--json` output |
 | `tui/app.py` | the Textual app; calls `ops` in worker threads |
 | `tui/dialogs.py` | modal dialogs: agent picker, stop picker, confirm |
+| `tui/keys.py` | the main screen's keys bar and the `?` panel; both read the bindings in `app.py` |
 | `tui/settings.py` | the settings screen (`,`) over `config.save` |
 | `tui/upgrades.py` | the upgrades screen (`U`): harness versions and upgrading them |
 

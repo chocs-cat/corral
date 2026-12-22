@@ -2,14 +2,17 @@
 
 import json
 import os
+from itertools import pairwise
 
 import pytest
+from textual.binding import Binding
 from textual.widgets import DataTable, Input, RichLog
 from textual.widgets._footer import FooterKey
 from textual.widgets._header import HeaderTitle
 
 from corral import cli, config, ops
-from corral.tui.app import AgentPicker, Confirm, CorralApp, FixedHeader
+from corral.tui.app import AgentPicker, Confirm, CorralApp, FixedHeader, ProjectTable
+from corral.tui.keys import GROUPS, KeysBar, KeysPanel
 from tests.fake_herdr import FakeHerdr
 from tests.tui_helpers import settle, wait_for
 
@@ -352,17 +355,90 @@ def footer(app):
     return {k.description for k in app.screen.query(FooterKey)}
 
 
-async def test_the_footer_shows_the_move_keys_only_on_a_favorite(herdr, root, fav_file):
+FIXED = {"Open", "Add agent", "Keys", "Settings", "Quit"}
+
+
+def assert_bar_fits(app):
+    bar = app.query_one(KeysBar)
+    keys = list(bar.query(FooterKey))
+    assert all(k.region.right <= bar.region.right for k in keys)
+    assert all(a.region.right <= b.region.x for a, b in pairwise(keys))
+
+
+@pytest.mark.parametrize("width", [80, 140])
+async def test_the_bar_shows_what_the_row_can_use_and_fits(herdr, cfg, monkeypatch, width):
+    cc, _, _ = herdr.create_workspace("/home", config.CONTROL_CENTER)
+    ops.up(herdr, cfg, cfg.root / "courses")
+    ops.up(herdr, cfg, cfg.root / "MCPs", no_agent=True)
+    ops.up(herdr, cfg, cfg.root / "shop")
+    cfg.favorites = (str(cfg.root / "shop"),)
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(width, 30)) as pilot:
+        await settle(pilot, app)
+        for rel, extra in {
+            "scratch": set(),
+            "courses": {"Stop", "Close WS"},
+            "MCPs": {"Close WS", "Fold"},  # open, no agents
+            "shop": {"Stop", "Close WS", "", "Move", "Fold"},  # "" is K, beside J Move
+        }.items():
+            app.move_to(rel)
+            await wait_for(pilot, lambda want=FIXED | extra: footer(app) == want)
+            await pilot.pause()
+            assert_bar_fits(app)
+        # In Control Center the favorite has more to show than 80 columns hold.
+        monkeypatch.setattr(app, "self_ws", cc)
+        app.action_refresh()
+        await wait_for(pilot, lambda: "Close others" in footer(app))
+        await pilot.pause()
+        assert footer(app) >= FIXED | {"Stop", "Close WS"}
+        assert ("Fold" in footer(app)) == (width == 140)
+        assert_bar_fits(app)
+
+
+async def test_the_keys_panel_lists_every_key(herdr, cfg):
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, app)
+        await pilot.press("question_mark")
+        await wait_for(pilot, lambda: isinstance(app.screen, KeysPanel))
+        panel = app.screen
+        assert isinstance(panel, KeysPanel)
+        bound = list(Binding.make_bindings([*CorralApp.BINDINGS, *ProjectTable.BINDINGS]))
+        listed = [a for actions in GROUPS.values() for a in actions]
+        assert sorted(listed) == sorted({b.action for b in bound} | {"command_palette"})
+        assert all(b.tooltip for b in bound)
+        cells = [str(c) for c in panel.listing().columns[0].cells]
+        names = {n for c in cells for n in c.split(", ")}
+        assert {app.get_key_display(b) for b in bound} | {"enter"} <= names
+        await pilot.press("question_mark")
+        await wait_for(pilot, lambda: not isinstance(app.screen, KeysPanel))
+
+
+async def test_a_key_the_bar_leaves_out_still_answers(herdr, cfg, monkeypatch):
+    app = CorralApp(cfg, herdr)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(message))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        await wait_for(pilot, lambda: footer(app) == FIXED)
+        notes.clear()  # the start-up notice
+        await pilot.press("s")
+        await pilot.press("x")
+        await wait_for(pilot, lambda: len(notes) == 2)
+        assert all("courses has no workspace yet" in n for n in notes)
+
+
+async def test_the_bar_shows_the_move_keys_only_on_a_favorite(herdr, root, fav_file):
     app = fav_app(herdr, fav_file)
     async with app.run_test(size=(150, 40)) as pilot:
         await settle(pilot, app)
         app.move_to("courses")
-        await wait_for(pilot, lambda: "Favorite" in footer(app))
-        assert "Move up" not in footer(app)
-        await press_on(pilot, app, "courses", "f", until=lambda: "Move up" in footer(app))
-        assert {"Move up", "Move down"} <= footer(app)
+        await wait_for(pilot, lambda: "Open" in footer(app))
+        assert "Move" not in footer(app)
+        await press_on(pilot, app, "courses", "f", until=lambda: "Move" in footer(app))
         app.move_to("MCPs")
-        await wait_for(pilot, lambda: "Move up" not in footer(app))
+        await wait_for(pilot, lambda: "Move" not in footer(app))
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
