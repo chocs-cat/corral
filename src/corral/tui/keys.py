@@ -12,11 +12,13 @@ from rich.table import Table
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import VerticalScroll
+from textual.containers import Vertical, VerticalScroll
 from textual.events import Resize
 from textual.screen import ModalScreen
 from textual.widgets import Footer, Static
 from textual.widgets._footer import FooterKey
+
+from corral.tui.dialogs import KeyHints
 
 # Always in the bar, at its left and right ends.
 LEFT = ("open", "add_agent")
@@ -108,7 +110,8 @@ class KeysPanel(ModalScreen[None]):
     BINDINGS = [Binding("escape,question_mark,q", "close", "Close")]
 
     DEFAULT_CSS = """
-    KeysPanel #keys { border-title-style: bold; }
+    KeysPanel .dialog { border-title-style: bold; }
+    KeysPanel #keys { height: auto; max-height: 100%; }
     KeysPanel #keys Static { height: auto; }
     """
 
@@ -119,10 +122,11 @@ class KeysPanel(ModalScreen[None]):
             self.keys.setdefault(b.action, []).append(b)
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(id="keys", classes="dialog") as panel:
+        with Vertical(classes="dialog") as panel:
             panel.border_title = "Keys"
-            panel.border_subtitle = "↑/↓: scroll  esc: close"
-            yield Static(self.listing())
+            with VerticalScroll(id="keys"):
+                yield Static(self.listing())
+            yield KeyHints(("↑/↓: scroll", ""), ("esc: close", "close"), classes="dim")
 
     def listing(self) -> Table:
         table = Table.grid(padding=(0, 2))

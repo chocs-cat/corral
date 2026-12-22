@@ -210,7 +210,7 @@ TUI or edit the file.
 The bar at the bottom shows the main keys, plus those that do something on the
 selected row: Stop with running agents, Close WS on an open workspace, and so
 on, as far as they fit. `?` lists every key; they all work whether or not the
-bar shows them.
+bar shows them. The keys named at the foot of a dialog can be clicked too.
 
 | Key | Action |
 |---|---|
@@ -218,7 +218,7 @@ bar shows them.
 | `a` | add an agent tab: pick a model, an effort, then a [favorite command](#favorite-commands) or none (always a new tab) |
 | `c` | send a favorite command to a new agent: pick the command, then the model and effort |
 | `u` | open with only the utility tab (switches to an existing workspace) |
-| `s` | stop running agents (pick them) |
+| `s` | stop running agents: tick them with space, or all with `a`, then `s` |
 | `x` | close the workspace: shows what goes with it, runs on `y` |
 | `X` | close every other workspace: only in Control Center; asks first |
 | `r` | reveal: open the folder in Finder (xdg-open on Linux), with or without a workspace |
