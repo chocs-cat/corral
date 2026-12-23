@@ -60,6 +60,23 @@ uv tool install corral-herdr
 This installs the `corral-herdr` package from PyPI into its own environment.
 It needs Python 3.11 or later; `pipx install corral-herdr` works the same way.
 
+### Upgrading corral
+
+```sh
+corral upgrade              # get the newest release, the way you installed corral
+corral upgrade --dry-run    # only show the commands and the version
+```
+
+corral works out how it was installed and upgrades itself with that tool:
+Homebrew (after `brew update`, so it knows the release), uv, pipx or pip. It
+looks for a newer release first, in the tap's formula for Homebrew and on PyPI
+for the others, and does nothing when there is none your install can get.
+
+It exits `1` with the reason when the upgrade fails, or when the version
+hasn't changed afterwards, as for an install pinned to a version: corral leaves
+the pin to you. It can't upgrade a checkout, an install from git, a file or a
+URL, or one made some other way, such as `uv pip install`, and says so.
+
 ### The utility tab's tools
 
 The default utility tab runs two programs corral doesn't bundle:
@@ -127,6 +144,7 @@ corral favorite shop/api                # mark a favorite; `corral ls --favorite
 corral models                           # the models and their effort levels
 corral harnesses upgrade                # upgrade Claude Code and Codex
 corral plugin install                   # corral's agent plugin in both
+corral upgrade                          # upgrade corral itself
 ```
 
 Every command takes `--json`: the result goes to stdout as JSON, progress to

@@ -18,6 +18,7 @@
     corral tools [install]      the utility tab's programs; install yazi/lazygit
     corral harnesses [upgrade]  Claude Code and Codex: versions; upgrade them
     corral plugin [install]     corral's agent plugin in Claude Code and Codex
+    corral upgrade              upgrade corral itself, the way it was installed
     corral config path|init|show
 
 Every command takes --json: the result goes to stdout as JSON and progress
@@ -40,7 +41,18 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
-from corral import __version__, config, harnesses, labels, ops, plugin, projects, sidebar, tools
+from corral import (
+    __version__,
+    config,
+    harnesses,
+    labels,
+    ops,
+    plugin,
+    projects,
+    selfupgrade,
+    sidebar,
+    tools,
+)
 from corral.config import Config, ConfigError
 from corral.crew import CrewError
 from corral.herdr import Herdr, HerdrError
@@ -620,6 +632,26 @@ def cmd_plugin_install(ctx: Ctx) -> int:
     return EXIT_OK if all(r.ok for r in results) else EXIT_FAILED
 
 
+def cmd_upgrade(ctx: Ctx) -> int:
+    install = selfupgrade.detect()
+    res = selfupgrade.plan(install)
+    if res.action == "planned" and not ctx.args.dry_run:
+        ctx.report(f"upgrade corral: {selfupgrade.by_hand(install)}")
+        res = selfupgrade.run(install, res, stdout=sys.stderr if ctx.json else None)
+    if res.action == "upgraded":
+        ctx.report(f"  upgraded corral: {res.before} → {res.after}")
+    elif res.action == "current":
+        ctx.report(f"  current  corral {res.after} is the latest")
+    elif res.action == "planned":
+        for argv in res.commands:
+            ctx.report(f"  would run  {selfupgrade.by_hand(install, argv)}")
+        ctx.report(f"  corral {res.before} → {res.latest}")
+    else:
+        ctx.report(f"  FAILED {res.error}", error=True)
+    ctx.emit(res)
+    return EXIT_OK if res.ok else EXIT_FAILED
+
+
 def cmd_config(ctx: Ctx) -> int:
     a = ctx.args
     path = config.config_file(a.config)
@@ -706,8 +738,9 @@ def _plugin_look_wanted(ctx: Ctx) -> bool:
     return (
         _may_offer(ctx)
         # `corral plugin [install]` do it themselves; the TUI looks at every start.
-        # `corral herdr` reads too little of the config to know if it may ask.
-        and ctx.args.command != "herdr"
+        # `corral herdr` reads too little of the config to know if it may ask, and
+        # `corral upgrade` asks nothing: the corral it installs looks next (DEC-43).
+        and ctx.args.command not in ("herdr", "upgrade")
         and ctx.args.func not in (cmd_plugin, cmd_plugin_install, cmd_tui)
         and ctx.cfg.plugin_install
         and plugin.look_due()
@@ -789,7 +822,7 @@ def _herdr_look_wanted(ctx: Ctx) -> bool:
     (DEC-42), as `_plugin_look_wanted` does for the plugin."""
     return (
         _may_offer(ctx)
-        and ctx.args.command not in ("herdr", "plugin")
+        and ctx.args.command not in ("herdr", "plugin", "upgrade")
         and ctx.args.func is not cmd_tui
         and ctx.cfg.herdr_offer
         and plugin.look_due(what="herdr")
@@ -1343,6 +1376,20 @@ def build_parser() -> argparse.ArgumentParser:
     pi.add_argument("name", nargs="*", help="claude, codex (default: the installed ones)")
     pi.add_argument("-n", "--dry-run", action="store_true", help="print the commands only")
     pi.set_defaults(func=cmd_plugin_install)
+
+    ug = sub.add_parser(
+        "upgrade",
+        parents=[common],
+        help="upgrade corral itself",
+        description="Upgrade corral to its newest release the way it was installed: with "
+        "Homebrew (which refreshes its taps first), uv, pipx or pip. It asks nothing, and does "
+        "nothing when no newer version is out. It exits 1 when the upgrade fails or leaves the "
+        "old version in place, as for an install pinned to a version, and for an install it "
+        "can't upgrade, such as an editable one, saying why. It doesn't read the config.",
+    )
+    ug.add_argument("-n", "--dry-run", action="store_true", help="print the commands only")
+    # A setting this corral can't read must not keep it from being upgraded.
+    ug.set_defaults(func=cmd_upgrade, load=lambda path, root=None: Config(builtin_models=()))
 
     cf = sub.add_parser("config", parents=[common], help="config file: path, init, show")
     cf.add_argument("action", choices=["path", "init", "show"])

@@ -647,7 +647,9 @@ background, without delaying the project list. Looking on every command was
 turned down for the delay; looking only in `up`, `tab` and `--fresh` was
 turned down because users of the other commands would never be offered it.
 A `--json` or non-terminal run, `corral plugin` and `corral plugin install`,
-and an off setting never look.
+`corral herdr` (it reads too little of the config to know whether it may ask),
+`corral upgrade` (it asks nothing, DEC-43; the corral it installs looks at the
+next command), and an off setting never look.
 
 Changed 2026-12: the plugin ships with corral instead of coming from the
 `chocs-cat/corral` marketplace on GitHub, pinned to the release tag, because
