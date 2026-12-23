@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.19.0](https://github.com/chocs-cat/corral/compare/v0.18.0...v0.19.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **plugin:** `corral plugin --json` no longer has `ref` and `pinned`, and gains `folder`; `local` is now also true for the plugin corral installs itself, from `folder`. The repo can't be added as a plugin marketplace any more; use `corral plugin install`.
+
+### Features
+
+* **cli:** corral upgrade installs corral's newest release ([#233](https://github.com/chocs-cat/corral/issues/233)) ([03da95c](https://github.com/chocs-cat/corral/commit/03da95c30d34dd9d4b8509d2661f0c319b3832fa))
+* corral notices its new releases, and the TUI upgrades and restarts itself ([#236](https://github.com/chocs-cat/corral/issues/236)) ([3ecc376](https://github.com/chocs-cat/corral/commit/3ecc376b1e5258e7505c491edcb96dabbe03a114)), refs [#224](https://github.com/chocs-cat/corral/issues/224)
+* **plugin:** install the agent plugin corral ships instead of the GitHub one ([#229](https://github.com/chocs-cat/corral/issues/229)) ([ee94014](https://github.com/chocs-cat/corral/commit/ee94014e97beb56eba8e37a89934ab2fcc744a9e)), refs [#223](https://github.com/chocs-cat/corral/issues/223) [#142](https://github.com/chocs-cat/corral/issues/142) [#218](https://github.com/chocs-cat/corral/issues/218) [#128](https://github.com/chocs-cat/corral/issues/128) [#141](https://github.com/chocs-cat/corral/issues/141)
+
 ## [0.18.0](https://github.com/chocs-cat/corral/compare/v0.17.2...v0.18.0) (2026-12-23)
 
 
