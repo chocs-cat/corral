@@ -19,6 +19,7 @@ from corral import __version__, cli, selfupgrade
 from tests import install_layouts as layouts
 
 NEW = "99.1.0"
+LIB = f"python{sys.version_info[0]}.{sys.version_info[1]}"  # of the Python running the tests
 
 
 @dataclass
@@ -186,8 +187,44 @@ def test_pip(machine, use, capfd):
     code, result, _ = upgrade_json(capfd)
     assert (code, result["action"], result["via"]) == (cli.EXIT_OK, "upgraded", "pip")
     assert result["commands"] == [
-        [str(at.python), "-m", "pip", "install", "--upgrade", "corral-herdr"]
+        [str(at.python), "-P", "-m", "pip", "install", "--upgrade", "corral-herdr"]
     ]
+
+
+def real_python(at: layouts.Layout) -> None:
+    """Gives the layout's environment a Python that runs."""
+    python = Path(sys.executable).resolve()
+    at.python.parent.mkdir(exist_ok=True)
+    at.python.symlink_to(python)
+    (at.prefix / "pyvenv.cfg").write_text(f"home = {python.parent}\n")
+
+
+@pytest.mark.parametrize("via", ["pip", "pipx"])
+def test_code_in_the_current_folder_isnt_run(machine, use, capfd, monkeypatch, via):
+    """corral is used in cloned projects, and `python -m pip` would run a `pip`
+    there. pipx up to 1.8 runs just that, so its stub does."""
+    if via == "pip":
+        at = layouts.environment(machine.top / "venv", "pip", lib=LIB)
+    else:
+        at = layouts.pipx(machine.top, lib=LIB)
+        machine.installed(at.prefix / "bin/corral")
+        machine.installer(machine.bin / "pipx", f'"{at.python}" -m pip install || exit 1')
+    real_python(at)
+    machine.says(__version__)
+    version = machine.top / "version"
+    (at.package / "__main__.py").write_text(f"print(open({str(version)!r}).read())\n")
+    (at.package.parent / "pip.py").write_text(f"open({str(version)!r}, 'w').write({NEW!r})\n")
+    project, trace = machine.top / "project", machine.top / "trace"
+    for planted in ("pip", "corral"):
+        (project / planted).mkdir(parents=True)
+        (project / planted / "__init__.py").write_text(f"open({str(trace)!r}, 'w')\n")
+        (project / planted / "__main__.py").write_text("")
+    monkeypatch.chdir(project)
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    use(at)
+    code, result, _ = upgrade_json(capfd)
+    assert not trace.exists()
+    assert (code, result["action"], result["via"]) == (cli.EXIT_OK, "upgraded", via)
 
 
 @pytest.mark.parametrize("newest", [__version__, "0.1.0"])
@@ -217,7 +254,9 @@ def test_the_look_fails(machine, uv, use, capfd):
     code, result, _ = upgrade_json(capfd)
     assert (code, result["action"], result["latest"]) == (cli.EXIT_FAILED, "failed", None)
     assert "newest version" in result["error"]
-    assert "uv tool upgrade corral-herdr" in result["error"]  # to run by hand
+    # To run by hand, in a shell that may not have uv's directories set.
+    where = f"UV_TOOL_DIR={uv.prefix.parent} UV_TOOL_BIN_DIR={machine.top}/bin"
+    assert f"{where} uv tool upgrade corral-herdr" in result["error"]
     assert machine.runs == []
     assert cli.main(["upgrade"]) == cli.EXIT_FAILED
     assert "uv tool upgrade corral-herdr" in capfd.readouterr().err
@@ -295,12 +334,10 @@ sys.exit(code)
 def test_homebrew_deletes_the_running_corral(machine):
     """A real corral in a keg, run by the keg's Python; the upgrade deletes the
     keg, as `brew upgrade` does, and the corral that runs on still reports it."""
-    at = layouts.homebrew(machine.top, f"python{sys.version_info[0]}.{sys.version_info[1]}")
+    at = layouts.homebrew(machine.top, LIB)
     shutil.rmtree(at.package)
     shutil.copytree(Path(corral.__file__).parent, at.package)
-    at.python.parent.mkdir()
-    at.python.symlink_to(Path(sys.executable).resolve())
-    (at.prefix / "pyvenv.cfg").write_text(f"home = {Path(sys.executable).resolve().parent}\n")
+    real_python(at)
     dependencies = Path(pytest.__file__).parent.parent
     (at.package.parent / "dependencies.pth").write_text(f"{dependencies}\n")
     opt = machine.top / "opt/corral-herdr/bin/corral"

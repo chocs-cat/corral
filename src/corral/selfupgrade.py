@@ -10,7 +10,11 @@ formula in corral's tap for Homebrew, PyPI for the others.
 An installer may delete or replace the files of the process that runs it
 (Homebrew removes the old keg, Python and all). So everything `run` needs is
 imported up here, and the version afterwards comes from the installed corral,
-at a path the upgrade keeps."""
+at a path the upgrade keeps.
+
+corral is used inside projects, cloned ones too, and `python -m` looks for its
+module in the current folder first. No Python started here may do that: `-P`, or
+PYTHONSAFEPATH for the ones an installer starts."""
 
 from __future__ import annotations
 
@@ -26,7 +30,7 @@ import sys
 import tomllib
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
@@ -96,8 +100,8 @@ def detect_in(prefix: Path, package: Path, python: Path) -> Install:
         flags = ("--upgrade", "--user") if user else ("--upgrade",)
         return Install(
             "pip",
-            commands=((str(python), "-m", "pip", "install", *flags, PACKAGE),),
-            # -P: not a `corral` folder in the current directory.
+            # -P: not a `pip` or `corral` folder in the current directory.
+            commands=((str(python), "-P", "-m", "pip", "install", *flags, PACKAGE),),
             ask=(str(python), "-P", "-m", "corral", "--version"),
         )
     if installer == "uv":
@@ -181,14 +185,21 @@ def _pipx(prefix: Path, script: tuple[str, ...]) -> Install:
     if prefix.parent.name != "venvs":
         return _cannot(f"it is a one-off `pipx run`: use `pipx install {PACKAGE}` to keep it")
     home = prefix.parent.parent
+    # pipx up to 1.8 at least runs `python -m pip` in the current directory without this.
+    safe = {"PYTHONSAFEPATH": "1"}
     # The folder's name, not the package's: `pipx install --suffix` adds to it.
     if home == Path(os.environ.get("PIPX_GLOBAL_HOME") or "/opt/pipx"):
-        return Install("pipx", commands=(("pipx", "upgrade", "--global", prefix.name),), ask=script)
+        return Install(
+            "pipx",
+            commands=(("pipx", "upgrade", "--global", prefix.name),),
+            ask=script,
+            env={**safe, "PIPX_GLOBAL_HOME": str(home)},
+        )
     return Install(
         "pipx",
         commands=(("pipx", "upgrade", prefix.name),),
         ask=script,
-        env={"PIPX_HOME": str(home)},
+        env={**safe, "PIPX_HOME": str(home)},
     )
 
 
@@ -331,8 +342,14 @@ class UpgradeResult:
         return self.action in ("upgraded", "current", "planned")
 
 
-def by_hand(commands: list[list[str]]) -> str:
-    return " && ".join(shlex.join(argv) for argv in commands)
+def command_line(argv: Sequence[str], install: Install) -> str:
+    """One of `install`'s commands as a shell takes it, with the variables
+    corral sets for it: without them it could upgrade another install."""
+    return " ".join([*(f"{k}={shlex.quote(v)}" for k, v in install.env.items()), shlex.join(argv)])
+
+
+def by_hand(install: Install) -> str:
+    return " && ".join(command_line(argv, install) for argv in install.commands)
 
 
 def plan(install: Install) -> UpgradeResult:
@@ -348,8 +365,7 @@ def plan(install: Install) -> UpgradeResult:
         result.latest = latest(install)
     except LookupFailed as e:
         result.error = (
-            f"couldn't find out corral's newest version: {e}. "
-            f"To upgrade anyway: {by_hand(commands)}"
+            f"couldn't find out corral's newest version: {e}. To upgrade anyway: {by_hand(install)}"
         )
         return result
     if not is_newer(result.latest, before):

@@ -470,7 +470,8 @@ that installed it: Homebrew, uv, pipx or pip. As with the harnesses, run it with
   `error` says why.
 - `commands`: what it ran, or would run, in order, each an argv list; `[]` for
   `current` and `unsupported`. When it couldn't look for a newer version it ran
-  nothing, `latest` is null, and these are the commands to run by hand.
+  nothing, `latest` is null, and `error` gives the same commands to run by hand,
+  as a shell line that also sets the environment variables they need.
 - `before` and `after`: the version before, and the one installed now (null
   when `planned`, or when the installed corral doesn't say).
 - `latest`: the newest version this install can get, null when unknown.

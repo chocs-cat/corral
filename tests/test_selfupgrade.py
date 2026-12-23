@@ -55,13 +55,14 @@ def test_uv_tool(tmp_path):
 def test_pipx(tmp_path, monkeypatch):
     install = layouts.pipx(tmp_path).detect()
     assert (install.via, install.commands) == ("pipx", (("pipx", "upgrade", "corral-herdr"),))
-    assert install.env == {"PIPX_HOME": str(tmp_path / "pipx")}
+    assert install.env == {"PYTHONSAFEPATH": "1", "PIPX_HOME": str(tmp_path / "pipx")}
     # `pipx install --suffix @old` names the environment, and the upgrade takes that name.
     install = layouts.pipx(tmp_path, "corral-herdr@old").detect()
     assert install.commands == (("pipx", "upgrade", "corral-herdr@old"),)
     monkeypatch.setenv("PIPX_GLOBAL_HOME", str(tmp_path / "pipx"))
     install = layouts.pipx(tmp_path, "corral-herdr@all").detect()
     assert install.commands == (("pipx", "upgrade", "--global", "corral-herdr@all"),)
+    assert install.env == {"PYTHONSAFEPATH": "1", "PIPX_GLOBAL_HOME": str(tmp_path / "pipx")}
 
     injected = layouts.pipx(tmp_path, "ipython", package="ipython").detect()
     assert injected.via is None
@@ -76,7 +77,9 @@ def test_pip(tmp_path, monkeypatch):
     python = str(at.python)
     install = at.detect()
     assert install.via == "pip"
-    assert install.commands == ((python, "-m", "pip", "install", "--upgrade", "corral-herdr"),)
+    assert install.commands == (
+        (python, "-P", "-m", "pip", "install", "--upgrade", "corral-herdr"),
+    )
     assert install.ask[0] == python
     monkeypatch.setattr("site.getusersitepackages", lambda: str(at.package.parent.resolve()))
     install = selfupgrade.detect_in(at.prefix, at.package.resolve(), at.python)

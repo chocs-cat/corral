@@ -61,9 +61,13 @@ def uv_tool(top: Path, tool: str = "corral-herdr", direct_url: object = None) ->
 
 
 def pipx(
-    top: Path, name: str = "corral-herdr", package: str = "corral-herdr", venvs: str = "venvs"
+    top: Path,
+    name: str = "corral-herdr",
+    package: str = "corral-herdr",
+    venvs: str = "venvs",
+    lib: str = "python3.13",
 ) -> Layout:
-    at = environment(top / "pipx" / venvs / name, "uv")  # pipx can use uv
+    at = environment(top / "pipx" / venvs / name, "uv", lib=lib)  # pipx can use uv
     (at.prefix / "pipx_metadata.json").write_text(
         json.dumps({"main_package": {"package": package, "package_or_url": package}})
     )

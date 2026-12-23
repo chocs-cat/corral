@@ -636,7 +636,7 @@ def cmd_upgrade(ctx: Ctx) -> int:
     install = selfupgrade.detect()
     res = selfupgrade.plan(install)
     if res.action == "planned" and not ctx.args.dry_run:
-        ctx.report(f"upgrade corral: {selfupgrade.by_hand(res.commands)}")
+        ctx.report(f"upgrade corral: {selfupgrade.by_hand(install)}")
         res = selfupgrade.run(install, res, stdout=sys.stderr if ctx.json else None)
     if res.action == "upgraded":
         ctx.report(f"  upgraded corral: {res.before} → {res.after}")
@@ -644,7 +644,7 @@ def cmd_upgrade(ctx: Ctx) -> int:
         ctx.report(f"  current  corral {res.after} is the latest")
     elif res.action == "planned":
         for argv in res.commands:
-            ctx.report(f"  would run  {shlex.join(argv)}")
+            ctx.report(f"  would run  {selfupgrade.command_line(argv, install)}")
         ctx.report(f"  corral {res.before} → {res.latest}")
     else:
         ctx.report(f"  FAILED {res.error}", error=True)
