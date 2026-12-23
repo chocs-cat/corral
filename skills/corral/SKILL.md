@@ -235,8 +235,9 @@ a part's `state` there is `current`, `outdated` (as an earlier corral had it),
 `unknown` (`error` says why the file can't be read). `corral herdr print --json`
 gives the layout herdr's config needs for this, as `{parts: [{name, toml}]}`
 with the parts `agents`, `spaces` and `tab_bar`; it changes nothing. A config
-with a `[ui]` table already takes only the entry in `tab_bar`'s `tab_bar_right`:
-herdr ignores a whole file that has two.
+with a `[ui]` table already takes `tab_bar`'s `tab_bar_right` in that table, or
+only its entry if it has that list too: herdr ignores a whole file that has two
+`[ui]` tables.
 
 `corral herdr install` connects corral: it links its herdr plugin and adds the
 layout's missing parts to the user's herdr config. **Run it only when the user

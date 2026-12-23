@@ -290,9 +290,9 @@ anything the lists don't.
 #### Connecting herdr
 
 corral offers to connect herdr when the TUI starts, or a command runs at a
-terminal: it shows the exact change and asks. Install, not now (asked again next time), or don't ask
-again, which saves `offer = false` under `[herdr]`. Nothing is written without a
-yes, and a `--json` or piped run never asks. In the TUI, the keys for install
+terminal: it shows the exact change and asks. Install, not now (asked again next
+time), or don't ask again, which saves `offer = false` under `[herdr]`. Nothing
+is written without a yes, and a `--json` or piped run never asks. In the TUI, the keys for install
 and don't ask again count only after a second without typing, as the question
 opens by itself. A command looks at most once a day and after an upgrade, and
 corral asks one thing at a time: if it has just offered its [agent
@@ -306,7 +306,8 @@ You can also connect it yourself at any time, in one of two ways:
   change and asks first (`--dry-run` only shows it, `--yes` doesn't ask).
 - **By hand**, if you manage herdr's config yourself: `corral herdr install
   --plugin-only` links the plugin and leaves the config alone, and `corral herdr
-  print` outputs the layout. Put it in herdr's `config.toml`, in place of any
+  print` outputs the layout. Put it in herdr's `config.toml` (`corral herdr` says
+  where that is), in place of any
   `[ui.sidebar.agents]` and `[ui.sidebar.spaces]` there, and run `herdr server
   reload-config`. If the file has a `[ui]` table already, don't paste the
   printed one: add its `tab_bar_right` there, or only the entry if you have that
