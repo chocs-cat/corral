@@ -211,7 +211,7 @@ lists the panes still open at `end`.
   goal, `corral name-orchestrator` starts the next one.
 
 When corral's herdr plugin is linked, these commands also update herdr's agents
-and spaces lists, and the plugin runs `corral herdr sync` for the rest, so you don't need
+and spaces lists and its tab bar, and the plugin runs `corral herdr sync` for the rest, so you don't need
 to. `corral herdr sync --json` gives `{action, changed, workspaces, view, error}`: `action` is
 `synced`, `waiting` (another sync is about to do it), `not-connected` (no
 plugin: nothing is reported, exit `0`) or `failed`, and `changed` lists the
@@ -219,7 +219,9 @@ panes whose line changed, and `workspaces` the workspaces. `view` is `set` or `c
 list's order, which keeps crews together unless `[crew] group` is `false`. When they can't be updated after one of the
 commands above, stderr says so and the command's result and exit code stay as
 they are. `corral herdr print --json` gives the layout herdr's config needs for
-this, as `{parts: [{name, toml}]}`; it changes nothing.
+this, as `{parts: [{name, toml}]}` with the parts `agents`, `spaces` and
+`tab_bar`; it changes nothing. A config with a `[ui]` table already takes only the entry in
+`tab_bar`'s `tab_bar_right`: herdr ignores a whole file that has two.
 
 ## Stopping agents, closing workspaces
 

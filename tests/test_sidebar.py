@@ -1,8 +1,9 @@
-"""What herdr's agents list shows of a crew (DEC-41), and that corral reports
+"""What herdr's agents list shows of a crew (DEC-41), the layout, and that corral reports
 nothing unless its herdr plugin is linked (DEC-42)."""
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -544,7 +545,7 @@ def test_the_printed_layout_shows_every_value_reported(
     parts = json.loads(capsys.readouterr().out)["parts"]
     assert run("herdr", "print") == 0
     printed = capsys.readouterr().out
-    assert [p["name"] for p in parts] == ["agents", "spaces"]
+    assert [p["name"] for p in parts] == ["agents", "spaces", "tab_bar"]
     assert all(p["toml"] in printed for p in parts)
     lists = tomllib.loads(printed)["ui"]["sidebar"]
 
@@ -573,7 +574,9 @@ def test_the_printed_layout_shows_every_value_reported(
     monkeypatch.setenv("CORRAL_CONFIG", str(settings))
     look()
     assert layout_tokens(lists["agents"]["rows"]) == reported - {sidebar.NAME, sidebar.ORDER}
-    assert layout_tokens(lists["spaces"]["rows"]) == on_spaces
+    assert layout_tokens(lists["spaces"]["rows"]) == on_spaces - {sidebar.TOTAL}
+    named = set(re.findall(r"corral_\w+", printed))
+    assert named == (reported | on_spaces) - {sidebar.NAME, sidebar.ORDER}
 
 
 @pytest.mark.skipif(not shutil.which("herdr"), reason="herdr isn't installed")

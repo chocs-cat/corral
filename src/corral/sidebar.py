@@ -56,6 +56,9 @@ GOAL_DONE = "corral_goal_done"  # the same once the run is over, which is dim
 BLOCKED = "corral_blocked"  # "1 blocked", in red
 BUSY = "corral_busy"  # "2 working · 1 idle"
 DONE = "corral_done"  # "3 finished"
+# On one workspace, whichever: the tab bar's total over all crews. The command
+# in the user's tab bar looks for it by this name.
+TOTAL = "corral_total"
 # And two on a pane it doesn't: a place in the list, and the name corral gave the agent.
 # herdr has one name for a pane, which others can report too, so this tells
 # corral's from theirs.
@@ -228,14 +231,23 @@ def _count(workers: list[Worker], snap: Snapshot) -> dict[str, str]:
     return {BLOCKED: said["blocked"], BUSY: busy, DONE: said["finished"]}
 
 
+def _total(crews: list[Crew], snap: Snapshot) -> str:
+    """How every crew's workers are doing, "" without a crew. Always with 💎,
+    whatever the orchestrators' tabs are called: the tab bar's command reads it
+    out of herdr's JSON, where another name could need unescaping."""
+    counts = [s for s in _count([w for c in crews for w in c.workers], snap).values() if s]
+    return " ".join([ORCHESTRATOR, " · ".join(counts)]) if crews else ""
+
+
 def spaces(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, dict[str, str]]:
     """The values each workspace should have. An orchestrator's space counts
     its workers in every project; two in one space share the counts, and the
-    goal set last shows."""
+    goal set last shows. The total stays on the workspace that has it."""
+    crews = _present(crews, snap)
     mark = cfg.orchestrator_tab or ORCHESTRATOR
     out: dict[str, dict[str, str]] = {w.id: {} for w in snap.workspaces}
     led: dict[str, list[Crew]] = {}
-    for c in _present(crews, snap):
+    for c in crews:
         head = snap.agent_in(c.head.pane) if c.head else None
         ws = snap.workspace(head.workspace_id) if head else None
         if not ws:
@@ -254,6 +266,9 @@ def spaces(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, dict[str
             values[GOAL_DONE] = f"{FINISHED} {last.goal or 'run over'}"
         else:
             values[GOAL] = last.goal
+    if snap.workspaces:
+        holder = next((w for w in snap.workspaces if TOTAL in w.tokens), snap.workspaces[0])
+        out[holder.id][TOTAL] = _total(crews, snap)
     return {
         ws: {k: v for k, value in values.items() if (v := fit(value))} for ws, values in out.items()
     }
@@ -369,8 +384,27 @@ rows = [
 )
 
 
+# herdr runs this with `/bin/sh -lc` and shows the last line it prints, or
+# nothing. It asks the herdr it runs in, so each session gets its own total,
+# and it doesn't start corral, which is too slow to do every few seconds.
+TAB_BAR_COMMAND = (
+    '"$HERDR_BIN_PATH" workspace list | '
+    f"""sed -n 's/.*"{TOTAL}": *"\\([^"]*\\)".*/\\1/p'"""
+)
+TAB_BAR = Part(
+    "tab_bar",
+    f"""\
+[ui]
+tab_bar_right = [
+  {{ type = "command", command = {tomlkit.item(TAB_BAR_COMMAND).as_string()}, \
+interval_seconds = 5, timeout_seconds = 2 }},
+]
+""",
+)
+
+
 def layout() -> list[Part]:
-    return [AGENTS, SPACES]
+    return [AGENTS, SPACES, TAB_BAR]
 
 
 # --- the plugin's files -----------------------------------------------------------

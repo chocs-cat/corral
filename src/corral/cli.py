@@ -217,7 +217,9 @@ def cmd_herdr_print(ctx: Ctx) -> int:
     parts = sidebar.layout()
     ctx.emit({"parts": parts})
     if not ctx.json:
-        print("# corral's part of herdr's config: crews in the sidebar's agents and spaces lists")
+        print("# corral's parts of herdr's config: crews in the agents and spaces lists, and")
+        print("# their total in the tab bar. If your file has a [ui] table already, add only the")
+        print("# entry to its tab_bar_right: herdr ignores a whole file that has two.")
         print("\n".join(p.toml for p in parts), end="")
     return EXIT_OK
 
@@ -961,18 +963,20 @@ def build_parser() -> argparse.ArgumentParser:
     hd = sub.add_parser(
         "herdr",
         parents=[common],
-        help="crews in herdr's sidebar",
-        description="Show orchestrators' crews in herdr's sidebar (herdr 0.9.5 or later). "
-        "Nothing is reported to herdr unless corral's herdr plugin is linked and enabled.",
+        help="crews in herdr's sidebar and tab bar",
+        description="Show orchestrators' crews in herdr's sidebar and tab bar (herdr 0.9.5 or "
+        "later). Nothing is reported to herdr unless corral's herdr plugin is linked and enabled.",
     )
     hd_sub = hd.add_subparsers(dest="herdr_command", metavar="COMMAND", required=True)
     pr = hd_sub.add_parser(
         "print",
         parents=[common],
         help="the layout to put in herdr's config",
-        description="Print the parts of herdr's config.toml that lay out its agents and spaces "
-        "lists for crews, for herdr's default sidebar width of 26 columns. Put them there "
-        "yourself, in place of any [ui.sidebar.agents] and [ui.sidebar.spaces] you have, then "
+        description="Print the parts of herdr's config.toml that show crews: the agents and "
+        "spaces lists, for herdr's default sidebar width of 26 columns, and the tab bar's "
+        "total. Put them there yourself, in place of any [ui.sidebar.agents] and "
+        "[ui.sidebar.spaces] you have; with a [ui] table already there, add only the entry to "
+        "its tab_bar_right, as herdr ignores a whole file that has two. Then "
         "run `herdr server reload-config`. "
         "It changes nothing and holds no path, and needs neither the plugin nor a running "
         "herdr.",

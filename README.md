@@ -193,15 +193,16 @@ orchestrator.
 
 ### Crews in herdr's sidebar
 
-With herdr 0.9.5 or later, corral can show its crews in herdr's agents and
-spaces lists. It
-reports nothing to herdr until its herdr plugin is linked there and enabled, and
-no corral command links it yet
+With herdr 0.9.5 or later, corral can show its crews in herdr's agents list,
+spaces list and tab bar. It reports nothing to herdr until its herdr plugin is
+linked there and enabled, and no corral command links it yet
 ([#201](https://github.com/chocs-cat/corral/issues/201)). Once it is, corral
 gives agents and spaces their values, and herdr's config says where they go:
 `corral herdr print` outputs that layout. Put it in herdr's `config.toml`, in
 place of any `[ui.sidebar.agents]` and `[ui.sidebar.spaces]` there, and run
-`herdr server reload-config`. A crew then looks like this in the agents list:
+`herdr server reload-config`. If the file has a `[ui]` table already, add only
+the printed entry to its `tab_bar_right`: herdr ignores a whole file that has
+two. A crew then looks like this in the agents list:
 
 ```
 ● 💎 · chocs-cat/corral
@@ -263,6 +264,10 @@ for 💎 chocs-cat/corral
   0.18`, until the last of its agents' tabs closes.
 - Two orchestrators in one space share its counts, and the goal set last shows.
 - An orchestrator whose tab closed, or that exited, marks no space.
+
+The right end of the tab bar has one total over all crews, such as `💎 1 blocked
+· 2 working · 1 idle · 3 finished`, up to 5 seconds late. It also counts agents
+whose orchestrator is gone. With no crew it is empty.
 
 The commands that change a crew report at once. The plugin runs `corral herdr
 sync` when an agent's state changes, a tab is renamed or closes, and after a

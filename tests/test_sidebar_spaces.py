@@ -1,11 +1,15 @@
 """What herdr's spaces list shows of the crews (DEC-41): each orchestrator's
-space with its goal and how its workers are doing, and whose a space is."""
+space with its goal and how its workers are doing, and whose a space is; and
+the tab bar's total over all of them."""
 
 import json
+import os
+import subprocess
+import tomllib
 
 import pytest
 
-from corral import crew, ops
+from corral import crew, ops, sidebar
 from tests.crew_helpers import hire, reports, session, sit_in
 from tests.fake_herdr import fail
 
@@ -13,8 +17,16 @@ pytestmark = pytest.mark.usefixtures("connected")
 
 
 def shown(herdr, ws: str) -> dict:
-    """The values corral reported for a workspace."""
-    return {k.removeprefix("corral_"): v for k, v in herdr.ws[ws]["tokens"].items()}
+    """The values corral reported for a workspace, but not the tab bar's."""
+    tokens = herdr.ws[ws]["tokens"].items()
+    return {k.removeprefix("corral_"): v for k, v in tokens if k != sidebar.TOTAL}
+
+
+def total(herdr) -> str:
+    """The tab bar's total, which is on one workspace at most."""
+    found = [w["tokens"][sidebar.TOTAL] for w in herdr.ws.values() if sidebar.TOTAL in w["tokens"]]
+    assert len(found) < 2
+    return found[0] if found else ""
 
 
 @pytest.fixture
@@ -205,7 +217,7 @@ def test_sync_names_the_workspaces_apart_and_leaves_others_values(
     assert run("herdr", "sync", "--json") == 0
     out = json.loads(capsys.readouterr().out)
     assert (out["changed"], out["workspaces"]) == ([], [home_ws])
-    assert herdr.ws[home_ws]["tokens"] == {"load": "90", "corral_lead": "💎"}
+    assert herdr.ws[home_ws]["tokens"] == {"load": "90", "corral_lead": "💎", "corral_total": "💎"}
 
 
 def test_records_without_a_goals_order_still_load(herdr, root, boss, home_ws, head, run):
@@ -230,3 +242,98 @@ def test_a_space_outside_crews_shows_nothing(herdr, root, sync):
     herdr.calls.clear()
     assert sync() == 0
     assert not [c for c in herdr.calls if c[0] == "report_workspace"]
+
+
+# --- the tab bar -----------------------------------------------------------------
+
+
+def test_the_total_is_over_every_crew(herdr, cfg, root, boss, home_ws, head, run, sync):
+    assert total(herdr) == "💎"  # a crew with no workers yet
+    asks = hire(herdr, cfg, root)
+    lead = head(hire(herdr, cfg, root))  # the first's worker, with one of its own
+    herdr.turn(hire(herdr, cfg, root, "shop/api"), "working")
+    lone = head(session(herdr, root))
+    done = hire(herdr, cfg, root)
+    run("crew", "finish", done)
+    assert total(herdr) == "💎 1 working · 2 idle · 1 finished"
+    head(boss)
+    run("crew", "report", asks, "--needs-you", "?")
+    assert total(herdr) == "💎 1 blocked · 1 working · 1 idle · 1 finished"
+
+    del herdr.agents[lead]  # crews without an orchestrator count too
+    herdr.close_pane(boss)
+    sync()
+    assert total(herdr) == "💎 1 blocked · 1 working · 1 idle · 1 finished"
+    del herdr.agents[lone]  # its only worker is closed: nothing left to show
+    sync()
+    assert total(herdr) == "💎 1 blocked · 1 working · 1 idle"
+
+
+def test_the_total_moves_when_its_workspace_closes_and_goes_with_the_last_crew(
+    herdr, cfg, root, home_ws, run, sync
+):
+    pane = hire(herdr, cfg, root)
+    [holder] = [i for i, w in herdr.ws.items() if sidebar.TOTAL in w["tokens"]]
+    first = herdr.create_workspace(str(root), "first")[0]
+    herdr.ws = {first: herdr.ws[first], **herdr.ws}  # herdr lists it first now
+    herdr.calls.clear()
+    sync()
+    assert not reports(herdr)  # it stays where it is
+    herdr.close_workspace(holder)
+    sync()
+    assert total(herdr) == "💎 1 idle"
+    herdr.close_pane(pane)
+    sync()
+    assert total(herdr) == ""
+
+
+@pytest.fixture
+def tab_bar(run, capsys, tmp_path):
+    """Run the printed tab bar entry as herdr does, against a stub herdr that
+    prints `text` and exits with `code`; returns what the tab bar shows."""
+    capsys.readouterr()
+    run("herdr", "print")
+    [entry] = tomllib.loads(capsys.readouterr().out)["ui"]["tab_bar_right"]
+    assert entry["type"] == "command"
+    out, stub = tmp_path / "out.json", tmp_path / "its herdr"
+
+    def _tab_bar(text: str, code: int = 0) -> str:
+        out.write_text(text, encoding="utf-8")
+        stub.write_text(f'#!/bin/sh\n[ "$*" = "workspace list" ] && cat "{out}"\nexit {code}\n')
+        stub.chmod(0o755)
+        env = {"HERDR_BIN_PATH": str(stub), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+        r = subprocess.run(
+            ["/bin/sh", "-c", entry["command"]], env=env, capture_output=True, cwd=os.sep
+        )
+        assert r.returncode == 0 or not r.stdout
+        return r.stdout.decode().rstrip("\n")
+
+    return _tab_bar
+
+
+def test_the_printed_command_shows_the_total(herdr, cfg, root, boss, sync, tab_bar):
+    herdr.turn(hire(herdr, cfg, root), "working")
+    hire(herdr, cfg, root)
+    sync()
+
+    def listed(**dumps) -> str:
+        found = [
+            {"workspace_id": i, "label": w["label"], "tokens": w["tokens"], "focused": False}
+            for i, w in herdr.ws.items()
+        ]
+        return json.dumps({"id": "x", "result": {"workspaces": found}}, ensure_ascii=False, **dumps)
+
+    assert len(herdr.ws) > 1
+    assert tab_bar(listed(separators=(",", ":")) + "\n") == "💎 1 working · 1 idle"
+    assert tab_bar(listed()) == "💎 1 working · 1 idle"
+    for w in herdr.ws.values():
+        w["tokens"].pop(sidebar.TOTAL, None)
+    assert tab_bar(listed()) == ""
+    assert tab_bar("", 1) == ""
+
+
+def test_the_layout_names_no_path(run, capsys, home):
+    run("herdr", "print")
+    printed = capsys.readouterr().out
+    assert str(home) not in printed
+    assert "~" not in printed
