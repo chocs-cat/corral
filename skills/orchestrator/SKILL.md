@@ -19,12 +19,16 @@ First, name this session's tab so the user can find it:
 corral name-orchestrator --json
 ```
 
-It renames only the tab it runs in, to the name the user configured. If it
-fails, say so in one line and carry on; never rename a tab any other way.
+It renames only the tab it runs in, to the name the user configured, and
+makes this session the head of a *crew*: corral records every agent you open
+from here on as yours. If it fails, say so in one line and carry on; never
+rename a tab any other way. If it exits `2`, this session isn't in a herdr
+pane and heads no crew: skip every `corral crew` command below.
 
-Then settle the mode (below), ask the user for the goal if they haven't given one,
-then plan which agents you need: which project each works in, which model and
-effort, and the task each one gets.
+Then settle the mode (below), ask the user for the goal if they haven't given
+one, and record it (*Keep corral's record*). Then plan which agents you need:
+which project each works in, which model and effort, and the task each one
+gets.
 
 ## Attended or unattended
 
@@ -37,8 +41,8 @@ when you start and when it changes.
 | | Attended | Unattended |
 |---|---|---|
 | Something you need to know | ask when it comes up | ask before you start; after that, make a reasonable choice and log it |
-| An agent waiting on a question or approval, in a dialog or in its text | ask the user before answering | answer what the goal clearly covers and log it; leave the rest for the user |
-| The workspace-trust prompt | the user answers it | accept it only for a project folder the user named; leave any other |
+| An agent waiting on a question or approval, in a dialog or in its text | report the question to corral, and ask the user before answering | answer what the goal clearly covers and log it; report the rest to corral and leave it for the user |
+| The workspace-trust prompt | report it; the user answers it | accept it only for a project folder the user named; report and leave any other |
 | An agent whose work is done | stop it when the user doesn't need its tab | stop it once you have recorded its result, unless it waits on the user |
 | A workspace you created | close it when the user agrees | leave it open |
 
@@ -70,16 +74,18 @@ dialog (herdr shows it `blocked`), or in the text that ends its turn, such as
 question first (*Reading results*), and treat both the same. Answer only if
 the goal clearly covers it and the limits above allow it: a choice about how
 to do the task, or a routine approval the task needs, such as editing files
-in its project or running its tests. Approve that one request, never "always
+in its project, running its tests, or running the `corral crew report` command
+you gave it. Approve that one request, never "always
 allow" or a wider permission mode.
 
 - In a dialog: answer with `herdr agent send-keys <pane> …`, using the keys
   the dialog shows, then read the pane again to check it took.
-- In text: answer with `herdr agent prompt <pane> "…"`.
+- In text: answer with `herdr agent prompt <pane> '…'`.
 
 Otherwise don't answer: the agent is **waiting on the user**, not done, even
-if herdr shows it `idle` or `done`. Note its question in your record, don't
-stop it, and list it in your report. Give other work to another agent: a new
+if herdr shows it `idle` or `done`. Note its question in your record, report
+it with `--needs-you` (*Keep corral's record*), don't stop it, and list it in
+your report. Give other work to another agent: a new
 prompt could read as a yes.
 
 **An agent waiting on the user doesn't end the run.** Carry on with the
@@ -117,33 +123,111 @@ After every spawning command, write down from its `--json` result:
 Keep the record in this conversation (a short table you update), and show it
 to the user when you report.
 
+## Keep corral's record
+
+corral keeps a record of the crew too, for the user to see: what the run is
+for, what each agent is on, who waits on them. It knows which agents you
+opened; the rest it knows only from you, in both modes. Run these from this
+session, never through an agent. If one fails, mention it to the user once and
+carry on: it never stops the run.
+
+**The goal**, before you spawn anything, and again whenever it changes. A few
+words, the telling ones first, because it is shown in a narrow column:
+
+```sh
+corral crew goal 'Release 0.18 and triage bugs' --json
+```
+
+**Issue and pull request numbers.** Pass `--issue` and `--pr` when you spawn
+an agent, if you know them (*Spawning*). When you read a result, report what
+is still missing or has changed:
+
+```sh
+corral crew report w7:p3 --issue 149 --pr 168 --json
+```
+
+**A question left for the user**, wherever the agent asked it: in a dialog, at
+the trust prompt or in its text. Report it as soon as you leave it to them,
+which when attended is when you ask them; they may be looking at another tab.
+
+```sh
+corral crew report w7:p3 --needs-you 'Push the branch to origin?' --json
+```
+
+Put the question in a few words of your own, the telling ones first. Never
+paste an agent's text into a command: in double quotes the shell runs any
+backticks or `$(…)` in it. Use single quotes, and no apostrophes inside them;
+text that starts with `-` goes as `--needs-you='-v or -q?'`.
+
+It clears by itself once the agent works again. If it was settled without
+that, clear it:
+
+```sh
+corral crew report w7:p3 --needs-you '' --json
+```
+
+**The end of the run**, once, just before your final report (*Tearing down*).
+
+**If you lose your own record** (a long session gets summarized), this gives
+back your agents, with their current pane ids, issues and questions, but not
+which workspaces are yours to close. Your crew is the one with `mine: true`:
+
+```sh
+corral crew --json
+```
+
+It is a listing all the same: never a reason to stop an agent or close a
+workspace, because after a herdr restart corral can't always tell what you
+opened from what the user opened since. For the same reason, read a pane you
+got from it before you prompt it.
+
 ## Spawning
 
 A new project workspace with its agents and their first task:
 
 ```sh
 corral up ~/Code/api --agent opus/high --agent sonnet --no-focus \
-  --prompt "Read README.md and list the open TODOs" --json
+  --prompt 'Read README.md and list the open TODOs' --json
 ```
 
 More agents in a workspace you created (always `--new`, so a fresh agent gets
 the task rather than an existing tab being focused):
 
 ```sh
-corral tab sonnet --new -w w7 --no-focus --prompt "Write tests for src/api/auth.py" --json
+corral tab sonnet --new -w w7 --no-focus --issue 149 \
+  --prompt 'Fix issue 149: the login redirect loses the query string' --json
 ```
+
+`--issue N` and `--pr N` say what the agent works on; leave out what you don't
+know. On `up` they go to every agent it opens, so use them there only when all
+of them share the number.
 
 `--no-focus` keeps the user's view where it is. Each agent tab gets the
 prompt once its agent is ready; corral submits it and returns without
 waiting for the agent to finish.
 
-Text that starts with `-` must be passed as `--prompt=TEXT`
-(`--prompt="-v is the verbose flag; document it"`), or the CLI reads it as an
+Write the task in single quotes, without apostrophes, so that the shell runs
+nothing in it. Text that starts with `-` must be passed as `--prompt=TEXT`
+(`--prompt='-v is the verbose flag; document it'`), or the CLI reads it as an
 option. Text starting with `/` is refused; send a slash command with a
 leading space (`" /compact"`).
 
-A different task per agent means one `corral tab … --new --prompt` per
-agent.
+A different task per agent means one `corral tab` command per agent.
+
+**Agents report their own numbers.** When a task is likely to get an issue or
+a pull request you can't name yet, end it with the command for that, to run in
+the agent's own shell (no pane id: it reports on itself), and say to carry on
+if it fails:
+
+```sh
+corral crew report --issue 149 --json   # the issue it picked or filed
+corral crew report --pr 168 --json      # the pull request it opened
+```
+
+For example: "Once the pull request is open, run `corral crew report --pr
+NUMBER --json` with its number. If that fails, carry on without it." Give the
+line about a pull request only to an agent the user has allowed to open one.
+It never grants that: *What stays with the user* still decides.
 
 ## When an agent wasn't prompted
 
@@ -155,11 +239,12 @@ The command exits `1` and the tab has `prompted: false` with the reason in
   never seen). Attended: tell the user to answer it once in that tab
   (`label`, in workspace `label`), and never answer it yourself. Unattended:
   read the pane, and accept only if it is the trust prompt and the folder it
-  shows is one the user named; otherwise leave it and report it. Once it is
-  answered and the agent is idle, send the task:
-  `herdr agent prompt <pane> "…"`.
+  shows is one the user named; otherwise leave it and list it in your report.
+  Whenever it is left to the user, report it to corral too
+  (`--needs-you 'Trust this folder?'`). Once it is answered and the agent is
+  idle, send the task: `herdr agent prompt <pane> '…'`.
 - **Not ready in time** or **a herdr error**: check `herdr agent get <pane>`,
-  then send the task with `herdr agent prompt <pane> "…"` once it is idle.
+  then send the task with `herdr agent prompt <pane> '…'` once it is idle.
 - **Exited**: the agent is gone. Stop its tab (below) and spawn another if you
   still need it.
 
@@ -173,8 +258,9 @@ herdr agent wait <pane> --timeout 600000   # until that agent settles: idle, don
 In `corral ls` find your agents by the pane ids in your record. `working`
 means busy; `idle` or `done` means its turn ended, with a result or with a
 question in its text; `blocked` means a dialog waits on a question or
-approval. Read it (below). If it asks something, ask the user before answering
-on their behalf, or, unattended, follow *Answering an agent* above.
+approval. Read it (below). If it asks something, report the question to corral
+and ask the user before answering on their behalf, or, unattended, follow
+*Answering an agent* above.
 
 ## Reading results
 
@@ -183,9 +269,10 @@ herdr agent read <pane> --source recent-unwrapped --lines 200
 ```
 
 If the answer is longer than the pane keeps, ask the agent to write it to a
-file and reply with the path, then read the file. Then decide: give the same
-agent a follow-up (`herdr agent prompt <pane> "…"`), spawn another, or wrap
-up. Unattended, a follow-up stays within *What stays with the user* above.
+file and reply with the path, then read the file. Report any issue or pull
+request number corral doesn't have yet. Then decide: give the same agent a
+follow-up (`herdr agent prompt <pane> '…'`), spawn another, or wrap up.
+Unattended, a follow-up stays within *What stays with the user* above.
 
 `herdr --skill` is the authority on herdr's own commands and their syntax. It
 also says to ask the user before answering a blocked agent: attended, do that;
@@ -216,7 +303,19 @@ If the dry run shows an agent you didn't create, or more tabs than you made,
 the user is using the workspace: don't close it; stop your own agents in it
 instead.
 
-At the end, report to the user: what each agent did, what you left open and
+When the run is over (the goal is reached, the user calls it off, or only work
+that waits on the user is left), tell corral, once, just before your final
+report. A progress report in between is not the end:
+
+```sh
+corral crew end --json
+```
+
+Do it also with agents still waiting on the user: they stay listed with their
+question. If the run goes on after that, or a new goal follows, run
+`corral name-orchestrator --json` and set the goal again.
+
+Then report to the user: what each agent did, what you left open and
 why, and anything that needs them. After an unattended run, add your log, and
 put first every agent still waiting on the user, blocked or not, with its
 question.

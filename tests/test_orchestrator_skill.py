@@ -1,0 +1,74 @@
+"""The orchestrator skill's commands exist: each one it shows parses with the
+CLI as it is now, so renaming a command or a flag fails here (DEC-34, DEC-40)."""
+
+import argparse
+import re
+import shlex
+from pathlib import Path
+
+import pytest
+
+from corral import cli
+
+SKILL = Path(__file__).parent.parent / "skills" / "orchestrator" / "SKILL.md"
+FENCE = re.compile(r"^```sh\n(.*?)^```", re.M | re.S)
+
+
+def shown() -> list[str]:
+    """Every corral command in the skill: those in its shell examples, and
+    those in its prose, where a bare name (`corral tab`) may leave out the
+    arguments."""
+    text = SKILL.read_text(encoding="utf-8")
+    lines = "".join(FENCE.findall(text)).replace("\\\n", " ").splitlines()
+    prose = re.findall(r"`([^`]+)`", re.sub(r"^```.*?^```", "", text, flags=re.M | re.S))
+    named = [" ".join(span.split()) for span in prose]
+    named = [c if " -" in c else f"{c} --help" for c in named]
+    return [c for c in (*lines, *named) if c.startswith("corral ")]
+
+
+def exact(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """`parser` without argparse's abbreviations, which would let the old name
+    of a flag that only got longer pass."""
+    parser.allow_abbrev = False
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for sub in action.choices.values():
+                exact(sub)
+    return parser
+
+
+def parses(command: str) -> bool:
+    try:
+        exact(cli.build_parser()).parse_args(shlex.split(command, comments=True)[1:])
+    except SystemExit as e:
+        return e.code == 0  # --help
+    return True
+
+
+@pytest.mark.parametrize("command", shown())
+def test_a_command_the_skill_shows_parses(command):
+    assert parses(command)
+
+
+def test_the_skill_shows_the_whole_run():
+    # The worker's own report (no pane id) included. An empty list would let
+    # the test above pass without checking anything.
+    for start in (
+        "corral name-orchestrator",
+        "corral crew goal '",
+        "corral up ~/Code/api --agent",
+        "corral tab sonnet --new",
+        "corral crew report w7:p3 --issue",
+        "corral crew report w7:p3 --needs-you",
+        "corral crew report --pr",
+        "corral crew --json",
+        "corral crew end",
+    ):
+        assert any(c.startswith(start) for c in shown()), start
+
+
+@pytest.mark.parametrize(
+    "command", ["corral crew finnish --help", "corral crew report --need x", "corral tab --new"]
+)
+def test_a_command_that_is_gone_would_fail(command):
+    assert not parses(command)
