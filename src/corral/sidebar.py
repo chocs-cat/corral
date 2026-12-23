@@ -14,7 +14,7 @@ import os
 import sys
 import tomllib
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import tomlkit
@@ -85,35 +85,47 @@ def tab_name(label: str, cfg: Config) -> str:
 
 
 def _names(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, str]:
-    """Each agent's name from its tab. Of several agents on a tab only one is
-    who the tab is named after: a crew's, else the first."""
-    seats = [c.head.pane for c in crews if c.head]
-    seats += [w.pane for c in crews for w in c.workers if w.open]
-    first = sorted(snap.agents, key=lambda a: seats.index(a.pane_id) if a.pane_id in seats else 1e9)
-    names, taken = {}, set()
-    for a in first:
+    """Each agent's name from its tab. Of several panes on a tab only one is
+    who the tab is named after: an orchestrator's, even one that exited, then
+    a worker's, else the first with an agent."""
+    agents = [a.pane_id for a in snap.agents]
+    heads = [c.head.pane for c in crews if c.head]
+    heads.sort(key=lambda pane: pane not in agents)
+    workers = [w.pane for c in crews for w in c.workers if w.open and w.pane in agents]
+    tabs = {p.id: p.tab_id for p in snap.panes}
+    named: dict[str, str] = {}  # tab -> pane
+    for pane in [*heads, *workers, *agents]:
+        if pane in tabs:
+            named.setdefault(tabs[pane], pane)
+    names = {}
+    for a in snap.agents:
         tab = snap.tab(a.tab_id)
-        names[a.pane_id] = tab_name(tab.label, cfg) if tab and a.tab_id not in taken else ""
-        taken.add(a.tab_id)
+        mine = tab and named.get(tab.id) == a.pane_id
+        names[a.pane_id] = tab_name(tab.label, cfg) if tab and mine else ""
     return names
 
 
-def order(crews: list[Crew]) -> list[str]:
+def _order(crews: list[Crew], names: dict[str, str], cfg: Config) -> list[str]:
     """The panes of every crew as the list shows them: each orchestrator, then
     its workers as they were opened. An orchestrator opened by another comes
     after its opener's other workers, with its own right after it: the list
-    is flat, so each worker belongs to the nearest orchestrator above it."""
+    is flat, so each worker belongs to the nearest orchestrator above it.
+    That goes for one whose own crew is over too, as it keeps its name."""
     headed = {c.head.pane: c for c in crews if c.head}
+    leads = {p for p, name in names.items() if name and name == cfg.orchestrator_tab} | {*headed}
     out: list[str] = []
 
     def place(c: Crew) -> None:
         if c.head:
             out.append(c.head.pane)
         workers = [w.pane for w in c.workers if w.open]
-        out.extend(p for p in workers if p not in headed)
+        out.extend(p for p in workers if p not in leads)
         for p in workers:
-            if p in headed and p not in out:
-                place(headed[p])
+            if p in leads and p not in out:
+                if p in headed:
+                    place(headed[p])
+                else:
+                    out.append(p)
 
     opened = {w.pane for c in crews for w in c.workers if w.open}
     for c in sorted(crews, key=lambda c: c.head is not None and c.head.pane in opened):
@@ -140,18 +152,21 @@ def _worker(w: Worker, agent: Agent, name: str, group: bool) -> Shown:
 
 
 def _whose(c: Crew, snap: Snapshot, names: dict[str, str]) -> str:
-    if not c.head:
+    head = snap.agent_in(c.head.pane) if c.head else None
+    if not head:
         return NO_ORCHESTRATOR
-    agent, ws = snap.agent_in(c.head.pane), snap.workspace(c.head.workspace)
-    name = names.get(c.head.pane) or (agent.kind if agent else "orchestrator")
-    return f"for {name} {ws.label if ws else ''}"
+    ws = snap.workspace(head.workspace_id)
+    return f"for {names[head.pane_id] or head.kind} {ws.label if ws else ''}"
 
 
 def agents(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, Shown]:
-    """What each pane with an agent should show."""
+    """What each pane with an agent should show. herdr lists only agents, so
+    an orchestrator that exited counts as gone here, though its pane is open
+    and the records keep it: its workers would read as the one above's."""
     names = _names(crews, snap, cfg)
     out = {pane: Shown(name) for pane, name in names.items()}
-    places = [pane for pane in order(crews) if pane in out]
+    crews = [c if c.head and c.head.pane in out else replace(c, head=None) for c in crews]
+    places = [pane for pane in _order(crews, names, cfg) if pane in out]
     for c in crews:
         workers = {w.pane: w for w in c.workers if w.open and w.pane in out}
         for pane, w in workers.items():

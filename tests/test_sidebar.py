@@ -214,6 +214,81 @@ def test_a_crew_without_an_orchestrator_keeps_together(herdr, two_crews, sync):
     assert orphans == ["a"]  # the first as listed, not as opened
 
 
+def grouped_under(herdr, panes: dict[str, str]) -> dict[str, str]:
+    """Whose each crew member reads as in herdr's list: the nearest 💎 or
+    "no orchestrator" above it."""
+    names = {pane: name for name, pane in panes.items()}
+    under, out = "", {}
+    for pane in herdr.listed():
+        has = shown(herdr, pane)
+        under = has.get("orphan") or under
+        if has["agent"].startswith("└"):
+            out[names[pane]] = under
+        if has["agent"].endswith("💎"):
+            under = names[pane]
+    return out
+
+
+@pytest.mark.usefixtures("connected")
+def test_an_orchestrator_that_exited_counts_as_gone_until_it_is_back(herdr, two_crews, sync):
+    """herdr lists only agents, so without its 💎 its workers would read as
+    those of the orchestrator above."""
+    before = {n: shown(herdr, two_crews[n]) for n in CREWS}
+    whose = {"a": "boss", "lead": "boss", "deep": "lead", "b": "boss2"}
+    assert grouped_under(herdr, two_crews) == whose
+    del herdr.agents[two_crews["boss2"]]  # it quit; its pane is at a shell
+    sync()
+    assert grouped_under(herdr, two_crews) == {**whose, "b": "no orchestrator"}
+    assert shown(herdr, two_crews["boss2"]) == {"agent": ""}
+    herdr.agent_start("again", "claude", two_crews["boss2"], 0, [])
+    sync()
+    assert {n: shown(herdr, two_crews[n]) for n in CREWS} == before
+    assert grouped_under(herdr, two_crews) == whose
+
+
+@pytest.mark.usefixtures("connected")
+def test_a_nested_orchestrator_that_exited_leaves_its_openers_crew_whole(
+    herdr, cfg, root, two_crews, sync, monkeypatch
+):
+    p = two_crews
+    p["lead2"] = hire(herdr, cfg, root)
+    sit_in(monkeypatch, herdr, p["lead2"])
+    ops.name_orchestrator(herdr, cfg)
+    p["deep2"] = hire(herdr, cfg, root)
+    del herdr.agents[p["lead"]]  # it quit; its pane is at a shell
+    sync()
+    whose = {"a": "boss", "lead2": "boss", "deep2": "lead2", "b": "boss2"}
+    assert grouped_under(herdr, p) == {**whose, "deep": "no orchestrator"}
+
+
+@pytest.mark.usefixtures("connected")
+def test_a_nested_orchestrator_whose_run_is_over_still_comes_last(
+    herdr, cfg, root, two_crews, run, sync, monkeypatch
+):
+    p = two_crews
+    p["late"] = hire(herdr, cfg, root)
+    sit_in(monkeypatch, herdr, p["lead"])
+    run("crew", "end")
+    herdr.close_pane(p.pop("deep"))
+    sync()
+    assert shown(herdr, p["lead"])["agent"] == "└ 💎"
+    assert grouped_under(herdr, p) == {"a": "boss", "late": "boss", "lead": "boss", "b": "boss2"}
+
+
+@pytest.mark.usefixtures("connected")
+def test_an_agent_beside_an_orchestrator_that_exited_doesnt_take_its_name(
+    herdr, cfg, root, boss, run, sync
+):
+    beside = herdr.split(boss, "right", str(root), focus=False)
+    herdr.agent_start("mine", "claude", beside, 0, [])
+    run("crew", "add", beside)
+    pane = hire(herdr, cfg, root)
+    del herdr.agents[boss]  # it quit; its pane is at a shell
+    sync()
+    assert shown(herdr, beside) == {"agent": "└ claude", "orphan": "no orchestrator"}
+    assert shown(herdr, pane) == {"agent": "└ Sonnet•med"}
+
+
 @pytest.mark.usefixtures("connected")
 def test_grouping_off_and_on_again(herdr, two_crews, sync, tmp_path, monkeypatch):
     file = tmp_path / "c.toml"
@@ -226,6 +301,9 @@ def test_grouping_off_and_on_again(herdr, two_crews, sync, tmp_path, monkeypatch
     assert shown(herdr, two_crews["a"]) == {"agent": "Sonnet•med", "for": "for 💎 courses"}
     assert shown(herdr, two_crews["lead"]) == {"agent": "💎", "for": "for 💎 courses"}
     assert shown(herdr, two_crews["deep"]) == {"agent": "Sonnet•med", "for": "for 💎 shop"}
+    del herdr.agents[two_crews["boss2"]]  # it quit; its pane is at a shell
+    sync()
+    assert shown(herdr, two_crews["b"])["for"] == "no orchestrator"
     herdr.close_pane(two_crews["boss2"])
     sync()
     assert shown(herdr, two_crews["b"])["for"] == "no orchestrator"

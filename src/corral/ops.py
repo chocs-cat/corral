@@ -819,7 +819,7 @@ def herdr_sync(h: Herdr, config_file: Path) -> SyncResult:
                     raise
             else:
                 res.changed.append(pane.id)
-        res.view = _order_agents(h, cfg.crew_group and bool(sidebar.order(found)))
+        res.view = _order_agents(h, any(sidebar.ORDER in s.values for s in want.values()))
         return res
 
 

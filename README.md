@@ -226,7 +226,9 @@ doesn't fit. The third line is the session's own title. The rest is corral's:
 - `BLOCKED` says it waits at a dialog, and `NEEDS YOU: …` gives the question it
   left for you.
 - `✓` marks one whose result is recorded.
-- `no orchestrator` is on the first agent of a crew whose orchestrator is gone.
+- `no orchestrator` is on the first agent of a crew whose orchestrator is gone:
+  its tab was closed, or it exited. If an agent runs in that tab's pane again,
+  the crew is back under it.
 
 While there is a crew, the list shows crews first: each orchestrator, then its
 agents in the order it opened them, whatever project they are in. An
