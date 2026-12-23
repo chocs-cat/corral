@@ -505,7 +505,8 @@ class CorralApp(App):
         try:
             await asyncio.to_thread(ops.herdr_sync, self.herdr, self.config_path)
         except (HerdrError, CrewError, ConfigError) as e:
-            if isinstance(e, HerdrError) and e.code == "herdr_missing":
+            # With no herdr running, nothing is wrong: the plugin syncs when it starts.
+            if isinstance(e, HerdrError) and not await asyncio.to_thread(self.herdr.available):
                 return
             self.notify(
                 str(e), title="Couldn't update herdr's sidebar", severity="warning", markup=False
