@@ -162,9 +162,15 @@ class Crew:
     id: str
     head: Seat | None = None  # None: the orchestrator is gone
     goal: str = ""
+    goal_no: int = 0  # which goal set in this session it is: the highest is the latest
     ended: bool = False
     spaces: list[Space] = field(default_factory=list)
     workers: list[Worker] = field(default_factory=list)
+
+    def set_goal(self, text: str, crews: list[Crew]) -> None:
+        """Set the run's goal, as the latest of all `crews`'."""
+        self.goal = text
+        self.goal_no = 1 + max((c.goal_no for c in crews), default=0)
 
     def worker(self, pane: str) -> Worker | None:
         """The worker in `pane`, or that was before it moved; an open one first."""
@@ -260,6 +266,7 @@ def _from_data(data: dict) -> list[Crew]:
             id=c["id"],
             head=Seat(**c["head"]) if c["head"] else None,
             goal=c["goal"],
+            goal_no=c.get("goal_no", 0),  # older records have none
             ended=c["ended"],
             spaces=[Space(**s) for s in c["spaces"]],
             workers=[Worker(**w) for w in c["workers"]],

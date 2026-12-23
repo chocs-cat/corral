@@ -2,9 +2,10 @@
 keeps it up to date (DEC-42). No herdr calls here: `corral.ops` makes them.
 
 `agents` works out, from the records and a look at herdr, the name and the
-values each agent's pane should have. A value's name starts with `corral_`, and
+values each agent's pane should have, and `spaces` the values of each
+workspace. A value's name starts with `corral_`, and
 the user's layout refers to it, so renaming one breaks the layouts in use.
-corral owns every `corral_` value on a pane, and clears those it no longer
+corral owns every `corral_` value in herdr, and clears those it no longer
 wants, whichever version of it reported them.
 """
 
@@ -14,6 +15,7 @@ import os
 import sys
 import tomllib
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -47,7 +49,14 @@ REFS = "corral_refs"  # "#149 · PR #168"
 REFS_DONE = "corral_refs_done"  # the same for a finished worker, which is dim
 ALERT = "corral_alert"  # who waits on someone, in red
 FOR = "corral_for"  # whose worker it is, when crews aren't kept together
-# And two it doesn't: a place in the list, and the name corral gave the agent.
+# And on a workspace, where `corral_for` says whose orchestrator opened it.
+LEAD = "corral_lead"  # an orchestrator works in it
+GOAL = "corral_goal"
+GOAL_DONE = "corral_goal_done"  # the same once the run is over, which is dim
+BLOCKED = "corral_blocked"  # "1 blocked", in red
+BUSY = "corral_busy"  # "2 working · 1 idle"
+DONE = "corral_done"  # "3 finished"
+# And two on a pane it doesn't: a place in the list, and the name corral gave the agent.
 # herdr has one name for a pane, which others can report too, so this tells
 # corral's from theirs.
 ORDER = "corral_order"
@@ -56,6 +65,7 @@ PREFIX = "corral_"
 
 BRANCH = "└"
 FINISHED = "✓"
+ORCHESTRATOR = "💎"  # a space's mark when the settings give the tab no name
 NO_ORCHESTRATOR = "no orchestrator"
 SHORT_EFFORTS = {"minimal": "min", "medium": "med"}  # to fit herdr's 26 columns
 VALUE_MAX = 80  # herdr cuts a longer value
@@ -159,13 +169,20 @@ def _whose(c: Crew, snap: Snapshot, names: dict[str, str]) -> str:
     return f"for {names[head.pane_id] or head.kind} {ws.label if ws else ''}"
 
 
+def _present(crews: list[Crew], snap: Snapshot) -> list[Crew]:
+    """The crews as herdr shows them. It lists only agents, so an orchestrator
+    that exited counts as gone, though its pane is open and the records keep
+    it: its workers would read as those of the one above. A crew that leaves
+    with no open worker has nothing to show."""
+    crews = [c if c.head and snap.agent_in(c.head.pane) else replace(c, head=None) for c in crews]
+    return [c for c in crews if c.head or any(w.open for w in c.workers)]
+
+
 def agents(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, Shown]:
-    """What each pane with an agent should show. herdr lists only agents, so
-    an orchestrator that exited counts as gone here, though its pane is open
-    and the records keep it: its workers would read as the one above's."""
+    """What each pane with an agent should show."""
     names = _names(crews, snap, cfg)
     out = {pane: Shown(name) for pane, name in names.items()}
-    crews = [c if c.head and c.head.pane in out else replace(c, head=None) for c in crews]
+    crews = _present(crews, snap)
     places = [pane for pane in _order(crews, names, cfg) if pane in out]
     for c in crews:
         workers = {w.pane: w for w in c.workers if w.open and w.pane in out}
@@ -187,12 +204,73 @@ def agents(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, Shown]:
     return out
 
 
+def _count(workers: list[Worker], snap: Snapshot) -> dict[str, str]:
+    """How `workers` are doing, zeros left out (DEC-41). Finished ones count
+    with their tab closed too. One waiting on someone counts as blocked, and
+    any other that isn't working as idle, even one that exited."""
+    n = dict.fromkeys(("blocked", "working", "idle", "finished"), 0)
+    seen = set()
+    for w in workers:
+        if w.open and w.pane in seen:
+            continue  # but a closed one's id may be another's by now
+        if w.open:
+            seen.add(w.pane)
+        agent = snap.agent_in(w.pane) if w.open else None
+        status = agent.status if agent else ""
+        if w.question or status == "blocked":
+            n["blocked"] += 1
+        elif w.finished:
+            n["finished"] += 1
+        else:
+            n["working" if status == "working" else "idle"] += 1
+    said = {k: f"{v} {k}" if v else "" for k, v in n.items()}
+    busy = " · ".join(s for s in (said["working"], said["idle"]) if s)
+    return {BLOCKED: said["blocked"], BUSY: busy, DONE: said["finished"]}
+
+
+def spaces(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, dict[str, str]]:
+    """The values each workspace should have. An orchestrator's space counts
+    its workers in every project; two in one space share the counts, and the
+    goal set last shows."""
+    mark = cfg.orchestrator_tab or ORCHESTRATOR
+    out: dict[str, dict[str, str]] = {w.id: {} for w in snap.workspaces}
+    led: dict[str, list[Crew]] = {}
+    for c in _present(crews, snap):
+        head = snap.agent_in(c.head.pane) if c.head else None
+        ws = snap.workspace(head.workspace_id) if head else None
+        if not ws:
+            continue
+        led.setdefault(ws.id, []).append(c)
+        for s in c.spaces:
+            if s.id in out and s.id != ws.id:
+                out[s.id][FOR] = f"for {mark} {ws.label}"
+    for ws_id, here in led.items():
+        values = out[ws_id]
+        values[LEAD] = mark
+        values |= _count([w for c in here for w in c.workers], snap)
+        # Without any goal, one still running rather than one that is over.
+        last = max(here, key=lambda c: (c.goal_no if c.goal else -1, not c.ended))
+        if last.ended:
+            values[GOAL_DONE] = f"{FINISHED} {last.goal or 'run over'}"
+        else:
+            values[GOAL] = last.goal
+    return {
+        ws: {k: v for k, value in values.items() if (v := fit(value))} for ws, values in out.items()
+    }
+
+
+def changes(has: Mapping[str, str], want: Mapping[str, str]) -> dict[str, str | None]:
+    """What to report so that corral's values go from `has`, all of a pane's
+    or a workspace's, to `want`: None clears one."""
+    mine = {k: v for k, v in has.items() if k.startswith(PREFIX)}
+    values: dict[str, str | None] = {k: v for k, v in want.items() if mine.get(k) != v}
+    return values | {k: None for k in mine if k not in want}
+
+
 def patch(pane: Pane, want: Shown) -> tuple[str | None, dict[str, str | None]]:
     """What to report for `pane` to show `want`: a name ("" clears corral's,
-    None leaves it) and values (None clears one). Both empty when it does."""
-    has = {k: v for k, v in pane.tokens.items() if k.startswith(PREFIX)}
-    values: dict[str, str | None] = {k: v for k, v in want.values.items() if has.get(k) != v}
-    values |= {k: None for k in has if k not in want.values}
+    None leaves it) and values. Both empty when it does."""
+    values = changes(pane.tokens, want.values)
     name = want.name if NAME in values or (want.name and not pane.display) else None
     return name, values
 
@@ -243,7 +321,10 @@ class Part:
 
 # For herdr's default sidebar of 26 columns, which leave a line about 21. A
 # line whose values are all missing disappears, so an agent outside crews
-# takes two. herdr takes colors only as hex, so the red isn't the theme's.
+# takes two. When a line is full herdr cuts each of its values, not the last
+# one, so counts are spread over lines. herdr takes colors only as hex, so the
+# red isn't the theme's.
+RED = "#e5484d"
 AGENTS = Part(
     "agents",
     f"""\
@@ -263,14 +344,33 @@ rows = [
   [{{ token = "${FOR}", dim = true }}],
   ["${REFS}", {{ token = "${REFS_DONE}", dim = true }}],
   ["terminal_title_stripped"],
-  [{{ token = "${ALERT}", fg = "#e5484d", bold = true }}],
+  [{{ token = "${ALERT}", fg = "{RED}", bold = true }}],
+]
+""",
+)
+
+
+# herdr's own two lines, then corral's.
+SPACES = Part(
+    "spaces",
+    f"""\
+[ui.sidebar.spaces]
+row_gap = 1
+rows = [
+  ["state_icon", "${LEAD}", "workspace"],
+  ["branch", "git_status"],
+  [{{ token = "${BLOCKED}", fg = "{RED}", bold = true }}],
+  ["${BUSY}"],
+  [{{ token = "${DONE}", dim = true }}],
+  ["${GOAL}", {{ token = "${GOAL_DONE}", dim = true }}],
+  [{{ token = "${FOR}", dim = true }}],
 ]
 """,
 )
 
 
 def layout() -> list[Part]:
-    return [AGENTS]
+    return [AGENTS, SPACES]
 
 
 # --- the plugin's files -----------------------------------------------------------

@@ -30,7 +30,7 @@ class FakeHerdr:
 
     def __init__(self) -> None:
         self._ids = itertools.count(1)
-        self.ws: dict[str, dict] = {}  # id -> {label}
+        self.ws: dict[str, dict] = {}  # id -> {label, tokens}
         self.tabs: dict[str, dict] = {}  # id -> {ws, label}
         self.panes: dict[str, dict] = {}  # id -> {ws, tab, cwd, ran}
         self.agents: dict[str, dict] = {}  # pane -> {name, kind, args, status}
@@ -88,7 +88,13 @@ class FakeHerdr:
             raise fail("herdr_unavailable", "herdr is not running")
         return Snapshot(
             [
-                Workspace(i, w["label"], "idle", sum(1 for t in self.tabs.values() if t["ws"] == i))
+                Workspace(
+                    i,
+                    w["label"],
+                    "idle",
+                    sum(1 for t in self.tabs.values() if t["ws"] == i),
+                    tokens=dict(w["tokens"]),
+                )
                 for i, w in self.ws.items()
             ],
             [Tab(i, t["ws"], t["label"]) for i, t in self.tabs.items()],
@@ -174,6 +180,8 @@ class FakeHerdr:
         self.free = sorted(gone, key=lambda i: int(re.split(r"\D+", i)[-1]))
         for p in self.panes.values():
             p.update(terminal=self._terminal(), name="", tokens={})
+        for w in self.ws.values():
+            w["tokens"] = {}
         for a in self.agents.values():
             a.update(name="", status="idle", seq=None)
 
@@ -203,7 +211,7 @@ class FakeHerdr:
 
     def create_workspace(self, cwd: str, label: str) -> tuple[str, str, str]:
         ws = self._id("w")
-        self.ws[ws] = {"label": label}
+        self.ws[ws] = {"label": label, "tokens": {}}
         tab = self._id(f"{ws}:t")
         self.tabs[tab] = {"ws": ws, "label": "1"}
         return ws, tab, self._pane(ws, tab, cwd)
@@ -229,8 +237,16 @@ class FakeHerdr:
         p = self._need("pane", self.panes, pane)
         if name is not None:
             p["name"] = name
-        merged = {**p["tokens"], **values}
-        p["tokens"] = {k: v for k, v in merged.items() if v is not None}
+        self._set_tokens(p, values)
+
+    def report_workspace(self, ws: str, source: str, values: Mapping[str, str | None]) -> None:
+        self.calls.append(("report_workspace", ws))
+        self._set_tokens(self._need("workspace", self.ws, ws), values)
+
+    @staticmethod
+    def _set_tokens(where: dict, values: Mapping[str, str | None]) -> None:
+        merged = {**where["tokens"], **values}
+        where["tokens"] = {k: v for k, v in merged.items() if v is not None}
 
     def set_agent_view(self, source: str, label: str, sort: list[dict]) -> None:
         self.calls.append(("set_agent_view", source))

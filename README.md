@@ -193,14 +193,15 @@ orchestrator.
 
 ### Crews in herdr's sidebar
 
-With herdr 0.9.5 or later, corral can show its crews in herdr's agents list. It
+With herdr 0.9.5 or later, corral can show its crews in herdr's agents and
+spaces lists. It
 reports nothing to herdr until its herdr plugin is linked there and enabled, and
 no corral command links it yet
 ([#201](https://github.com/chocs-cat/corral/issues/201)). Once it is, corral
-gives each agent a name and values, and herdr's config says where they go:
+gives agents and spaces their values, and herdr's config says where they go:
 `corral herdr print` outputs that layout. Put it in herdr's `config.toml`, in
-place of any `[ui.sidebar.agents]` there, and run `herdr server reload-config`.
-A crew then looks like this:
+place of any `[ui.sidebar.agents]` and `[ui.sidebar.spaces]` there, and run
+`herdr server reload-config`. A crew then looks like this in the agents list:
 
 ```
 ● 💎 · chocs-cat/corral
@@ -238,6 +239,30 @@ with its own agents right after it. The other agents follow in the order herdr's
 another plugin's until the crew is gone. `group = false` under `[crew]` (settings
 screen: Agents) leaves the order alone; an agent then says whose it is, `for 💎
 chocs-cat/corral`, instead of `└`.
+
+In the spaces list, an orchestrator's space and one it opened look like this:
+
+```
+● 💎 · chocs-cat/corral
+master · ↑2
+1 blocked
+2 working · 1 idle
+3 finished
+Release 0.18
+
+● api
+feat/auth
+for 💎 chocs-cat/corral
+```
+
+- The counts cover the orchestrator's agents in every project. `blocked` also
+  counts those with a question for you, `idle` those that stopped without a
+  recorded result, and `finished` those whose tab has closed too. Zeros are left
+  out.
+- The last line is the run's goal. Once the run is over it reads `✓ Release
+  0.18`, until the last of its agents' tabs closes.
+- Two orchestrators in one space share its counts, and the goal set last shows.
+- An orchestrator whose tab closed, or that exited, marks no space.
 
 The commands that change a crew report at once. The plugin runs `corral herdr
 sync` when an agent's state changes, a tab is renamed or closes, and after a

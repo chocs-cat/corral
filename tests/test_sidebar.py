@@ -14,19 +14,8 @@ import pytest
 
 from corral import cli, config, crew, ops, sidebar
 from corral.herdr import Herdr
-from tests.crew_helpers import hire, session, sit_in
+from tests.crew_helpers import hire, reports, session, sit_in
 from tests.fake_herdr import fail
-
-
-@pytest.fixture
-def connected(herdr):
-    herdr.linked[sidebar.PLUGIN_ID] = True
-
-
-@pytest.fixture
-def sync(run):
-    """Sync as the plugin does; returns the exit code."""
-    return lambda: run("herdr", "sync")
 
 
 def shown(herdr, pane) -> dict:
@@ -36,11 +25,6 @@ def shown(herdr, pane) -> dict:
     assert values.pop("name", "") == p["name"]
     values.pop("order", None)
     return {"agent": p["name"], **values}
-
-
-def reports(herdr) -> list[tuple]:
-    kinds = ("report_pane", "set_agent_view", "clear_agent_view")
-    return [c for c in herdr.calls if c[0] in kinds]
 
 
 # --- what each agent shows ---------------------------------------------------------
@@ -354,7 +338,7 @@ def test_a_second_sync_reports_nothing(herdr, cfg, root, boss, run, sync, capsys
     capsys.readouterr()
     assert run("herdr", "sync", "--json") == 0
     out = json.loads(capsys.readouterr().out)
-    assert out == {"action": "synced", "changed": [], "view": "", "error": ""}
+    assert out == {"action": "synced", "changed": [], "workspaces": [], "view": "", "error": ""}
     assert not reports(herdr)
 
 
@@ -557,30 +541,39 @@ def test_the_printed_layout_shows_every_value_reported(
     herdr.unavailable = True
     capsys.readouterr()
     assert run("herdr", "print", "--json") == 0
-    [part] = json.loads(capsys.readouterr().out)["parts"]
+    parts = json.loads(capsys.readouterr().out)["parts"]
     assert run("herdr", "print") == 0
     printed = capsys.readouterr().out
-    assert (part["name"], part["toml"] in printed) == ("agents", True)
-    rows = tomllib.loads(printed)["ui"]["sidebar"]["agents"]["rows"]
+    assert [p["name"] for p in parts] == ["agents", "spaces"]
+    assert all(p["toml"] in printed for p in parts)
+    lists = tomllib.loads(printed)["ui"]["sidebar"]
 
     herdr.unavailable = False
     reported: set[str] = set()
+    on_spaces: set[str] = set()
 
     def look():
         sync()
         reported.update(k for p in herdr.panes.values() for k in p["tokens"])
+        on_spaces.update(k for w in herdr.ws.values() for k in w["tokens"])
 
+    run("crew", "goal", "Release")
+    herdr.turn(two_crews["b"], "working")
     run("crew", "report", two_crews["a"], "--issue", "1", "--needs-you", "?")
     look()
     run("crew", "report", two_crews["a"], "--needs-you", "")
     run("crew", "finish", two_crews["a"], "--keep")
+    look()
+    run("crew", "end")
+    look()
     herdr.close_pane(two_crews["boss"])
     look()
     settings = tmp_path / "c.toml"
     settings.write_text("crew.group = false")
     monkeypatch.setenv("CORRAL_CONFIG", str(settings))
     look()
-    assert layout_tokens(rows) == reported - {sidebar.NAME, sidebar.ORDER}
+    assert layout_tokens(lists["agents"]["rows"]) == reported - {sidebar.NAME, sidebar.ORDER}
+    assert layout_tokens(lists["spaces"]["rows"]) == on_spaces
 
 
 @pytest.mark.skipif(not shutil.which("herdr"), reason="herdr isn't installed")

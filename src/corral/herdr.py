@@ -44,6 +44,8 @@ class Workspace:
     agent_status: str = ""
     tab_count: int = 0
     focused: bool = False
+    # Display only, and lost when herdr restarts: the values reported by name.
+    tokens: Mapping[str, str] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True)
@@ -157,6 +159,13 @@ def _agent(a: dict) -> Agent:
         a.get("cwd") or "",
         a.get("completion_seq"),
     )
+
+
+def _token_options(values: Mapping[str, str | None]) -> list[str]:
+    argv = []
+    for key, value in values.items():
+        argv += ["--clear-token", key] if value is None else ["--token", f"{key}={value}"]
+    return argv
 
 
 class Herdr:
@@ -279,6 +288,7 @@ class Herdr:
                 w.get("agent_status") or "",
                 w.get("tab_count") or 0,
                 bool(w.get("focused")),
+                w.get("tokens") or {},
             )
             for w in self.call("workspace", "list").get("workspaces", [])
         ]
@@ -339,9 +349,11 @@ class Herdr:
         argv = ["pane", "report-metadata", pane, "--source", source]
         if name is not None:
             argv += ["--display-agent", name] if name else ["--clear-display-agent"]
-        for key, value in values.items():
-            argv += ["--clear-token", key] if value is None else ["--token", f"{key}={value}"]
-        self.call(*argv)
+        self.call(*argv, *_token_options(values))
+
+    def report_workspace(self, ws: str, source: str, values: Mapping[str, str | None]) -> None:
+        """Set the values herdr displays for a workspace, likewise."""
+        self.call("workspace", "report-metadata", ws, "--source", source, *_token_options(values))
 
     def set_agent_view(self, source: str, label: str, sort: list[dict]) -> None:
         """Order the agents list, in place of any other view. herdr shows

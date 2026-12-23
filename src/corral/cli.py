@@ -217,7 +217,7 @@ def cmd_herdr_print(ctx: Ctx) -> int:
     parts = sidebar.layout()
     ctx.emit({"parts": parts})
     if not ctx.json:
-        print("# corral's part of herdr's config: crews in the sidebar's agents list")
+        print("# corral's part of herdr's config: crews in the sidebar's agents and spaces lists")
         print("\n".join(p.toml for p in parts), end="")
     return EXIT_OK
 
@@ -970,9 +970,10 @@ def build_parser() -> argparse.ArgumentParser:
         "print",
         parents=[common],
         help="the layout to put in herdr's config",
-        description="Print the part of herdr's config.toml that lays out its agents list for "
-        "crews, for herdr's default sidebar width of 26 columns. Put it there yourself, in "
-        "place of any [ui.sidebar.agents] you have, then run `herdr server reload-config`. "
+        description="Print the parts of herdr's config.toml that lay out its agents and spaces "
+        "lists for crews, for herdr's default sidebar width of 26 columns. Put them there "
+        "yourself, in place of any [ui.sidebar.agents] and [ui.sidebar.spaces] you have, then "
+        "run `herdr server reload-config`. "
         "It changes nothing and holds no path, and needs neither the plugin nor a running "
         "herdr.",
     )
@@ -981,7 +982,7 @@ def build_parser() -> argparse.ArgumentParser:
         "sync",
         parents=[common],
         help="report the crews to herdr again",
-        description="Bring what herdr's agents list shows to what the crew records say, "
+        description="Bring what herdr's agents and spaces lists show to what the crew records say, "
         "reporting only what differs. corral's herdr plugin runs it when an agent's state "
         "changes and after a herdr restart, and the commands that change a crew do the same. "
         "Without the plugin it says so and changes nothing.",

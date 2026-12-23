@@ -616,7 +616,7 @@ def crew_goal(h: Herdr, cfg: Config, text: str, *, report: Report = _quiet) -> C
     """Set the goal of the crew this session heads; "" clears it."""
 
     def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
-        _own_crew(found, me).goal = _one_line(text)
+        _own_crew(found, me).set_goal(_one_line(text), found)
         return CrewResult("set")
 
     res = _change_crew(h, cfg, change, report)
@@ -775,6 +775,7 @@ class SyncResult:
 
     action: str  # synced | waiting (another sync is about to do it) | not-connected | failed
     changed: list[str] = field(default_factory=list)  # the panes reported
+    workspaces: list[str] = field(default_factory=list)  # the workspaces reported
     view: str = ""  # the agents list's order: set | cleared | "" (as it was)
     error: str = ""
 
@@ -819,6 +820,18 @@ def herdr_sync(h: Herdr, config_file: Path) -> SyncResult:
                     raise
             else:
                 res.changed.append(pane.id)
+        marks = sidebar.spaces(found, snap, cfg)
+        for ws in snap.workspaces:
+            values = sidebar.changes(ws.tokens, marks[ws.id])
+            if not values:
+                continue
+            try:
+                h.report_workspace(ws.id, sidebar.SOURCE, values)
+            except HerdrError as e:
+                if e.code != "workspace_not_found":  # likewise
+                    raise
+            else:
+                res.workspaces.append(ws.id)
         res.view = _order_agents(h, any(sidebar.ORDER in s.values for s in want.values()))
         return res
 
