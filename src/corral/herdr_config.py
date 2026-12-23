@@ -68,6 +68,7 @@ class Record:
     path: str
     created: bool = False  # there was no file before
     parts: list[Added] = field(default_factory=list)
+    known: list[str] = field(default_factory=list)  # every part that corral's layout had
 
 
 def _split_bom(data: bytes) -> tuple[bytes, bytes]:
@@ -185,28 +186,49 @@ def _add_part(data: bytes, part: Part) -> tuple[bytes, Added] | None:
     return None
 
 
-def add(data: bytes, layout: list[Part]) -> tuple[bytes, dict[str, str], list[Added]]:
+def add(
+    data: bytes, layout: list[Part], recorded: Iterable[Added] = ()
+) -> tuple[bytes, dict[str, str], list[Added]]:
     """A config's bytes (none for no file) with the parts of `layout` it is
-    missing; what became of each part: "added", "current", "customized" or
-    "no-place"; and what was added. EditError when it isn't TOML."""
+    missing, and those an earlier corral `recorded` there replaced; what became
+    of each part: "added", "updated", "current", "customized", "no-place", or
+    "outdated", for an earlier corral's text that isn't as recorded and stays;
+    and what was added. EditError when it isn't TOML."""
     config = _parsed(data)
-    states: dict[str, str] = {}
+    old = {a.name: a for a in recorded}
+    states = {p.name: p.state(config, old[p.name].toml if p.name in old else "") for p in layout}
+    replaced = {name for name, state in states.items() if state == "outdated" and name in old}
+    while True:
+        # One that doesn't come out, or whose new text has no place, stays.
+        base, out = take_out(data, [a for a in old.values() if a.name in replaced], layout)
+        stuck = {name for name in replaced if out[name] != "removed"}
+        if not stuck:
+            wanted = [p for p in layout if states[p.name] == "missing" or p.name in replaced]
+            result, done = _add_parts(base, wanted)
+            stuck = replaced - {a.name for a in done}
+        if not stuck:
+            break
+        replaced -= stuck
+    if take_out(result, done, layout)[0] != base:
+        raise EditError("corral couldn't take its text out again, so it isn't adding any")
+    placed = {a.name for a in done}
+    for name, state in states.items():
+        if name in replaced:
+            states[name] = "updated"
+        elif state == "missing":
+            states[name] = "added" if name in placed else "no-place"
+    return result, states, done
+
+
+def _add_parts(data: bytes, parts: list[Part]) -> tuple[bytes, list[Added]]:
+    """`data` with each of `parts` that has a place there, and what was added."""
     done: list[Added] = []
     bom, result = _split_bom(data)
-    for part in layout:
-        states[part.name] = part.state(config)
-        if states[part.name] != "missing":
-            continue
-        found = _add_part(result, part)
-        states[part.name] = "added" if found else "no-place"
-        if found:
+    for part in parts:
+        if found := _add_part(result, part):
             result, new = found
             done.append(new)
-    result = bom + result
-    back, _ = take_out(result, done, layout)
-    if back != data:
-        raise EditError("corral couldn't take its text out again, so it isn't adding any")
-    return result, states, done
+    return bom + result, done
 
 
 # --- taking out ------------------------------------------------------------------
@@ -302,6 +324,7 @@ def load(config: Path) -> Record | None:
                 f"{path}: written by another version of corral (format {data['version']})"
             )
         found = Record(data["path"], data["created"], [Added(**p) for p in data["parts"]])
+        found.known = [*data.get("known", [p.name for p in found.parts])]
         for p in found.parts:
             if not _at(tomllib.loads(p.toml), p.where) or not p.body:
                 raise ValueError(f"the part '{p.name}' is empty")

@@ -5,6 +5,7 @@ as told. It never starts the real one."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from corral import sidebar
@@ -103,3 +104,14 @@ def change(capsys, main, *argv: str) -> tuple[int, dict]:
     capsys.readouterr()
     code = main(["herdr", *argv, "--json"])
     return code, json.loads(capsys.readouterr().out)
+
+
+def newer(*names: str) -> list[sidebar.Part]:
+    """corral's layout with the named parts changed, as a later release might."""
+
+    def change(p: sidebar.Part) -> sidebar.Part:
+        text = p.toml.replace("row_gap = 1", "row_gap = 2").replace("seconds = 5", "seconds = 6")
+        assert text != p.toml or p.name not in names
+        return replace(p, toml=text) if p.name in names else p
+
+    return [change(p) for p in sidebar.layout()]

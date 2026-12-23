@@ -1,6 +1,7 @@
 """What herdr's agents list shows of a crew (DEC-41), the layout, and that corral reports
 nothing unless its herdr plugin is linked (DEC-42)."""
 
+import hashlib
 import json
 import os
 import re
@@ -588,3 +589,26 @@ def test_herdr_accepts_the_printed_layout(run, capsys, tmp_path):
     env = {**os.environ, "HERDR_CONFIG_PATH": str(copy)}
     r = subprocess.run(["herdr", "config", "check"], env=env, capture_output=True, text=True)
     assert (r.returncode, "ok" in r.stdout) == (0, True), r.stdout + r.stderr
+
+
+# What each release printed, oldest first, the last being this one's. When a part
+# that was released changes, add its new hash here and its old text to
+# sidebar.EARLIER; only a part not released yet may have its last hash replaced.
+RELEASED = {
+    "agents": ["5f5351404566"],
+    "spaces": ["44414a15f5c1"],
+    "tab_bar": ["0308542d0165"],
+}
+
+
+def test_a_changed_layout_keeps_what_was_printed_before():
+    """Or corral takes an earlier layout, placed by hand, for the user's own."""
+
+    def digest(text: str) -> str:
+        return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+    printed = {
+        p.name: [digest(t) for t in (*sidebar.EARLIER.get(p.name, ()), p.toml)]
+        for p in sidebar.layout()
+    }
+    assert printed == RELEASED

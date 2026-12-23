@@ -229,7 +229,8 @@ needing a running server, and always exits `0`: `{connected, herdr, supported,
 plugin, config, parts: [{name, state}], error}`. `herdr` is its version, or
 null, and `supported` whether that is recent enough. `plugin` is `linked`,
 `disabled`, `missing` or `unknown`. `config` is the path of herdr's config, and
-a part's `state` there is `current`, `missing`, `customized` (the user's own) or
+a part's `state` there is `current`, `outdated` (as an earlier corral had it),
+`missing`, `customized` (the user's own) or
 `unknown` (`error` says why the file can't be read). `corral herdr print --json`
 gives the layout herdr's config needs for this, as `{parts: [{name, toml}]}`
 with the parts `agents`, `spaces` and `tab_bar`; it changes nothing. A config
@@ -249,9 +250,11 @@ herdr's config alone, for a user who puts the printed layout there. It gives
   `needs-yes`, the rest says what it would do.
 - `plugin` is `linked` or `current`; when it `failed`, `linked` says that the
   plugin was linked all the same.
-- A part is `added`, `current`, `customized` (the user's own) or `no-place` (the
-  file has nowhere to add it, such as an inline `ui` table). The last two are left
-  alone, which isn't a failure: offer the user `corral herdr print`.
+- A part is `added`, `updated` (an earlier corral's text, replaced), `current`,
+  `customized` (the user's own), `outdated` (an earlier corral's text that the user
+  placed or changed) or `no-place` (the file has nowhere to add it, such as an
+  inline `ui` table). The last three are left alone, which isn't a failure: offer
+  the user `corral herdr print`.
 - `diff` is the change to the file at `config`, and `backup` the path of the file
   as it was. After `failed` the config is as it was, unless `error` says otherwise.
 

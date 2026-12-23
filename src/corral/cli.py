@@ -221,21 +221,7 @@ def cmd_herdr(ctx: Ctx) -> int:
     ctx.emit(res)
     if ctx.json:
         return EXIT_OK
-    old = "" if res.supported or not res.herdr else f" (crews need {sidebar.MIN_HERDR} or later)"
-    print(f"herdr        {res.herdr or 'unknown'}{old}")
-    print(f"plugin       {res.plugin}")
-    print(f"config       {config.tilde(Path(res.config)) if res.config else 'unknown'}")
-    for part, p in zip(sidebar.layout(), res.parts, strict=True):
-        print(f"{part.title:<12} {p.state}")
-    if res.error:
-        print(f"couldn't read everything: {res.error}")
-    if not res.connected:
-        print("Not connected: corral reports nothing to herdr. `corral herdr install` connects it.")
-    elif any(p.state != "current" for p in res.parts):
-        print("Connected, but a part that isn't current may not show crews. `corral herdr install`")
-        print("adds what is missing; `corral herdr print` outputs every part.")
-    else:
-        print("Connected.")
+    print("\n".join(ops.herdr_summary(res)))
     return EXIT_OK
 
 
@@ -1043,8 +1029,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="link the plugin and add the layout to herdr's config",
         description="Connect corral to herdr: link corral's own herdr plugin, and add to herdr's "
         "config the parts of the layout it is missing (the agents list, the spaces list, the tab "
-        "bar's total). It shows the exact change and asks first; without a terminal, or with "
-        "--json, it needs --yes. It only adds text, and leaves a part you have customized alone. "
+        "bar's total), and replace the ones an earlier corral added. It shows the exact change and "
+        "asks first; without a terminal, or with --json, it needs --yes. It changes no text of "
+        "yours, and leaves a part you have customized alone. "
         "herdr checks the result before it is written, the old file is kept beside it as "
         "config.toml.bak-corral-<time>, and herdr then reads its config again. "
         "`corral herdr remove` undoes it.",

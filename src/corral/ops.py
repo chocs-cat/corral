@@ -817,7 +817,7 @@ class PartState:
     """A part of corral's layout, in the user's herdr config."""
 
     name: str
-    state: str  # current | missing | customized | unknown
+    state: str  # current | outdated (an earlier corral's) | missing | customized | unknown
 
 
 @dataclass
@@ -825,7 +825,7 @@ class PartChange:
     """What `corral herdr install` or `remove` does with a part of the layout."""
 
     name: str
-    # install: added | current | customized | no-place
+    # install: added | updated | current | outdated (left alone) | customized | no-place
     # remove: removed | edited | not-corrals | missing
     action: str
 
@@ -884,6 +884,11 @@ def herdr_connected(h: Herdr) -> bool:
     return _plugin_state(h) == "linked"
 
 
+def _recorded(record: herdr_config.Record | None) -> dict[str, str]:
+    """The text corral has on record for each part of its layout."""
+    return {p.name: p.toml for p in record.parts} if record else {}
+
+
 def herdr_status(h: Herdr) -> HerdrStatus:
     """What is connected. Changes nothing and needs no running server; what
     can't be read is in the result, never raised."""
@@ -910,11 +915,46 @@ def herdr_status(h: Herdr) -> HerdrStatus:
             found = {}
         except (OSError, ValueError) as e:
             errors.append(f"{path}: can't read herdr's config: {e}")
+    recorded: dict[str, str] = {}
+    if path is not None:
+        try:
+            recorded = _recorded(herdr_config.load(path))
+        except EditError as e:
+            errors.append(str(e))
     res.parts = [
-        PartState(p.name, "unknown" if found is None else p.state(found)) for p in sidebar.layout()
+        PartState(p.name, "unknown" if found is None else p.state(found, recorded.get(p.name, "")))
+        for p in sidebar.layout()
     ]
     res.error = "; ".join(errors)
     return res
+
+
+def herdr_summary(res: HerdrStatus) -> list[str]:
+    """What is connected, in lines for people."""
+    old = "" if res.supported or not res.herdr else f" (crews need {sidebar.MIN_HERDR} or later)"
+    lines = [
+        f"herdr        {res.herdr or 'unknown'}{old}",
+        f"plugin       {res.plugin}",
+        f"config       {config.tilde(Path(res.config)) if res.config else 'unknown'}",
+    ]
+    lines += [
+        f"{part.title:<12} {p.state}" for part, p in zip(sidebar.layout(), res.parts, strict=True)
+    ]
+    if res.error:
+        lines.append(f"couldn't read everything: {res.error}")
+    if not res.connected:
+        lines.append(
+            "Not connected: corral reports nothing to herdr. `corral herdr install` connects it."
+        )
+    elif any(p.state != "current" for p in res.parts):
+        lines.append(
+            "Connected, but a part that isn't current may not show crews. `corral herdr install` "
+            "adds what is missing and updates what an earlier corral added; `corral herdr print` "
+            "outputs every part."
+        )
+    else:
+        lines.append("Connected.")
+    return lines
 
 
 def herdr_sync(h: Herdr, config_file: Path) -> SyncResult:
@@ -1199,7 +1239,16 @@ def _changed_meanwhile(res: HerdrChange, report: Report) -> HerdrChange:
     )
 
 
-def _plan_install(h: Herdr, config_file: Path, plugin_only: bool) -> _InstallPlan:
+def _unasked(part: sidebar.Part, config: dict, record: herdr_config.Record | None) -> bool:
+    """Whether an update leaves `part` out: it is missing from herdr's `config`,
+    and the corral that put the others there had it. The user took it out, or
+    never had it from corral."""
+    return part.state(config) == "missing" and (record is None or part.name in record.known)
+
+
+def _plan_install(
+    h: Herdr, config_file: Path, plugin_only: bool, update: bool = False
+) -> _InstallPlan:
     target, text = _herdr_plugin(config_file)
     plan = _InstallPlan(HerdrChange("planned", "linked"), [], target)
     res, lines = plan.res, plan.lines
@@ -1217,18 +1266,28 @@ def _plan_install(h: Herdr, config_file: Path, plugin_only: bool) -> _InstallPla
 
     plan.found = found = _find_herdr_config()
     plan.record = herdr_config.load(found.path)
+    layout = sidebar.layout()
     try:
-        plan.new, states, plan.added = herdr_config.add(found.data or b"", sidebar.layout())
-    except EditError as e:
+        if update:
+            had = herdr_config.parse(found.data or b"")
+            layout = [p for p in layout if not _unasked(p, had, plan.record)]
+        plan.new, states, plan.added = herdr_config.add(
+            found.data or b"", layout, plan.record.parts if plan.record else ()
+        )
+    except (EditError, ValueError) as e:
         raise EditError(f"{found.path}: {e}") from None
     res.config = str(found.path)
     res.parts = [PartChange(name, action) for name, action in states.items()]
     if plan.added:
         res.diff = herdr_config.diff(found, plan.new)
-    why = {"customized": "you have your own", "no-place": "the file leaves no place to add it"}
+    why = {
+        "customized": "you have your own",
+        "no-place": "the file leaves no place to add it",
+        "outdated": "it is an earlier corral's, but not as corral has it on record",
+    }
     lines += [
         f"{p.title}: left alone, {why[states[p.name]]}; `corral herdr print` has corral's"
-        for p in sidebar.layout()
+        for p in layout
         if states[p.name] in why
     ]
     return plan
@@ -1241,11 +1300,16 @@ def herdr_install(
     confirm: Confirm | None,
     dry_run: bool = False,
     plugin_only: bool = False,
+    offered: bool = False,
+    update: bool = False,
     report: Report = _quiet,
 ) -> HerdrChange:
     """Link corral's herdr plugin and, unless `plugin_only`, add the layout's
-    missing parts to herdr's config (DEC-42), once `confirm` agrees to the
-    change shown through `report`; None when nobody can be asked.
+    missing parts to herdr's config and update the ones an earlier corral
+    added (DEC-42), once `confirm` agrees to the change shown through `report`;
+    None when nobody can be asked. When corral `offered` this unasked, herdr
+    checks the result only after the yes, as the copy it checks is a file
+    beside its config. An `update` leaves alone a part the user took out.
     `config_file` is corral's own, for the plugin. Raises HerdrError,
     EditError, ConfigError or CrewError before anything changed."""
     version = h.version()
@@ -1258,8 +1322,8 @@ def herdr_install(
             f"need {sidebar.MIN_HERDR} or later; restart it first"
         )
 
-    shown = _plan_install(h, config_file, plugin_only)
-    if shown.added and shown.found and shown.new is not None:
+    shown = _plan_install(h, config_file, plugin_only, update)
+    if not offered and shown.added and shown.found and shown.new is not None:
         _check_herdr_config(h, shown.found, shown.new)
     _show_change(shown.res, shown.lines, report)
     if shown.idle:
@@ -1270,7 +1334,7 @@ def herdr_install(
         return shown.res
 
     with herdr_config.turn():
-        plan = _plan_install(h, config_file, plugin_only)
+        plan = _plan_install(h, config_file, plugin_only, update)
         res = plan.res
         if plan.idle:
             res.action = "current"
@@ -1278,6 +1342,12 @@ def herdr_install(
             return res
         if not plan.within(shown):
             return _changed_meanwhile(res, report)
+        if offered and plan.added and plan.found and plan.new is not None:
+            try:
+                _check_herdr_config(h, plan.found, plan.new)
+            except (EditError, HerdrError) as e:
+                res.plugin = ""
+                return _failed(res, e, report)
         if res.plugin == "linked":
             try:
                 h.link_plugin(str(write_herdr_plugin(config_file)))
@@ -1307,6 +1377,73 @@ def herdr_install(
     return res
 
 
+@dataclass
+class HerdrLook:
+    """What corral would do of itself about its connection to herdr (DEC-42)."""
+
+    offer: bool = False  # not connected: ask whether to connect
+    refresh: bool = False  # the plugin's file is another version's
+    update: bool = False  # ask whether to update the layout
+    outdated: list[str] = field(default_factory=list)  # the parts only the user can update
+    error: str = ""
+
+
+def _keeps_plugin(h: Herdr, config_file: Path) -> bool | None:
+    """Whether the plugin herdr has is this corral's to keep up to date, and
+    then whether its file is: None when it isn't this corral's. It is when
+    herdr has it enabled and it runs this corral, or none that is there."""
+    target, text = _herdr_plugin(config_file)
+    if not herdr_connected(h) or not _same_folder(h.plugin_root(sidebar.PLUGIN_ID), target):
+        return None
+    try:
+        written = target.read_text(encoding="utf-8")
+        runs = sidebar.read_manifest(written)
+    except (FileNotFoundError, ValueError):
+        return False  # it runs nothing
+    if runs is None or (runs != sidebar.read_manifest(text) and not runs.gone()):
+        return None
+    return written == text
+
+
+def herdr_look(h: Herdr, config_file: Path) -> HerdrLook:
+    """See what there is to offer, refresh, ask or tell. Changes nothing, and
+    never raises: what went wrong is in the result."""
+    look = HerdrLook()
+    try:
+        server = h.server_version() if sidebar.supported(h.version()) else ""
+        if server is not None and not sidebar.supported(server):
+            return look
+        if sidebar.PLUGIN_ID not in h.plugins():
+            look.offer = True
+            return look
+        current = _keeps_plugin(h, config_file)
+        if current is None:
+            return look
+        look.refresh = not current
+        plan = _plan_install(h, config_file, False, update=True)
+    except HerdrError as e:
+        look.error = "" if e.code == "herdr_missing" else str(e)
+        return look
+    except (EditError, ConfigError, CrewError, OSError) as e:
+        look.error = str(e)
+        return look
+    titles = {p.name: p.title for p in sidebar.layout()}
+    look.update = bool(plan.added)
+    look.outdated = [titles[p.name] for p in plan.res.parts if p.action == "outdated"]
+    return look
+
+
+def herdr_refresh(h: Herdr, config_file: Path) -> bool:
+    """Bring the plugin's file to this corral's version, if it still is this
+    corral's to keep; whether it did. herdr reads it at each event, so there is
+    nothing to tell it. Raises HerdrError, EditError or ConfigError."""
+    with herdr_config.turn():
+        if _keeps_plugin(h, config_file) is not False:
+            return False
+        write_herdr_plugin(config_file)
+        return True
+
+
 def _put_layout(
     h: Herdr,
     found: herdr_config.Found,
@@ -1318,14 +1455,18 @@ def _put_layout(
     """Write the config with corral's parts, on record first: text nothing
     knows about couldn't be taken out again."""
     names = [a.name for a in added]
-    kept = []
+    kept, created = [], found.data is None
     if before and found.data is not None:
         _, states = herdr_config.take_out(found.data, before.parts, sidebar.layout())
-        kept = [p for p in before.parts if states[p.name] != "missing" and p.name not in names]
-    created = found.data is None or bool(before and before.created and kept)
+        there = [p for p in before.parts if states[p.name] != "missing"]
+        kept = [p for p in there if p.name not in names]
+        created = before.created and bool(there)
     if not found.same():
         raise EditError(f"{found.path}: changed meanwhile, so corral left it alone")
-    herdr_config.save(found.path, herdr_config.Record(str(found.real), created, [*kept, *added]))
+    known = [p.name for p in sidebar.layout()]
+    herdr_config.save(
+        found.path, herdr_config.Record(str(found.real), created, [*kept, *added], known)
+    )
     try:
         res.backup = _put_herdr_config(h, found, new)
     except _Kept:

@@ -342,19 +342,41 @@ class Part:
     toml: str
     where: tuple[str, ...] = ()  # the keys that lead to it
 
-    def state(self, config: dict) -> str:
+    def state(self, config: dict, recorded: str = "") -> str:
         """Whether herdr's `config`, as parsed, has this part: "current",
-        "missing" (nothing is set there), or "customized". Of a list, such as
-        the tab bar's entries, the user may have others beside corral's."""
-        want, has = tomllib.loads(self.toml), config
-        for key in self.where:
-            if not isinstance(has, dict):
-                break  # herdr refuses it, but the user set it
-            want, has = want[key], has.get(key, {})
-        among = isinstance(want, list) and isinstance(has, list) and all(e in has for e in want)
-        if among or has == want:
+        "outdated" (as an earlier corral had it: see EARLIER, or the text that
+        one `recorded`), "missing" (nothing is set there), or "customized"."""
+        has = _given(config, self.where)
+        if not has:
+            return "missing"
+        if self._is(self.toml, has):
             return "current"
-        return "customized" if has else "missing"
+        earlier = [*EARLIER.get(self.name, ()), *([recorded] if recorded else [])]
+        return "outdated" if any(self._is(t, has) for t in earlier) else "customized"
+
+    def _is(self, toml: str, has: object) -> bool:
+        """Whether `has` is what `toml` sets. Of a list, such as the tab bar's
+        entries, the user may have others beside corral's."""
+        want = _given(tomllib.loads(toml), self.where)
+        among = isinstance(want, list) and isinstance(has, list) and all(e in has for e in want)
+        return bool(want) and (among or has == want)
+
+
+def _given(config: object, where: tuple[str, ...]) -> object:
+    """What `config` has at `where`, {} for nothing; what is in the way, when
+    that isn't a table: herdr refuses it, but the user set it."""
+    for key in where:
+        if not isinstance(config, dict):
+            break
+        config = config.get(key, {})
+    return config
+
+
+# What earlier releases printed for a part, by its name. A layout the user put
+# in place has no record, so this is how corral tells it from one of their own.
+# When a released part changes, its old text goes here (tests/test_sidebar.py
+# checks that).
+EARLIER: dict[str, tuple[str, ...]] = {}
 
 
 # For herdr's default sidebar of 26 columns, which leave a line about 21. A
@@ -457,6 +479,39 @@ def own_command(argv0: str) -> list[str]:
     if path.name == "corral" and path.is_file():
         return [str(path.absolute())]
     return [sys.executable, "-m", "corral"]
+
+
+@dataclass
+class Runs:
+    """What a plugin's file has herdr run."""
+
+    corral: list[str]
+    state_home: str
+    config_file: str
+
+    def gone(self) -> bool:
+        """Whether that corral is no longer there."""
+        try:
+            Path(self.corral[0]).stat()
+        except (FileNotFoundError, NotADirectoryError):
+            return True
+        except OSError:
+            pass  # there, or no way to tell
+        return False
+
+
+def read_manifest(text: str) -> Runs | None:
+    """What a plugin's file, as `manifest` writes it, has herdr run; None when
+    it says something else. ValueError when it isn't TOML."""
+    data = tomllib.loads(text)
+    try:
+        env, state, *rest = data["startup"][0]["command"]
+        at = rest.index("--config")
+        found = Runs(rest[:at], state.removeprefix("XDG_STATE_HOME="), rest[at + 1])
+    except (LookupError, TypeError, ValueError, AttributeError):
+        return None
+    ours = env == "/usr/bin/env" and state.startswith("XDG_STATE_HOME=") and found.corral
+    return found if ours else None
 
 
 def manifest(corral: list[str], state_home: Path, config_file: Path) -> str:

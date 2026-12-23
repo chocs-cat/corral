@@ -8,6 +8,7 @@ import pytest
 
 from corral import herdr_config as hc
 from corral import sidebar
+from tests.herdr_stub import newer
 
 LAYOUT = sidebar.layout()
 AGENTS, SPACES, TAB_BAR = LAYOUT
@@ -80,6 +81,21 @@ def test_every_part_goes_in_and_comes_out(data):
     # A second time there is nothing to add, and without a record nothing to take out.
     assert add(out) == (out, ["current"] * 3, [])
     assert take_out(out, []) == (out, ["not-corrals"] * 3)
+
+
+@pytest.mark.parametrize("since", [b"", b"\n[terminal]\nx = 1\n"], ids=["as left", "more since"])
+@pytest.mark.parametrize("data", FILES.values(), ids=FILES)
+def test_an_updated_part_comes_out_as_the_old_one_would(data, since):
+    old, _, added = add(data)
+    old += since
+    before = take_out(old, added)[0]
+    for names in [["agents"], ["spaces"], ["tab_bar"], ["agents", "spaces", "tab_bar"]]:
+        layout = newer(*names)
+        out, states, new = hc.add(old, layout, added)
+        assert states == {p.name: "updated" if p.name in names else "current" for p in LAYOUT}
+        assert [p.state(hc.parse(out)) for p in layout] == ["current"] * 3
+        kept = [a for a in added if a.name not in names]
+        assert hc.take_out(out, [*kept, *new], layout)[0] == before
 
 
 @pytest.mark.parametrize(

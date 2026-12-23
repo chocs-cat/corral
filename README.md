@@ -214,13 +214,15 @@ There are two ways:
 `install` is careful with your config, which it finds as herdr does, by
 `$HERDR_CONFIG_PATH` or else the default path, through a symlink too:
 
-- It only adds text. A list or tab bar you have set yourself stays as it is, and
+- It changes only text of its own. A list or tab bar you have set yourself stays as it is, and
   so does a file with no place for a part, such as one with an inline `ui = {…}`.
   It says so, and `corral herdr print` has that part.
 - `herdr config check` has to accept the result before it is written, so a
   problem already in the file stops it too.
 - The file as it was is kept beside it, as `config.toml.bak-corral-<time>`. If
   herdr doesn't take the new one, the old one is put back.
+- After an upgrade with a new layout, running it again replaces the parts an
+  earlier corral added. One you edited, or put there yourself, stays.
 - If the file, its permissions or corral's plugin change while it asks, it
   changes nothing and says so. Two corrals never do this at the same time: the
   second waits for the first.
@@ -308,8 +310,8 @@ anything the lists don't.
 
 `corral herdr` says what is connected and changes nothing: herdr's version,
 whether the plugin is linked, and whether herdr's config has each part of the
-layout (`current`), has something of yours there (`customized`), or nothing
-(`missing`).
+layout (`current`), has it as an earlier corral did (`outdated`), has something
+of yours there (`customized`), or nothing (`missing`).
 
 The commands that change a crew report at once. The plugin runs `corral herdr
 sync` when an agent's state changes, a tab is renamed or closes, and after a
