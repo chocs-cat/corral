@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read # already_passed.py: runs, their jobs and logs
-      contents: read # the checkout, and commits
+      contents: read # the checkout, commits, and a push's files
       pull-requests: read # the filter: a pull request's files
     outputs:
       code: ${{ steps.passed.outputs.code || steps.filter.outputs.code }}
@@ -23,34 +23,40 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          # Paths nothing in the checks or the build reads, as an extended
-          # regex: a pull request that touches only these skips lint, test
-          # and package. Never list this workflow; a change to it must run.
-          SKIP: '^(docs/|\.claude-plugin/|AGENTS\.md$|CLAUDE\.md$|CONTRIBUTING\.md$|\.agents/(relay|repokit)\.toml$|\.github/dependabot\.yml$|\.github/workflows/(formula|release)\.yml$|release-please-config\.json$|\.release-please-manifest\.json$)'
+          BEFORE: ${{ github.event.before }}
+          # Paths no check can fail on, as an extended regex: a pull request
+          # or push that touches only these skips lint, test and package.
+          # README.md stays out: a test loads its config example. Never list
+          # this workflow; a change to it must run.
+          SKIP: '^(docs/|\.claude-plugin/|(AGENTS|CHANGELOG|CLAUDE|CONTRIBUTING)\.md$|LICENSE$|\.agents/(relay|repokit)\.toml$|\.github/dependabot\.yml$|\.github/workflows/(formula|release)\.yml$|release-please-config\.json$|\.release-please-manifest\.json$)'
         run: |
-          if [ -z "$PR" ]; then
-            echo code=true >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           # Both sides of a rename count, so moving code into docs/ still runs.
-          files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate \
-            --jq '.[] | .filename, (.previous_filename // empty)')
+          if [ -n "$PR" ]; then
+            files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+          else
+            # An empty list runs the checks: a new branch, a force push, or a
+            # push too big to list in full (the API stops at 300).
+            files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" \
+              --jq 'select(.status == "ahead" and (.files | length) < 300)
+                | .files[] | .filename, (.previous_filename // empty)') || files=
+          fi
           if grep -qvE "$SKIP" <<<"$files"; then
             echo code=true >> "$GITHUB_OUTPUT"
           else
             echo code=false >> "$GITHUB_OUTPUT"
           fi
-      # On master, skip the checks when they all passed on the same files in
-      # the pull request's run (DEC-39). Any doubt or failure here leaves the
-      # filter's `true`, and so does re-running the workflow by hand.
-      - if: github.event_name == 'push' && github.run_attempt == 1
+      # On master, also skip the checks when they all passed on the same files
+      # in the pull request's run (DEC-39). Any doubt or failure here leaves
+      # the filter's `true`, and so does re-running the workflow by hand.
+      - if: github.event_name == 'push' && github.run_attempt == 1 && steps.filter.outputs.code != 'false'
         continue-on-error: true
         uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: scripts
       - id: passed
-        if: github.event_name == 'push' && github.run_attempt == 1
+        if: github.event_name == 'push' && github.run_attempt == 1 && steps.filter.outputs.code != 'false'
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -124,8 +130,8 @@ jobs:
 
   ok:
     # The one check branch protection requires, so the matrix can change
-    # without editing the protection rule. On a pull request `changes` found
-    # docs-only, or on a push whose files passed already, the checks are
+    # without editing the protection rule. On a pull request or push `changes`
+    # found docs-only, or a push whose files passed already, the checks are
     # skipped, and only then does a skip count as passing.
     name: CI passed
     if: always()

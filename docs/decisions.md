@@ -775,17 +775,21 @@ A pull request has to be up to date to merge, so the squash commit on
 `master` usually holds exactly the files its last CI run tested, and testing
 them again only spent runner time. CI on `master` now skips lint, the tests and
 the packaging check when the pushed git tree is the one that a pull request run
-in this repository tested with every job passing. The alternatives were to
+in this repository tested with every job passing, or when the push touches
+only paths no check can fail on (`SKIP` in `ci.yml`). The alternatives were to
 keep repeating it, or to stop running CI on `master` at all, which would miss
 a merge that combines changes nobody tested together.
 
 - **Any doubt runs everything:** a failed lookup, no match, another tree, a
-  run from a fork, or a run that skipped jobs. So a docs-only pull request,
-  whose run skips the checks, gets a full run on `master`.
+  run from a fork, or a run that skipped jobs. A push whose files can't be
+  listed isn't taken for docs-only.
 - **The tree is the one tested,** GitHub's merge of the branch into `master`
   at the time, not the branch's own.
 - **CI passed still reports on `master`,** and pull request runs are as before.
   (#195)
+
+Changed 2026-12: a docs-only push skips the checks on `master` too, instead of
+getting a full run, because no check can fail on what it changes.
 
 ## DEC-40: corral records an orchestrator's crew (2026-12)
 

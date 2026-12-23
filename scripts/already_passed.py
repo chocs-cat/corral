@@ -58,7 +58,7 @@ def refusal(fetch: Fetch, run: dict, tree: str) -> str:
     jobs = {j["name"]: j for j in page["jobs"]}
     if len(jobs) != page["total_count"] or not {OK, CHECKED} <= jobs.keys():
         return "its jobs aren't the ones expected"
-    # Docs-only pull requests skip the checks; master has no such skip.
+    # A docs-only pull request skips the checks, so its run vouches for nothing.
     if any(j["conclusion"] != "success" for j in jobs.values()):
         return "it didn't run every job"
     tested = FETCHED.search(fetch(f"actions/jobs/{jobs[CHECKED]['id']}/logs"))
