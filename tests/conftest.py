@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -91,6 +93,17 @@ def _packaged_codex_models(monkeypatch):
     depend on the machine."""
     monkeypatch.setattr(config, "claude_help", lambda: None)
     monkeypatch.setattr(config, "codex_catalog", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """No test reaches the network, whichever function fetches: it is as if
+    the machine were offline."""
+
+    def offline(request, *args, **kwargs):
+        raise urllib.error.URLError("no network in tests")
+
+    monkeypatch.setattr(urllib.request, "urlopen", offline)
 
 
 @pytest.fixture(autouse=True)
