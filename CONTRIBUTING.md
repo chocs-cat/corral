@@ -4,11 +4,14 @@
 
 ```sh
 uv sync
-uv run pytest                 # in parallel (pytest-xdist); -n0 runs it in one process
-uv run ruff check . && uv run ruff format --check .
-uv run ty check               # types (ty is pinned: it's pre-1.0)
+make check                    # everything to run before a push: `make lint`, then `make test`
+uv run pytest tests/test_x.py # some of the tests, in parallel (pytest-xdist); -n0 for one process
 uv run corral --help          # the dev install
 ```
+
+`make lint` runs ruff's linter and format check, and ty (pinned: it's pre-1.0).
+CI runs the same two targets, so a check added to the `Makefile` runs in both
+places. CI's packaging check is its own: `make check` doesn't build the package.
 
 The code is laid out in layers, each depending only on the ones above it:
 
