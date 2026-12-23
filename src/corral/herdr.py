@@ -9,6 +9,7 @@ raised as HerdrError with that code, so callers can match on e.g.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -54,6 +55,10 @@ class Pane:
     workspace_id: str
     tab_id: str
     cwd: str = ""
+    terminal_id: str = ""  # kept when the pane moves; new after a server restart
+    # Its agent's own session, when herdr's integration for that agent reports
+    # it. A restarted herdr has it before the agent itself is back.
+    session: str = ""
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,9 @@ class Agent:
     status: str
     name: str = ""
     cwd: str = ""
+    # Changes when another turn ends; None while working, and when idle
+    # without having ended one.
+    completion_seq: int | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +87,12 @@ class Snapshot:
 
     def agent_on_tab(self, tab_id: str) -> Agent | None:
         return next((a for a in self.agents if a.tab_id == tab_id), None)
+
+    def agent_in(self, pane: str) -> Agent | None:
+        return next((a for a in self.agents if a.pane_id == pane), None)
+
+    def tab(self, tab_id: str) -> Tab | None:
+        return next((t for t in self.tabs if t.id == tab_id), None)
 
     def workspace(self, ws: str) -> Workspace | None:
         return next((w for w in self.workspaces if w.id == ws), None)
@@ -109,12 +123,29 @@ def parse_response(returncode: int, stdout: str, stderr: str) -> dict:
     return out.get("result", {})
 
 
-def _server_running(stdout: str) -> bool:
-    """`herdr status --json` output -> whether it says the server is running.
-    The document is top-level, {"server": {"running": true, ...}, ...}, with
-    no "result" wrapper."""
-    server = _json_doc(stdout).get("server")
-    return isinstance(server, dict) and server.get("running") is True
+def _pane(p: dict) -> Pane:
+    s = p.get("agent_session") or {}
+    return Pane(
+        p["pane_id"],
+        p.get("workspace_id") or "",
+        p.get("tab_id") or "",
+        p.get("cwd") or "",
+        p.get("terminal_id") or "",
+        f"{s.get('agent') or ''}:{s['value']}" if s.get("value") else "",
+    )
+
+
+def _agent(a: dict) -> Agent:
+    return Agent(
+        a.get("pane_id") or "",
+        a.get("tab_id") or "",
+        a.get("workspace_id") or "",
+        a.get("agent") or "",
+        a.get("agent_status") or "unknown",
+        a.get("name") or "",
+        a.get("cwd") or "",
+        a.get("completion_seq"),
+    )
 
 
 class Herdr:
@@ -123,14 +154,15 @@ class Herdr:
 
     def __init__(self, binary: str = "herdr") -> None:
         self.binary = binary
+        self._socket = ""
 
     # plumbing
 
-    def available(self) -> bool:
-        """Whether a herdr server is running, by `herdr status --json`'s
-        `server.running`: `herdr status` exits 0 either way (#62)."""
+    def _server_status(self) -> dict:
+        """The "server" part of `herdr status --json`, {} when herdr can't
+        say. The document is top-level, with no "result" wrapper."""
         if not shutil.which(self.binary):
-            return False
+            return {}
         try:
             r = subprocess.run(
                 [self.binary, "status", "--json"],
@@ -140,8 +172,25 @@ class Herdr:
                 stdin=subprocess.DEVNULL,
             )
         except (OSError, subprocess.TimeoutExpired):
-            return False
-        return r.returncode == 0 and _server_running(r.stdout)
+            return {}
+        server = _json_doc(r.stdout).get("server") if r.returncode == 0 else None
+        if not isinstance(server, dict):
+            return {}
+        self._socket = str(server.get("socket") or "") or self._socket
+        return server
+
+    def available(self) -> bool:
+        """Whether a herdr server is running, by `herdr status --json`'s
+        `server.running`: `herdr status` exits 0 either way (#62)."""
+        return self._server_status().get("running") is True
+
+    def socket(self) -> str:
+        """The socket of the server these commands reach: what tells one herdr
+        session from another, inside its panes and outside."""
+        if not self._socket and not self._server_status():
+            raise HerdrError("herdr_unavailable", "herdr is not on PATH or didn't answer")
+        # A herdr that doesn't say: inside a pane, it is in the environment.
+        return self._socket or os.environ.get("HERDR_SOCKET_PATH") or "default"
 
     def start_server(self, timeout: float = 10.0) -> bool:
         """Start `herdr server` unless one is already running, then wait up
@@ -219,38 +268,25 @@ class Herdr:
         ]
 
     def panes(self) -> list[Pane]:
-        return [
-            Pane(
-                p["pane_id"], p.get("workspace_id") or "", p.get("tab_id") or "", p.get("cwd") or ""
-            )
-            for p in self.call("pane", "list").get("panes", [])
-        ]
+        return [_pane(p) for p in self.call("pane", "list").get("panes", [])]
 
     def agents(self) -> list[Agent]:
         """Only panes actually hosting an agent. (`pane list` reports
         agent_status "unknown" for plain shells, so it can't say "no agent".)"""
-        return [
-            Agent(
-                a.get("pane_id") or "",
-                a.get("tab_id") or "",
-                a.get("workspace_id") or "",
-                a.get("agent") or "",
-                a.get("agent_status") or "unknown",
-                a.get("name") or "",
-                a.get("cwd") or "",
-            )
-            for a in self.call("agent", "list").get("agents", [])
-            if a.get("agent")
-        ]
+        return [_agent(a) for a in self.call("agent", "list").get("agents", []) if a.get("agent")]
 
     def snapshot(self) -> Snapshot:
         return Snapshot(self.workspaces(), self.tabs(), self.panes(), self.agents())
 
+    def own_pane(self) -> Pane:
+        """The pane this process runs in. herdr resolves the caller itself, so
+        it is right after the pane moved and $HERDR_PANE_ID is out of date.
+        Only for a process inside a pane ($HERDR_PANE_ID set)."""
+        return _pane(self.call("pane", "current", "--current")["pane"])
+
     def own_tab(self) -> str:
-        """The tab of the pane this process runs in. herdr resolves the caller
-        itself, so it is right after the pane moved to another tab too. Only
-        for a process inside a pane ($HERDR_PANE_ID set)."""
-        return self.call("pane", "current", "--current")["pane"]["tab_id"]
+        """The tab of the pane this process runs in, likewise."""
+        return self.own_pane().tab_id
 
     # writes
 
@@ -337,12 +373,4 @@ class Herdr:
             raise
         if not a.get("agent"):
             return None
-        return Agent(
-            a.get("pane_id") or "",
-            a.get("tab_id") or "",
-            a.get("workspace_id") or "",
-            a.get("agent") or "",
-            a.get("agent_status") or "unknown",
-            a.get("name") or "",
-            a.get("cwd") or "",
-        )
+        return _agent(a)

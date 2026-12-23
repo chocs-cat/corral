@@ -114,7 +114,8 @@ corral up ~/Code/api --agent opus/high --agent sol/xhigh
 corral tab opus/high                    # an agent tab in the workspace you're in
 corral tab sonnet --new                 # another one: Sonnet•medium-2
 corral tab opus/high --prompt "fix the failing tests"   # and give its agent a first task
-corral name-orchestrator                # name the tab you're in as an orchestrator's (💎)
+corral name-orchestrator                # make this session an orchestrator; name its tab 💎
+corral crew                             # orchestrators, their agents and what each is on
 corral stop "Opus•high"                 # by tab label, agent name or pane id
 corral close courses --dry-run          # what closing would take with it
 corral reveal shop/api                  # open its folder in Finder (xdg-open on Linux)
@@ -146,6 +147,49 @@ for Codex) is named `💎` instead of `Model•effort`, or whatever
 model opens a new one, and `corral stop --all` leaves the orchestrator
 running and says so. When two agent tabs share a name, `corral stop` refuses
 it; give the pane id.
+
+### An orchestrator's crew
+
+A session that has run `corral name-orchestrator`, as the
+[orchestrator skill](#agent-skill) does, heads a *crew*: corral records every
+agent it then opens with `corral up` or `corral tab`, in any project, and the
+workspaces it creates. `--issue N` and `--pr N` on both say what the new
+agents work on. The records are kept apart for each herdr session, in
+`~/.local/state/corral/crews` (`$XDG_STATE_HOME/corral/crews`), and follow an
+agent whose pane moves or whose herdr server restarts. Agents you open yourself
+are in no crew. A record that can't be written is reported, and the agent opens
+all the same.
+
+`corral crew`, from anywhere, lists each crew: the run's goal, and each agent's
+issue, pull request and status, the question it left for you, and whether its
+result is recorded. The orchestrator keeps it up to date from its own pane, and
+only for its own crew:
+
+```sh
+corral crew goal "Release 0.18"         # what the run is for
+corral crew add w5:p3                   # an agent it opened before it headed a crew
+corral crew report w5:p3 --issue 149 --pr 168
+corral crew report w5:p3 --needs-you "Shall I push?"   # a question for you
+corral crew finish w5:p3                # its result is recorded: close its tab
+corral crew end                         # the run is over
+```
+
+An agent in the crew can `report` on itself, without a pane id. An empty value
+(`--needs-you ""`) clears one; a question also clears once its agent works
+again.
+
+`finish` closes the agent's tab by default, but not a pane you split beside it.
+`finished = "keep"` under `[crew]` (settings screen: Agents) leaves it open, and
+`--keep` or `--close` overrides that. It refuses an agent that is working,
+blocked, waiting on you or has unfinished agents of its own, and never closes
+one put in with `add`. After a herdr restart it closes only an agent back in the
+same session, which herdr can tell when its integration for that agent is
+installed (`herdr integration status`). An agent kept open and given more work
+counts as unfinished again.
+
+After `end`, a crew is forgotten when its last tab closes. If the
+orchestrator's own tab closes first, its agents stay a crew without an
+orchestrator.
 
 ### Starting fresh
 
@@ -266,7 +310,7 @@ open.
 
 Press `,` in the TUI for the settings screen. Its tabs cover the project root
 (with a folder browser), the agent tabs a new workspace gets, the name of
-an orchestrator's tab and your favorite commands, the utility tab's layout, commands and sizes, Control
+an orchestrator's tab, whether its finished agents' tabs close, your favorite commands, the utility tab's layout, commands and sizes, Control
 Center's tabs, the model matrix and effort levels, the commands that upgrade
 Claude Code and Codex, whether corral offers its agent plugin, and a few
 advanced options.
@@ -335,6 +379,9 @@ efforts = ["low", "high"]           # the levels offered, lowest first
 
 [plugin]
 install = false                     # don't offer or update corral's agent plugin
+
+[crew]
+finished = "keep"                   # leave a finished worker's tab open; default "close"
 ```
 
 ### The utility tab's layout

@@ -94,7 +94,8 @@ a bug, stopped and closed the user's real workspace. So:
   (`env -i`, so no `HERDR_*` variable gets through) and its own `HOME`,
   `XDG_*` directories and `--session` name, name that session in every
   command, check that the user's `herdr plugin list` hasn't changed, and stop
-  only that server.
+  only that server. `tools/isolated-herdr.sh COMMAND` does all of this, with a
+  stand-in `claude`.
 - A claude agent started in a new directory waits at its trust prompt
   (herdr status `blocked`). That's expected in a scratch root.
 

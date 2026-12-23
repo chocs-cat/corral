@@ -1,0 +1,319 @@
+"""An orchestrator's crew, as recorded on disk (DEC-40): who heads it, the
+agents it opened, and what was reported about each. `corral.ops` holds the
+operations; this module holds the records and how they follow herdr.
+
+There is one file per herdr session (per server socket) under corral's XDG
+state directory. `changing` is the only way to write it: a lock covers the
+read, the caller's look at herdr and the write, so two corral processes can't
+undo each other. The look must be taken inside the lock, as an older one would
+drop a worker recorded meanwhile. Nothing slow may run in there: starting or
+prompting an agent happens outside.
+
+`reconcile` brings the records up to a herdr snapshot. A pane is followed by
+its terminal id, which a move to another workspace keeps, or by its pane id,
+which a herdr restart keeps. But a restarted herdr also hands a closed
+workspace's ids out again, and corral gives a project's tabs the same names
+each time, so after a restart only the agent's session proves that a pane is
+the recorded one. Without one, matching names keep it listed, as `unproven`:
+corral then never closes it.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import time
+import uuid
+from collections.abc import Generator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from corral.config import expand_user
+from corral.herdr import Agent, Pane, Snapshot
+
+VERSION = 1  # of the file's format
+LOCK_WAIT_S = 10.0
+LOCK_POLL_S = 0.02
+
+
+class CrewError(Exception):
+    """The records can't be read or written."""
+
+
+@dataclass
+class Seat:
+    """A pane corral follows, with its names when last seen."""
+
+    pane: str
+    terminal: str = ""
+    tab: str = ""
+    label: str = ""  # the tab's
+    workspace: str = ""
+    workspace_label: str = ""
+    agent: str = ""  # herdr's agent name, "" when it has none
+    session: str = ""  # its agent's, last known while it was surely this pane
+    unproven: bool = False  # since a herdr restart, it may be another pane
+    was: list[str] = field(default_factory=list)  # pane ids it had before a move
+
+    def look(self, snap: Snapshot) -> bool:
+        """Follow this pane to where it is in `snap`; False when it is gone."""
+        p = next((p for p in snap.panes if self.terminal and p.terminal_id == self.terminal), None)
+        p = p or next((p for p in snap.panes if p.id == self.pane), None)
+        if p is None:
+            return False
+        same_terminal = bool(self.terminal) and p.terminal_id == self.terminal
+        if same_terminal and not self.unproven:
+            proven = True
+        elif self.session and p.session:
+            if p.session != self.session:
+                return False
+            proven = True
+        elif same_terminal or self._same_names(p, snap):
+            proven = False
+        else:
+            return False
+        self.unproven = not proven
+        self.follow(p, snap)
+        return True
+
+    def _same_names(self, p: Pane, snap: Snapshot) -> bool:
+        """Whether `p`, which has this pane's id but another terminal, looks
+        like this pane after a herdr restart."""
+        ws, tab = snap.workspace(p.workspace_id), snap.tab(p.tab_id)
+        return (p.tab_id, tab and tab.label, ws and ws.label) == (
+            self.tab,
+            self.label,
+            self.workspace_label,
+        )
+
+    def follow(self, p: Pane, snap: Snapshot) -> None:
+        """Take `p`'s ids and names."""
+        if p.id != self.pane:
+            self.was = [x for x in self.was if x != p.id] + [self.pane]
+        ws, tab = snap.workspace(p.workspace_id), snap.tab(p.tab_id)
+        self.pane, self.terminal = p.id, p.terminal_id
+        self.tab, self.label = p.tab_id, tab.label if tab else ""
+        self.workspace, self.workspace_label = p.workspace_id, ws.label if ws else ""
+        if (a := snap.agent_in(p.id)) and a.name:
+            self.agent = a.name
+        if not self.unproven:
+            self.session = p.session or self.session
+
+
+@dataclass
+class Worker(Seat):
+    added: bool = False  # by `crew add`: corral didn't open it, so never closes it
+    issue: int | None = None
+    pr: int | None = None
+    question: str = ""  # left for the user
+    asking: bool = False  # the turn that asked `question` hasn't been seen to end
+    finished: bool = False  # its result is recorded
+    seq: int | None = None  # herdr's completion_seq when it finished or asked
+    open: bool = True  # False: finished, and its pane is gone
+
+    def ask(self, question: str, agent: Agent | None, *, mid_turn: bool) -> None:
+        """Leave `question` for the user ("" for none any more)."""
+        self.question = question
+        self.asking = bool(question) and mid_turn
+        if question:
+            self.finished = False
+            self.seq = agent.completion_seq if agent else None
+
+    def finish(self, agent: Agent | None) -> None:
+        self.finished = True
+        self.seq = agent.completion_seq if agent else None
+
+    def notice(self, agent: Agent | None) -> None:
+        """Drop the question, or the finish, once the agent has worked since.
+        Work no look saw shows in `completion_seq`: it changes when another
+        turn ends, and None (working, or idle since a restart) says nothing."""
+        if agent is None or not (self.question or self.finished):
+            return
+        if self.asking:
+            # A worker asks in the middle of a turn, which is not work since.
+            if agent.status in ("idle", "done"):
+                self.asking, self.seq = False, agent.completion_seq
+            return
+        worked = agent.status == "working" or agent.completion_seq not in (None, self.seq)
+        if worked:
+            self.question = ""
+        if worked or agent.status == "blocked":
+            self.finished = False
+
+
+@dataclass
+class Space:
+    """A workspace an orchestrator created."""
+
+    id: str
+    label: str = ""
+
+
+@dataclass
+class Crew:
+    id: str
+    head: Seat | None = None  # None: the orchestrator is gone
+    goal: str = ""
+    ended: bool = False
+    spaces: list[Space] = field(default_factory=list)
+    workers: list[Worker] = field(default_factory=list)
+
+    def worker(self, pane: str) -> Worker | None:
+        """The worker in `pane`, or that was before it moved; an open one first."""
+        found = [w for w in self.workers if w.pane == pane]
+        found += [w for w in self.workers if pane in w.was]
+        return next((w for w in found if w.open), found[0] if found else None)
+
+    def unfinished(self) -> list[Worker]:
+        return [w for w in self.workers if w.open and not w.finished]
+
+
+def new_crew(head: Seat) -> Crew:
+    return Crew(uuid.uuid4().hex[:8], head)
+
+
+def headed_by(crews: list[Crew], me: Pane) -> Crew | None:
+    """The crew the session in pane `me` heads."""
+
+    def mine(head: Seat) -> bool:
+        return head.pane == me.id or (bool(head.terminal) and head.terminal == me.terminal_id)
+
+    return next((c for c in crews if c.head and mine(c.head)), None)
+
+
+def reconcile(crews: list[Crew], snap: Snapshot) -> None:
+    """Follow herdr: panes that moved, went away or worked, spaces that closed."""
+    seats = [s for c in crews for s in (c.head, *c.workers) if s]
+    terminals = {p.terminal_id for p in snap.panes}
+    restarted = not any(s.terminal in terminals for s in seats)
+    for c in crews:
+        if c.head and not c.head.look(snap):
+            c.head = None
+        # After a restart, an id under another name is another workspace's.
+        c.spaces = [
+            Space(w.id, w.label)
+            for s in c.spaces
+            if (w := snap.workspace(s.id)) and (w.label == s.label or not restarted)
+        ]
+        for w in c.workers:
+            if not w.open:
+                continue
+            terminal = w.terminal
+            w.open = w.look(snap)
+            if w.terminal != terminal:
+                w.seq = None  # a restarted herdr counts anew
+            if w.open:
+                w.notice(snap.agent_in(w.pane))
+    prune(crews)
+
+
+def vacate(crews: list[Crew], *, pane: str = "", space: str = "") -> None:
+    """Drop what the records hold under the id of a pane or workspace corral
+    just opened: a restarted herdr gave it the id of one that is gone."""
+    for c in crews:
+        if c.head and c.head.pane == pane:
+            c.head = None
+        c.spaces = [s for s in c.spaces if s.id != space]
+        for w in c.workers:
+            if w.pane == pane:
+                w.open = False
+
+
+def prune(crews: list[Crew]) -> None:
+    """Forget workers whose pane is gone, except the finished ones of a run
+    still going, and crews nothing is left of."""
+    for c in crews:
+        c.workers = [w for w in c.workers if w.open or (w.finished and not c.ended)]
+    crews[:] = [c for c in crews if (c.head and not c.ended) or any(w.open for w in c.workers)]
+
+
+# --- the file ------------------------------------------------------------------
+
+
+def records_file(socket: str) -> Path:
+    """The file for the herdr session behind `socket`."""
+    base = os.environ.get("XDG_STATE_HOME") or "~/.local/state"
+    state = expand_user(base)
+    if state is None:
+        raise CrewError(f"$XDG_STATE_HOME: {base}: no such user")
+    name = hashlib.sha256(os.path.realpath(socket).encode()).hexdigest()[:16]
+    return state / "corral" / "crews" / f"{name}.json"
+
+
+def _from_data(data: dict) -> list[Crew]:
+    if data["version"] != VERSION:
+        raise CrewError(f"written by another version of corral (format {data['version']})")
+    return [
+        Crew(
+            id=c["id"],
+            head=Seat(**c["head"]) if c["head"] else None,
+            goal=c["goal"],
+            ended=c["ended"],
+            spaces=[Space(**s) for s in c["spaces"]],
+            workers=[Worker(**w) for w in c["workers"]],
+        )
+        for c in data["crews"]
+    ]
+
+
+def load(socket: str) -> list[Crew]:
+    """The crews recorded for a herdr session, as last written."""
+    path = records_file(socket)
+    try:
+        return _from_data(json.loads(path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return []
+    except CrewError as e:
+        raise CrewError(f"{path}: {e}") from None
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as e:
+        raise CrewError(f"{path}: can't read the crew records: {e}") from e
+
+
+def save(socket: str, crews: list[Crew]) -> None:
+    """Replace the file. Only while holding the lock (inside `changing`)."""
+    path = records_file(socket)
+    data = {"version": VERSION, "socket": socket, "crews": [asdict(c) for c in crews]}
+    tmp = path.with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as e:
+        raise CrewError(f"{path}: can't write the crew records: {e}") from e
+
+
+@contextmanager
+def _locked(path: Path) -> Generator[None]:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = path.with_suffix(".lock").open("w")
+    except OSError as e:
+        raise CrewError(f"{path}: can't write the crew records: {e}") from e
+    with lock:  # closing it unlocks
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise CrewError(f"{path}: another corral is holding the crew records") from None
+                time.sleep(LOCK_POLL_S)
+            except OSError as e:
+                raise CrewError(f"{path}: can't lock the crew records: {e}") from e
+        yield
+
+
+@contextmanager
+def changing(socket: str) -> Generator[list[Crew]]:
+    """The crews, locked, to change in place; written when the block ends
+    without an exception, and only if something changed."""
+    with _locked(records_file(socket)):
+        crews = load(socket)
+        before = [asdict(c) for c in crews]
+        yield crews
+        prune(crews)
+        if [asdict(c) for c in crews] != before:
+            save(socket, crews)

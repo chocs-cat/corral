@@ -1,6 +1,6 @@
 """The operations behind every command: build a workspace, open an agent tab,
 add an agent to a project (with a favorite command as its first prompt),
-name an orchestrator's tab, stop agents, close workspaces, reveal a folder in
+name an orchestrator's tab and record its crew, stop agents, close workspaces, reveal a folder in
 the file manager, start herdr over with one workspace, close every workspace
 but Control Center, mark favorite projects, save edited settings.
 
@@ -17,13 +17,15 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
-from corral import config, labels, tools
+from corral import config, crew, labels, tools
 from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
-from corral.herdr import Agent, Herdr, HerdrError, Snapshot, Workspace
+from corral.crew import Crew, CrewError
+from corral.herdr import Agent, Herdr, HerdrError, Pane, Snapshot, Workspace
 from corral.projects import Tree, agent_tabs, find_workspace, label_for, match_workspaces, scan
 
 Report = Callable[..., None]  # report(line, error=False)
@@ -89,6 +91,59 @@ class NameResult:
     label: str = ""
     tab: str = ""
     error: str = ""
+
+
+@dataclass
+class SeatView:
+    """A crew member's pane, as herdr shows it now or was last seen."""
+
+    pane: str
+    agent: str
+    label: str  # the tab's
+    workspace: str
+    workspace_label: str
+    project: str  # the workspace's, as `ls` pairs them; "" for none
+    status: str  # herdr's agent status, "exited", or "closed" with its pane
+
+
+@dataclass
+class WorkerView(SeatView):
+    issue: int | None
+    pr: int | None
+    question: str  # left for the user
+    finished: bool  # its result is recorded
+    open: bool  # False: finished, and its tab is closed
+    added: bool  # by `crew add`: corral didn't open it
+    heads: str  # the id of the crew it heads itself, or ""
+
+
+@dataclass
+class CrewView:
+    """One orchestrator's crew (DEC-40)."""
+
+    id: str
+    mine: bool  # this process runs in its orchestrator's pane
+    goal: str
+    ended: bool
+    orchestrator: SeatView | None  # None: it is gone
+    workspaces: list[crew.Space]  # the ones it created
+    workers: list[WorkerView]
+
+
+@dataclass
+class CrewResult:
+    """A change to a crew."""
+
+    action: str  # set | added | reported | finished | ended | refused | failed
+    pane: str = ""  # the worker's
+    closed: bool = False  # finish: the worker's pane is closed
+    note: str = ""  # finish: why it wasn't, when it was meant to be
+    left: list[str] = field(default_factory=list)  # end: the panes still open
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return not self.error
 
 
 @dataclass
@@ -323,24 +378,383 @@ def command_prompt(kind: str, command: str) -> str:
 
 
 def name_orchestrator(h: Herdr, cfg: Config, *, report: Report = _quiet) -> NameResult:
-    """Give the tab this process runs in the orchestrator's tab name. It
-    takes no target, so it can't rename another session's tab. A herdr error
-    is the result's, not raised: the session goes on without the name."""
+    """Give the tab this process runs in the orchestrator's tab name, and make
+    its session the head of a crew (DEC-40), renamed or not. It takes no
+    target, so it can't rename another session's tab. A herdr error is the
+    result's, not raised: the session goes on without the name."""
     label = cfg.orchestrator_tab
     if not label:
         report("orchestrator_tab is empty; tab not renamed")
+        if in_pane():
+            _head_crew(h, report)
         return NameResult("off")
-    if not os.environ.get("HERDR_PANE_ID"):
+    if not in_pane():
         raise ConfigError("not running inside a herdr pane; no tab to name")
-    tab = ""
+    tab = error = ""
     try:
         tab = h.own_tab()
         h.rename_tab(tab, label)
     except HerdrError as e:
         report(f"FAILED to name this tab {label} — {e}", error=True)
-        return NameResult("failed", label, tab, str(e))
-    report(f"named this tab {label} ({tab})")
-    return NameResult("renamed", label, tab)
+        error = str(e)
+    else:
+        report(f"named this tab {label} ({tab})")
+    _head_crew(h, report)  # after the rename: the records hold the tab's name
+    return NameResult("failed" if error else "renamed", label, tab, error)
+
+
+# --- crews (DEC-40) --------------------------------------------------------------
+
+
+def in_pane() -> bool:
+    """Whether this process runs in a herdr pane."""
+    return bool(os.environ.get("HERDR_PANE_ID"))
+
+
+def parse_number(text: str | None, what: str) -> int | None:
+    """An issue or pull request number as typed ("149", "#149"); None when it
+    wasn't given or is empty. ConfigError before anything touches herdr."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    digits = text.removeprefix("#")
+    if not (digits.isascii() and digits.isdigit() and int(digits)):
+        raise ConfigError(f"{what}: expected a number such as 149, got '{text}'")
+    return int(digits)
+
+
+@contextmanager
+def _changing_crews(h: Herdr) -> Generator[tuple[list[Crew], Snapshot]]:
+    """The recorded crews, locked and brought up to herdr as it is now, to
+    change in place. An exception, herdr's included, leaves the file alone."""
+    with crew.changing(h.socket()) as crews:
+        snap = h.snapshot()  # inside the lock: an older one would drop a new worker
+        crew.reconcile(crews, snap)
+        yield crews, snap
+
+
+def _head_crew(h: Herdr, report: Report) -> None:
+    """Record this session as the head of a crew. Again for one it already
+    heads changes nothing, unless its run ended: that starts the next run."""
+    try:
+        with _changing_crews(h) as (crews, snap):
+            me = h.own_pane()
+            mine = crew.headed_by(crews, me)
+            if mine is None:
+                mine = crew.new_crew(crew.Seat(me.id))
+                crews.append(mine)
+                if mine.head:
+                    mine.head.follow(me, snap)
+            elif mine.ended:
+                mine.ended, mine.goal = False, ""
+    except (CrewError, HerdrError) as e:
+        report(f"FAILED to record this session's crew — {e}", error=True)
+
+
+def _record(
+    h: Herdr,
+    report: Report,
+    *,
+    pane: str = "",
+    space: str = "",
+    issue: int | None = None,
+    pr: int | None = None,
+) -> bool:
+    """When this session heads a crew, record in it the agent it just opened
+    in `pane`, or the workspace `space` it created. Returns whether it did.
+    A record that can't be read or written is reported, and never raised: the
+    agent matters more than its place in the list."""
+    if not in_pane():
+        return False
+    try:
+        # A look without the lock first: most callers head no crew.
+        crews = crew.load(h.socket())
+        if not crews or not crew.headed_by(crews, h.own_pane()):
+            return False
+        with _changing_crews(h) as (crews, snap):
+            mine = crew.headed_by(crews, h.own_pane())
+            if mine is None:
+                return False
+            crew.vacate(crews, pane=pane, space=space)
+            if space and (ws := snap.workspace(space)):
+                mine.spaces.append(crew.Space(ws.id, ws.label))
+            if p := next((p for p in snap.panes if pane and p.id == pane), None):
+                worker = crew.Worker(p.id, issue=issue, pr=pr)
+                worker.follow(p, snap)
+                mine.workers.append(worker)
+                mine.ended = False
+        return True
+    except (CrewError, HerdrError) as e:
+        report(f"  FAILED to record {pane or space} in this session's crew — {e}", error=True)
+        return False
+
+
+def _record_tab(
+    h: Herdr, report: Report, res: TabResult, issue: int | None, pr: int | None
+) -> None:
+    """Record the agent tab `res` when this command added it (DEC-40)."""
+    if res.action != "added" or not res.agent:
+        return
+    if not _record(h, report, pane=res.pane, issue=issue, pr=pr) and (issue or pr):
+        report(f"  issue and pull request not recorded for {res.label}: it is in no crew")
+
+
+def crews(h: Herdr, cfg: Config) -> list[CrewView]:
+    """This herdr session's crews, brought up to herdr as it is now. Raises
+    CrewError when the records can't be read or written."""
+    if not crew.load(h.socket()):
+        return []  # a look alone creates no file
+    with _changing_crews(h) as (found, snap):
+        pass
+    me = ""
+    if in_pane():
+        with suppress(HerdrError):  # its pane is gone, so no crew is its own
+            me = h.own_pane().id
+    tree = scan(cfg)
+    project = {w.id: rel for rel, w in match_workspaces(tree, snap).items()}
+    heads = {c.head.pane: c.id for c in found if c.head}
+
+    def seat(s: crew.Seat, open_: bool = True) -> dict:
+        agent = snap.agent_in(s.pane) if open_ else None
+        closed_in = s.workspace_label if s.workspace_label in tree.nodes else ""
+        return {
+            "pane": s.pane,
+            "agent": s.agent,
+            "label": s.label,
+            "workspace": s.workspace,
+            "workspace_label": s.workspace_label,
+            "project": project.get(s.workspace, "") if open_ else closed_in,
+            "status": agent.status if agent else ("exited" if open_ else "closed"),
+        }
+
+    def worker(w: crew.Worker) -> WorkerView:
+        return WorkerView(
+            **seat(w, w.open),
+            issue=w.issue,
+            pr=w.pr,
+            question=w.question,
+            finished=w.finished,
+            open=w.open,
+            added=w.added,
+            heads=heads.get(w.pane, "") if w.open else "",
+        )
+
+    return [
+        CrewView(
+            id=c.id,
+            mine=bool(me) and c.head is not None and c.head.pane == me,
+            goal=c.goal,
+            ended=c.ended,
+            orchestrator=SeatView(**seat(c.head)) if c.head else None,
+            workspaces=c.spaces,
+            workers=[worker(w) for w in c.workers],
+        )
+        for c in found
+    ]
+
+
+class _Refused(Exception):
+    """A crew change its caller may not make, or that can't be made now."""
+
+
+def need_pane() -> None:
+    if not in_pane():
+        raise ConfigError("not running inside a herdr pane; only a crew's own sessions change it")
+
+
+def _one_line(text: str) -> str:
+    """Reported text on one line, without control characters."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
+
+
+def _own_crew(found: list[Crew], me: Pane) -> Crew:
+    """The crew session `me` heads: only its own orchestrator changes a crew."""
+    mine = crew.headed_by(found, me)
+    if mine is None:
+        raise _Refused("this session heads no crew; `corral name-orchestrator` starts one")
+    return mine
+
+
+def _own_worker(found: list[Crew], me: Pane, pane: str) -> crew.Worker:
+    worker = _own_crew(found, me).worker(pane)
+    if worker is None:
+        raise _Refused(f"{pane} is not in this session's crew")
+    return worker
+
+
+def _change_crew(
+    h: Herdr, change: Callable[[list[Crew], Snapshot, Pane], CrewResult], report: Report
+) -> CrewResult:
+    """Run `change` on the records, for the session in this pane. A refusal
+    or a record that can't be saved is the result's error, and then nothing
+    changed, unless a pane was closed: that can't be taken back, so the result
+    still says so."""
+    need_pane()
+    res = None
+    try:
+        with _changing_crews(h) as (found, snap):
+            res = change(found, snap, h.own_pane())
+        return res
+    except (_Refused, CrewError) as e:
+        if res and res.closed:
+            res.error = str(e)
+            return res
+        action = "refused" if isinstance(e, _Refused) else "failed"
+        report(f"{action.upper()} — {e}", error=True)
+        return CrewResult(action, error=str(e))
+
+
+def crew_goal(h: Herdr, text: str, *, report: Report = _quiet) -> CrewResult:
+    """Set the goal of the crew this session heads; "" clears it."""
+
+    def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
+        _own_crew(found, me).goal = _one_line(text)
+        return CrewResult("set")
+
+    res = _change_crew(h, change, report)
+    if res.ok:
+        report("goal set" if _one_line(text) else "goal cleared")
+    return res
+
+
+def crew_add(h: Herdr, pane: str, *, report: Report = _quiet) -> CrewResult:
+    """Put an agent this session opened before it headed a crew in its crew.
+    corral didn't see it opened, so it never closes it."""
+
+    def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
+        mine = _own_crew(found, me)
+        if pane == me.id:
+            raise _Refused(f"{pane} is this session's own pane")
+        p = next((p for p in snap.panes if p.id == pane), None)
+        if p is None or snap.agent_in(pane) is None:
+            raise _Refused(f"{pane}: no agent runs in a pane with that id")
+        heads = [c.head.pane for c in found if c.head]
+        if pane in heads or any(w.open and w.pane == pane for c in found for w in c.workers):
+            raise _Refused(f"{pane} is in a crew already")
+        worker = crew.Worker(pane, added=True)
+        worker.follow(p, snap)
+        mine.workers.append(worker)
+        mine.ended = False
+        return CrewResult("added", pane)
+
+    res = _change_crew(h, change, report)
+    if res.ok:
+        report(f"added {pane} to the crew")
+    return res
+
+
+def crew_report(
+    h: Herdr,
+    pane: str | None = None,
+    *,
+    issue: str | None = None,
+    pr: str | None = None,
+    needs_you: str | None = None,
+    report: Report = _quiet,
+) -> CrewResult:
+    """Record what a worker is on, or what it needs the user to answer: this
+    session itself by default, in the crew of whoever opened it, or a worker
+    of the crew it heads. None leaves a value as it is and "" clears it."""
+    if issue is None and pr is None and needs_you is None:
+        raise ConfigError("nothing to report: give --issue, --pr or --needs-you")
+    numbers = {"issue": parse_number(issue, "--issue"), "pr": parse_number(pr, "--pr")}
+
+    def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
+        itself = pane in (None, me.id, os.environ.get("HERDR_PANE_ID"))
+        if itself:
+            worker = next((w for c in found for w in c.workers if w.open and w.pane == me.id), None)
+            if worker is None:
+                raise _Refused("this session is in no crew; an orchestrator names a worker's pane")
+        else:
+            worker = _own_worker(found, me, pane or "")
+        if issue is not None:
+            worker.issue = numbers["issue"]
+        if pr is not None:
+            worker.pr = numbers["pr"]
+        if needs_you is not None:
+            question = _one_line(needs_you)
+            if question and not worker.open:
+                raise _Refused(f"{worker.pane} is finished and closed; it can't be waiting")
+            agent = snap.agent_in(worker.pane)
+            # A worker asks in the middle of its turn, whatever herdr shows.
+            mid_turn = itself or (agent is not None and agent.status == "working")
+            worker.ask(question, agent, mid_turn=mid_turn)
+        return CrewResult("reported", worker.pane)
+
+    res = _change_crew(h, change, report)
+    if res.ok:
+        report(f"reported for {res.pane}")
+    return res
+
+
+def crew_finish(
+    h: Herdr, cfg: Config, pane: str, *, close: bool | None = None, report: Report = _quiet
+) -> CrewResult:
+    """Record that a worker's result is in, and close its pane, as `stop`
+    does: a pane the user split beside it stays. `close` overrides the
+    [crew] finished setting. Never closed: a worker added by hand, and one
+    that may be another session's pane since a herdr restart (DEC-34).
+
+    Refused, whatever `close` says, for a worker that is still busy: working,
+    blocked, waiting on the user, or with unfinished workers of its own, which
+    it looks idle waiting for."""
+    want = cfg.crew_finished == "close" if close is None else close
+
+    def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
+        worker = _own_worker(found, me, pane)
+        agent = snap.agent_in(worker.pane) if worker.open else None
+        if agent and agent.status in ("working", "blocked"):
+            raise _Refused(f"{worker.pane} is {agent.status}")
+        if worker.question:
+            raise _Refused(f"{worker.pane} is waiting on the user: {worker.question}")
+        heads = next((c for c in found if c.head and c.head.pane == worker.pane), None)
+        if worker.open and heads and (busy := heads.unfinished()):
+            panes = ", ".join(w.pane for w in busy)
+            raise _Refused(f"{worker.pane} heads a crew with unfinished workers: {panes}")
+        worker.finish(agent)
+        res = CrewResult("finished", worker.pane, closed=not worker.open)
+        if not (want and worker.open):
+            return res
+        if worker.added:
+            res.note = "corral didn't open it, so its tab stays"
+            return res
+        if worker.unproven:
+            res.note = "herdr restarted, and corral can't tell it is the tab it opened, so it stays"
+            return res
+        # Closed right after the look that found it idle, and only once the
+        # result is on disk: closing first could lose it.
+        crew.save(h.socket(), found)
+        try:
+            h.close_pane(worker.pane)
+        except HerdrError as e:
+            if e.code != "pane_not_found":
+                res.error = f"finished, but its tab didn't close: {e.message}"
+                return res
+        worker.open, res.closed = False, True
+        return res
+
+    res = _change_crew(h, change, report)
+    if res.action == "finished":
+        detail = " and closed" if res.closed else (f" ({res.note})" if res.note else "")
+        report(f"finished {res.pane}{detail}")
+        if res.error:
+            report(f"FAILED — {res.error}", error=True)
+    return res
+
+
+def crew_end(h: Herdr, *, report: Report = _quiet) -> CrewResult:
+    """Say the run is over. Workers still open stay listed until their tabs
+    close; with none, the crew is forgotten."""
+
+    def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
+        mine = _own_crew(found, me)
+        mine.ended = True
+        return CrewResult("ended", left=[w.pane for w in mine.workers if w.open])
+
+    res = _change_crew(h, change, report)
+    if res.ok:
+        report("run ended" + (f"; still open: {', '.join(res.left)}" if res.left else ""))
+    return res
 
 
 # --- building blocks ----------------------------------------------------------
@@ -565,6 +979,8 @@ def up(
     focus: bool = True,
     timeout_ms: int | None = None,
     prompt: str | None = None,
+    issue: int | None = None,
+    pr: int | None = None,
     report: Report = _quiet,
 ) -> UpResult:
     """Build a project workspace, or focus an existing one.
@@ -576,6 +992,9 @@ def up(
 
     `prompt` goes to each agent tab built, once its agent is ready (DEC-34);
     a workspace only focused gets nothing (DEC-19).
+
+    Run by an orchestrator, the workspace and the agents built are recorded in
+    its crew, each with `issue` and `pr` (DEC-40).
     """
     prompt = check_prompt(prompt)
     expanded = expand_user(path)
@@ -620,6 +1039,7 @@ def up(
 
     ws, tab1, pane1 = h.create_workspace(cwd, label)
     report(f"workspace {ws} '{label}' -> {cwd}")
+    _record(h, report, space=ws)
     res = UpResult(ws, label, cwd, "created")
     if cfg.utility.enabled:
         _, error = build_utility_tab(h, cfg, tab1, pane1, cwd, label, report)
@@ -633,6 +1053,7 @@ def up(
                 h, cfg, ws, cwd, s, timeout_ms=timeout_ms, prompt=prompt, report=report, snap=snap
             )
         )
+        _record_tab(h, report, res.tabs[-1], issue, pr)  # before its prompt: it may report at once
         snap = h.snapshot()
     if prompt is not None:
         prompt_tabs(h, res.tabs, prompt, report)
@@ -660,11 +1081,14 @@ def tab(
     focus: bool = True,
     timeout_ms: int | None = None,
     prompt: str | None = None,
+    issue: int | None = None,
+    pr: int | None = None,
     report: Report = _quiet,
 ) -> list[TabResult]:
     """Open agent tab(s) in ws (default: the workspace this runs in).
     `prompt` goes to each tab added, once its agent is ready (DEC-34); a tab
-    only focused gets nothing."""
+    only focused gets nothing. Run by an orchestrator, each tab added is
+    recorded in its crew, with `issue` and `pr` (DEC-40)."""
     prompt = check_prompt(prompt)
     ws = ws or self_workspace()
     if not ws:
@@ -701,6 +1125,7 @@ def tab(
                 snap=snap,
             )
         )
+        _record_tab(h, report, out[-1], issue, pr)  # before its prompt: it may report at once
         snap = h.snapshot()
     if prompt is not None:
         prompt_tabs(h, out, prompt, report)

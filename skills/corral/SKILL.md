@@ -131,10 +131,82 @@ When the prompt is the orchestrator command in the agent's own form
 for codex), the new tab's `label` is `orchestrator_tab` and its agent is named
 like `claude-orch-opus-high`. Start one only when the user asks.
 
-`corral name-orchestrator --json` gives the tab it runs in that name. It takes
+`corral name-orchestrator --json` makes the session it runs in an orchestrator,
+the head of a *crew*, and gives its tab that name. It takes
 no target; the orchestrator skill runs it, you don't need to. The result is
 `{action, label, tab, error}`, `action` `renamed`, `off` (`orchestrator_tab`
 is empty) or `failed` (exit `1`); outside a herdr pane it exits `2`.
+
+## An orchestrator's crew
+
+corral records every agent an orchestrator opens with `corral tab` or `corral
+up` as a worker of its crew, in any project, prompted or not, and each
+workspace it creates. A tab only focused, a failed start and a dry run record
+nothing, and neither does any other session. `--issue N` and `--pr N` on both
+commands say what each agent opened works on:
+
+```sh
+corral tab opus/high --new -w w5 --issue 149 --prompt "Fix issue 149" --json
+```
+
+When a record can't be written, stderr says so and the agent opens all the
+same, with the same result and exit code.
+
+```sh
+corral crew --json                                    # every crew, from anywhere
+corral crew goal "Release 0.18" --json                # the run's goal
+corral crew add w5:p3 --json                          # an agent opened before it headed a crew
+corral crew report w5:p3 --issue 149 --pr 168 --json  # what a worker is on
+corral crew report w5:p3 --needs-you "Shall I push?" --json   # a question for the user
+corral crew report --pr 168 --json                    # a worker, on itself
+corral crew finish w5:p3 --json                       # its result is recorded; close its tab
+corral crew end --json                                # the run is over
+```
+
+Bare `crew` gives `{crews, error}`, each crew `{id, mine, goal, ended,
+orchestrator, workspaces, workers}`. `mine` marks the crew of the session you
+run it in. `orchestrator` is `{pane, agent, label, workspace, workspace_label,
+project, status}`, or null once its pane is gone. A worker has the same keys and
+`{issue, pr, question, finished, open, added, heads}`: `issue` and `pr` are
+numbers or null, `question` is what it left for the user, `finished` says its
+result is recorded, and `open` is false for a finished one whose tab has closed.
+`added` marks one put in with `add`, and `heads` is the id of the crew a worker
+heads itself. `status` is as in `ls`, or `closed`. `workspaces` lists the ones
+the orchestrator created, as `{id, label}`. After a herdr restart corral can't
+tell one from a project the user reopened under the same name, so this list
+alone is no reason to close a workspace.
+
+The other commands change only the crew of the session that runs them, by its
+pane, so run them from the orchestrator's own session. The one exception is
+`report`: any worker may run it on itself, with no pane id, and it goes to the
+crew of whoever opened it. A pane that isn't in the crew is refused, nothing
+changes and the exit code is `1`; outside a herdr pane they exit `2`. Their
+result is `{action, pane, closed, note, left, error}`: `action` is `set`,
+`added`, `reported`, `finished`, `ended`, `refused` or `failed`, and `left`
+lists the panes still open at `end`.
+
+- `add` takes the pane id of a running agent that is in no crew. Use it only
+  for one this session opened itself. corral never closes it.
+- `report` changes only the values given, and an empty one clears it. Numbers
+  are `149` or `#149`.
+- A question clears by itself once its worker starts working again. One a
+  worker reports on itself stays through the end of that turn. If it was
+  settled some other way, clear it with `--needs-you ""`.
+- `finish` says you have a worker's result, and closes its tab (its own pane,
+  as `stop` does) unless the config's `[crew] finished` is `"keep"`; `--keep`
+  and `--close` override that. `closed` says whether the tab is closed. It is
+  refused while the worker is `working`, `blocked` or waiting on the user (a
+  `question`), or heads a crew with unfinished workers. One put in with `add` is
+  recorded and stays open, and `note` says so. So does one corral can't
+  recognise after a herdr restart: only the agent's session tells it from a tab
+  the user opened since, and herdr knows that only with its integration for that
+  agent. When the close fails, `action` is still `finished`, `error` says why
+  and the exit code is `1`. Running it again tries again. With `closed` true, an
+  `error` means only that the records weren't updated after the close. A worker
+  left open and given more work is unfinished again.
+- After `end`, workers whose tabs are open stay listed until they close.
+  Opening another agent before then resumes the run. After that, or for a new
+  goal, `corral name-orchestrator` starts the next one.
 
 ## Stopping agents, closing workspaces
 
@@ -249,7 +321,8 @@ one that reads as `<Model>•<effort>` exits 2. `favorite_commands` (top-level
 too) lists the first prompts the TUI offers for a new agent (`a` and `c`
 there), in order, `["/corral:orchestrator"]` without the setting and `[]` for
 none; each is one line of text, and anything else exits 2. The CLI doesn't use
-it: pass `--prompt`. People can also change every setting
+it: pass `--prompt`. `[crew] finished` (`"close"`, or `"keep"`) says whether
+`corral crew finish` closes the worker's tab. People can also change every setting
 from the TUI's settings screen (press `,`), so point a user there rather than
 hand-editing the file for them unless they ask.
 

@@ -4,7 +4,8 @@
     corral --fresh [-y] [-n]    start over with one Control Center workspace
     corral up [DIR] ...         build / focus a project workspace
     corral tab SPEC... ...      open agent tab(s)
-    corral name-orchestrator    give this session's own tab the orchestrator name
+    corral name-orchestrator    make this session an orchestrator, and name its tab
+    corral crew [goal|add|report|finish|end]  an orchestrator's crew: show or update it
     corral stop TARGET... ...   stop agents
     corral close WS... ...      close whole workspaces
     corral reveal [TARGET]      open a folder in the file manager
@@ -38,6 +39,7 @@ from typing import Any
 
 from corral import __version__, config, harnesses, labels, ops, plugin, projects, tools
 from corral.config import Config, ConfigError
+from corral.crew import CrewError
 from corral.herdr import Herdr, HerdrError
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_HERDR = 0, 1, 2, 3
@@ -90,6 +92,9 @@ def cmd_up(ctx: Ctx) -> int:
     if a.prompt is not None and a.no_agent:
         raise ConfigError("--prompt needs an agent tab to prompt; drop --no-agent")
     ops.check_prompt(a.prompt)  # a usage error even with herdr down
+    if a.no_agent and (a.issue or a.pr):
+        raise ConfigError("--issue and --pr need an agent tab; drop --no-agent")
+    issue, pr = ops.parse_number(a.issue, "--issue"), ops.parse_number(a.pr, "--pr")
     ctx.need_herdr()
     res = ops.up(
         ctx.herdr,
@@ -103,6 +108,8 @@ def cmd_up(ctx: Ctx) -> int:
         focus=not a.no_focus,
         timeout_ms=a.timeout,
         prompt=a.prompt,
+        issue=issue,
+        pr=pr,
         report=ctx.report,
     )
     ctx.emit(res)
@@ -112,6 +119,7 @@ def cmd_up(ctx: Ctx) -> int:
 def cmd_tab(ctx: Ctx) -> int:
     a = ctx.args
     ops.check_prompt(a.prompt)
+    issue, pr = ops.parse_number(a.issue, "--issue"), ops.parse_number(a.pr, "--pr")
     ctx.need_herdr()
     res = ops.tab(
         ctx.herdr,
@@ -123,6 +131,8 @@ def cmd_tab(ctx: Ctx) -> int:
         focus=not a.no_focus,
         timeout_ms=a.timeout,
         prompt=a.prompt,
+        issue=issue,
+        pr=pr,
         report=ctx.report,
     )
     ctx.emit(res)
@@ -135,6 +145,69 @@ def cmd_name_orchestrator(ctx: Ctx) -> int:
     res = ops.name_orchestrator(ctx.herdr, ctx.cfg, report=ctx.report)
     ctx.emit(res)
     return EXIT_FAILED if res.action == "failed" else EXIT_OK
+
+
+def _crew_lines(c: ops.CrewView) -> list[str]:
+    if o := c.orchestrator:
+        head = f"{o.label or o.pane} · {o.workspace_label} ({o.pane}, {o.status})"
+    else:
+        head = "no orchestrator"
+    lines = [head + (" · ended" if c.ended else "") + (" · yours" if c.mine else "")]
+    if c.goal:
+        lines.append(f"  {c.goal}")
+    for w in c.workers:
+        refs = [f"#{w.issue}" if w.issue else "", f"PR #{w.pr}" if w.pr else ""]
+        state = "finished" + ("" if w.open else ", closed") if w.finished else w.status
+        parts = [w.label or w.agent, w.workspace_label, *refs, state]
+        lines.append(f"  └ {' · '.join(p for p in parts if p)} ({w.pane})")
+        if w.question:
+            lines.append(f"      needs you: {w.question}")
+    return lines
+
+
+def cmd_crew(ctx: Ctx) -> int:
+    ctx.need_herdr()
+    try:
+        found, error = ops.crews(ctx.herdr, ctx.cfg), ""
+    except CrewError as e:
+        found, error = [], str(e)
+        ctx.report(f"FAILED — {e}", error=True)
+    ctx.emit({"crews": found, "error": error})
+    if not ctx.json:
+        for c in found:
+            print("\n".join(_crew_lines(c)))
+        if not found and not error:
+            print("no crews")
+    return EXIT_FAILED if error else EXIT_OK
+
+
+def _crew_change(ctx: Ctx, change: Callable[..., ops.CrewResult], *args, **kw) -> int:
+    ops.need_pane()  # a usage error even with herdr down
+    ctx.need_herdr()
+    res = change(ctx.herdr, *args, **kw, report=ctx.report)
+    ctx.emit(res)
+    return EXIT_OK if res.ok else EXIT_FAILED
+
+
+def cmd_crew_goal(ctx: Ctx) -> int:
+    return _crew_change(ctx, ops.crew_goal, ctx.args.text)
+
+
+def cmd_crew_add(ctx: Ctx) -> int:
+    return _crew_change(ctx, ops.crew_add, ctx.args.pane)
+
+
+def cmd_crew_report(ctx: Ctx) -> int:
+    a = ctx.args
+    return _crew_change(ctx, ops.crew_report, a.pane, issue=a.issue, pr=a.pr, needs_you=a.needs_you)
+
+
+def cmd_crew_finish(ctx: Ctx) -> int:
+    return _crew_change(ctx, ops.crew_finish, ctx.cfg, ctx.args.pane, close=ctx.args.close)
+
+
+def cmd_crew_end(ctx: Ctx) -> int:
+    return _crew_change(ctx, ops.crew_end)
 
 
 def cmd_stop(ctx: Ctx) -> int:
@@ -491,6 +564,7 @@ def cmd_config(ctx: Ctx) -> int:
             "hide_models": sorted(cfg.hide_models),
             "favorites": list(cfg.favorites),
             "plugin": {"install": cfg.plugin_install},
+            "crew": {"finished": cfg.crew_finished},
         }
         print(json.dumps(shown, indent=2, ensure_ascii=False))
     return EXIT_OK
@@ -656,6 +730,11 @@ def cmd_fresh(ctx: Ctx) -> int:
 # --- parser -----------------------------------------------------------------
 
 
+def _number_options(p: argparse.ArgumentParser, help_: str) -> None:
+    p.add_argument("--issue", metavar="N", help=f"the issue {help_}")
+    p.add_argument("--pr", metavar="N", help=f"the pull request {help_}")
+
+
 def _common_options(*, top: bool) -> argparse.ArgumentParser:
     """--root/--config/--json, accepted before or after the subcommand.
 
@@ -739,6 +818,7 @@ def build_parser() -> argparse.ArgumentParser:
         "trust prompt or not ready in time is not prompted, exit 1); text starting "
         "with '-' goes as --prompt=TEXT",
     )
+    _number_options(up, "each agent opened works on, for this orchestrator's crew (corral crew)")
     up.set_defaults(func=cmd_up)
 
     tab = sub.add_parser(
@@ -764,18 +844,83 @@ def build_parser() -> argparse.ArgumentParser:
         "trust prompt or not ready in time is not prompted, exit 1); text starting "
         "with '-' goes as --prompt=TEXT",
     )
+    _number_options(tab, "each agent opened works on, for this orchestrator's crew (corral crew)")
     tab.set_defaults(func=cmd_tab)
 
     no = sub.add_parser(
         "name-orchestrator",
         parents=[common],
-        help="give this session's own tab the orchestrator name",
+        help="make this session an orchestrator, and name its tab",
         description="Rename the herdr tab this command runs in to the config's "
-        "`orchestrator_tab`; the orchestrator skill runs it when it starts. It takes no "
-        "target and never renames another tab. When `orchestrator_tab` is empty it "
-        "changes nothing.",
+        "`orchestrator_tab`, and make its session the head of a crew: corral then "
+        "records the agents it opens. The orchestrator skill runs it when it starts. "
+        "It takes no target and never renames another tab. When `orchestrator_tab` is "
+        "empty the tab keeps its name.",
     )
     no.set_defaults(func=cmd_name_orchestrator)
+
+    cw = sub.add_parser(
+        "crew",
+        parents=[common],
+        help="an orchestrator's crew: show it, or update it from inside",
+        description="An orchestrator and the agents it opened with `up` and `tab` are a "
+        "crew. Bare, `corral crew` lists this herdr session's crews: each run's goal, and "
+        "each worker's issue, pull request, open question, and whether its result is "
+        "recorded. The subcommands run in the orchestrator's own pane and change only its "
+        "crew; a worker may `report` on itself.",
+    )
+    cw.set_defaults(func=cmd_crew)
+    cw_sub = cw.add_subparsers(dest="crew_command", metavar="COMMAND")
+    cg = cw_sub.add_parser("goal", parents=[common], help="set the run's goal")
+    cg.add_argument("text", help="the goal, on one line; '' clears it")
+    cg.set_defaults(func=cmd_crew_goal)
+    ca = cw_sub.add_parser(
+        "add",
+        parents=[common],
+        help="add an agent opened before this session headed a crew",
+        description="Record an agent this session opened before it headed a crew. corral "
+        "didn't see it opened, so it never closes its tab.",
+    )
+    ca.add_argument("pane", help="the agent's pane id; it must be in no crew")
+    ca.set_defaults(func=cmd_crew_add)
+    cr = cw_sub.add_parser(
+        "report",
+        parents=[common],
+        help="say what a worker is on, or that it needs the user",
+        description="Record a worker's issue, pull request or question for the user. '' "
+        "clears a value. A question also clears once its worker works again.",
+    )
+    cr.add_argument("pane", nargs="?", help="the worker's pane id (default: this pane)")
+    _number_options(cr, "it works on")
+    cr.add_argument("--needs-you", metavar="TEXT", help="the question the user has to answer")
+    cr.set_defaults(func=cmd_crew_report)
+    cf = cw_sub.add_parser(
+        "finish",
+        parents=[common],
+        help="record a worker's result, and close its tab",
+        description="Say a worker's result is recorded, and close its tab unless the "
+        'config\'s [crew] finished is "keep". Refused while the worker is working, blocked, '
+        "waiting on the user, or heading a crew with unfinished workers. An agent put in "
+        "the crew with `add` is never closed, nor one corral can't recognise after a herdr "
+        "restart.",
+    )
+    cf.add_argument("pane", help="the worker's pane id")
+    tab_stays = cf.add_mutually_exclusive_group()
+    tab_stays.add_argument(
+        "--keep", dest="close", action="store_false", default=None, help="leave its tab open"
+    )
+    tab_stays.add_argument(
+        "--close", dest="close", action="store_true", default=None, help="close its tab"
+    )
+    cf.set_defaults(func=cmd_crew_finish)
+    ce = cw_sub.add_parser(
+        "end",
+        parents=[common],
+        help="say the run is over",
+        description="Say the run is over. Workers whose tabs are still open stay listed "
+        "until they close; opening another agent resumes the run.",
+    )
+    ce.set_defaults(func=cmd_crew_end)
 
     st = sub.add_parser(
         "stop",

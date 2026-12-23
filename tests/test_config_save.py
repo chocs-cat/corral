@@ -874,3 +874,28 @@ def test_favorite_commands_are_written_once_changed(tmp_path, text, new):
         assert config.to_data(config.load_file(f)) == config.to_data(c)
     lines = f.read_text().splitlines()
     assert [ln for ln in lines if not ln.startswith("favorite_commands")] == text.splitlines()
+
+
+@pytest.mark.parametrize(
+    "crew",
+    [
+        "",
+        '[crew]\nfinished = "close"  # mine\n',
+        'crew = { finished = "close" }\n',
+        'crew.finished = "close"\nscan_depth = 4\n',
+    ],
+    ids=["absent", "table", "inline", "dotted"],
+)
+def test_the_crew_setting_is_written_once_changed(tmp_path, crew):
+    f = tmp_path / "c.toml"
+    text = '# mine\nroot = "~/Code"\n' + crew
+    f.write_text(text)
+    c = config.load_file(f)
+    config.save(c, f)
+    assert f.read_text() == text  # the default isn't added
+    for value in ("keep", "close"):
+        c.crew_finished = value
+        config.save(c, f)
+        assert config.to_data(config.load_file(f)) == config.to_data(c)
+    if crew:
+        assert f.read_text() == text

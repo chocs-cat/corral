@@ -131,6 +131,40 @@ def test_own_tab_asks_herdr_for_the_calling_pane(stub):
     assert stub.calls() == [["pane", "current", "--current"]]
 
 
+def test_panes_and_agents_carry_what_the_crew_records_follow(stub):
+    pane = {"pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "terminal_id": "term_a"}
+    session = {"source": "herdr:claude", "agent": "claude", "kind": "id", "value": "abc"}
+    done = {**pane, "agent": "claude", "agent_status": "done", "completion_seq": 41}
+    working = {**pane, "agent": "claude", "agent_status": "working", "completion_seq": None}
+    stub(
+        {"stdout": ok({"panes": [{**pane, "agent_session": session}, pane]})},
+        {"stdout": ok({"agents": [done, working]})},
+        {"stdout": ok({"pane": pane})},
+    )
+    h = Herdr()
+    assert [(p.terminal_id, p.session) for p in h.panes()] == [
+        ("term_a", "claude:abc"),
+        ("term_a", ""),
+    ]
+    assert [a.completion_seq for a in h.agents()] == [41, None]
+    assert h.own_pane().id == "w1:p2"
+    assert stub.calls()[-1] == ["pane", "current", "--current"]
+
+
+def test_the_socket_tells_herdr_sessions_apart(stub, monkeypatch):
+    stub({"stdout": json.dumps({"server": {"running": True, "socket": "/run/a.sock"}})})
+    h = Herdr()
+    assert h.available()
+    assert h.socket() == "/run/a.sock"
+    assert len(stub.calls()) == 1  # not asked twice
+    stub({"stdout": json.dumps({"server": {"running": True}})})  # a herdr that doesn't say
+    monkeypatch.setenv("HERDR_SOCKET_PATH", "/run/b.sock")
+    assert Herdr().socket() == "/run/b.sock"
+    stub({"exit": 1})
+    with pytest.raises(HerdrError):
+        Herdr().socket()
+
+
 def test_agent_get_not_found_is_none(stub):
     stub({"exit": 1, "stderr": err("agent_not_found", "agent target nope not found")})
     assert Herdr().agent_get("nope") is None
