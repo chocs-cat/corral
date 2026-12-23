@@ -134,7 +134,7 @@ def test_corral_upgrade_keeps_what_it_finds_even_when_off(term, uv, looks, tmp_p
 def test_a_failed_look_keeps_what_was_found(uv, use):
     notice.keep(uv.detect(), NEW)
     use(uv, None)
-    notice.main()
+    notice.look()
     assert notice.news(uv.detect()) == NEW
 
 

@@ -141,8 +141,13 @@ def start_look() -> subprocess.Popen[bytes] | None:
 
 
 def main() -> None:
-    """The process `start_look` starts, for the install it runs from."""
+    """The process `start_look` starts: the alarm ends it, whatever hangs."""
     signal.alarm(GIVE_UP_S)
+    look()
+
+
+def look() -> None:
+    """Look for a newer release, for the install this runs from, and keep it."""
     install = selfupgrade.detect()
     if install.via is None:
         return
