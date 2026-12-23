@@ -34,6 +34,15 @@ The roadmap is the issue list on `chocs-cat/corral`. Keep it current:
 - Comment on an issue when you learn something that matters to whoever
   picks it up next.
 
+## Commands
+
+- `uv sync`: set up a fresh checkout.
+- `make check`: every local check (ruff, ty, the tests). Run it before every
+  push. CI runs its two halves, `make lint` and `make test`, plus a packaging
+  check of its own.
+- `uv run pytest tests/test_x.py`: only the tests a change touches, while you
+  work.
+
 ## Workflow
 
 - **One branch and pull request per change.** Don't commit to `master`;
@@ -43,10 +52,9 @@ The roadmap is the issue list on `chocs-cat/corral`. Keep it current:
   `chore:`, with a scope where useful (`fix(tui): …`). The type decides the
   version bump and the changelog entry, so choose it for the user-visible
   effect.
-- Before pushing: `uv run pytest`, `uv run ruff check .`,
-  `uv run ruff format --check .`, `uv run ty check`. CI runs the same on
-  Linux with Python 3.11 and 3.15, plus a packaging check; macOS is checked
-  by running them locally before each push. The matrix is set in
+- Before pushing: `make check`. CI runs the same checks on Linux, the tests
+  with Python 3.11 and 3.15, plus a packaging check; macOS is checked by
+  running `make check` locally before each push. The matrix is set in
   `[repokit.ci]` in `.agents/repokit.toml`: change it there first, and keep
   it small. `master` only merges once **CI passed** is green; don't bypass
   it (no `gh pr merge --admin`).
@@ -206,10 +214,7 @@ the code site and in the doc that carries the rule.
   squash-merge here.
 - **Release branch:** same as the integration branch.
 - **Gate:** the command AGENTS.md's *Commands* section gives for running
-  every check, until it has one: `uv run pytest && uv run ruff check . &&
-  uv run ruff format --check . && uv run ty check`, which runs the tests,
-  the linter, the format check and the type checker (a single check command
-  is #37). It passes before every unit commit and push.
+  every check. It passes before every unit commit and push.
 - **Gate budget:** 3 minutes. A change that pushes the gate past it makes its
   tests cheaper first.
 - **Risky changes:** stored data, job handling, anything that could interrupt

@@ -707,9 +707,7 @@ skill.
 
 ```sh
 uv sync
-uv run pytest
-uv run ruff check . && uv run ruff format --check .
-uv run ty check
+make check   # lint, types and tests
 ```
 
 Tests run against an in-memory fake herdr (`tests/fake_herdr.py`); nothing
