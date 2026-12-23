@@ -51,7 +51,8 @@ The roadmap is the issue list on `chocs-cat/corral`. Keep it current:
   it small. `master` only merges once **CI passed** is green; don't bypass
   it (no `gh pr merge --admin`).
 - Keep README.md, CONTRIBUTING.md, `skills/corral/SKILL.md` and the TUI's
-  help text in step with any behaviour change, in the same PR.
+  help text in step with any behaviour change, in the same PR. To write, check
+  or update README.md, use repokit's readme skill (`repokit:readme`).
 - Put behaviour in `ops.py`; the CLI and the TUI both call it.
 
 ## Releases

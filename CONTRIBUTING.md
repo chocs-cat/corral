@@ -61,16 +61,17 @@ look there before starting something, and open one for anything you won't
 finish now. Settled design questions are in [docs/decisions.md](docs/decisions.md).
 Coding agents also follow [AGENTS.md](AGENTS.md).
 
-Work on a branch and open a pull request; `master` only takes merges, and
-only once the **CI passed** check is green. That check needs lint (ruff and
-ty), the tests on Linux with Python 3.11 and 3.15 (the oldest and newest
-supported), and a packaging check that installs the built wheel and sdist and runs `corral`; a PR that
-only changes paths nothing there reads (`docs/`, agent instructions, this
-file; `SKIP` in `ci.yml` lists them) skips them, and the check passes. After the
-merge, CI on `master` skips them too when they all passed in the PR's own run on
-exactly the same files (`scripts/already_passed.py`, DEC-39); a merged docs-only
-PR gets the full run there. Re-running that workflow by hand runs everything. PR titles
-must be Conventional Commits. Dependabot opens grouped update PRs weekly
+Work on a branch and open a pull request; `master` only takes merges, and only
+once the **CI passed** check is green. That check needs lint (ruff and ty), the
+tests on Linux with Python 3.11 and 3.15 (the oldest and newest supported), and
+a packaging check that installs the built wheel and sdist and runs `corral`; a
+PR that only changes paths no check can fail on (`docs/`, agent instructions,
+this file, but not README.md, whose config example a test loads; `SKIP` in
+`ci.yml` lists them) skips them, and the check passes. After the merge, CI on
+`master` skips them too for the same paths, or when they all passed in the PR's
+own run on exactly the same files (`scripts/already_passed.py`, DEC-39).
+Re-running that workflow by hand runs them unless only those paths changed. PR
+titles must be Conventional Commits. Dependabot opens grouped update PRs weekly
 (`ci(deps)`, `build(deps)`), which don't trigger a release on their own.
 
 ## Commits
