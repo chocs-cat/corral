@@ -78,8 +78,9 @@ the pin to you. It can't upgrade a checkout, an install from git, a file or a
 URL, or one made some other way, such as `uv pip install`, and says so.
 
 corral also looks for a newer release by itself, once a day and in the
-background, where it can upgrade your install. After a command at a terminal it
-then says so in one line, at most once a day; it never upgrades unasked. A
+background, where it can upgrade your install. When one is out, the TUI says so
+once and keeps `↑` and the new version in its header, and a command at a terminal
+ends with one line about it, at most once a day. corral never upgrades unasked. A
 `--json` run, or one with its input, output or errors redirected, neither looks
 nor says anything. To turn this off, set `check = false` under `[upgrade]` in
 the config file, or use the settings screen (Advanced); `corral upgrade` still

@@ -33,7 +33,17 @@ from textual.widgets import (
     Static,
 )
 
-from corral import __version__, config, labels, ops, plugin, projects, tools
+from corral import (
+    __version__,
+    config,
+    labels,
+    notice,
+    ops,
+    plugin,
+    projects,
+    selfupgrade,
+    tools,
+)
 from corral.config import CONTROL_CENTER, Config, ConfigError
 from corral.crew import CrewError
 from corral.herdr import Herdr, HerdrError, Workspace
@@ -73,6 +83,8 @@ STATUS_STYLE = {
     "exited": "dim red",
 }
 RESCAN_SECONDS = 30.0
+RELEASE_SECONDS = 5.0  # between reads of what is known of corral's releases
+MARK = " ↑ "  # before a newer release, in the header
 BRANCH_WIDTH = 18
 
 
@@ -193,7 +205,8 @@ class CorralApp(App):
             "U",
             "upgrades",
             "Upgrades",
-            tooltip="Claude Code's and Codex's versions, and upgrading them",
+            tooltip="Claude Code's and Codex's versions, and upgrading them; "
+            "↑ in the header names a newer corral",
         ),
         Binding("question_mark", "keys", "Keys", tooltip="Show this list"),
         Binding("comma", "settings", "Settings", tooltip="Change corral's settings"),
@@ -235,13 +248,21 @@ class CorralApp(App):
         # looking, waiting (to ask, behind another screen), asking, done.
         self.plugin_look_state = ""
         self.herdr_look_state = ""  # the same for the connection to herdr (DEC-42)
+        # A newer corral (DEC-43): this install, once mounted, the release the
+        # header shows, those a notification named, and the look under way.
+        self.install: selfupgrade.Install | None = None
+        self.release: str | None = None
+        self.announced: set[str] = set()
+        self.release_look: subprocess.Popen[bytes] | None = None
 
     # layout
 
     def format_title(self, title: str, sub_title: str) -> Content:
+        name, mark, newer = title.partition(MARK)
+        shown = Content.assemble(name, mark[:1], (mark[1:] + newer, "bold $warning"))
         if not sub_title:
-            return Content(title)
-        return Content.assemble(title, (f" {labels.BULLET} ", "dim"), (sub_title, "dim"))
+            return shown
+        return Content.assemble(shown, (f" {labels.BULLET} ", "dim"), (sub_title, "dim"))
 
     def compose(self) -> ComposeResult:
         yield FixedHeader()
@@ -278,6 +299,9 @@ class CorralApp(App):
             self.notify("No settings file yet -- press , to set corral up", timeout=10)
         if self.look:
             self.look_around()
+            self.install = selfupgrade.detect()
+            self.look_for_release()
+            self.set_interval(RELEASE_SECONDS, self.look_for_release)
         if self.cfg.utility.enabled and (gone := tools.missing(self.cfg)):
             names = " and ".join(f"{t.name} ({t.summary})" for t in gone)
             verb = "isn't" if len(gone) == 1 else "aren't"
@@ -341,8 +365,10 @@ class CorralApp(App):
             out.append("move_favorite")
         if p and self.shown_children(p.rel) and not self.filter_text:
             out.append("toggle_fold")
-        if p and self.cfg.favorite_commands:  # last: it takes no other key's room
+        if p and self.cfg.favorite_commands:  # late: it takes no other key's room
             out.append("add_command")
+        if self.release:
+            out.append("upgrades")
         return out
 
     def filter_keys(self) -> list[Binding]:
@@ -527,6 +553,37 @@ class CorralApp(App):
                 markup=False,
             )
 
+    # corral's own releases (DEC-43)
+
+    def look_for_release(self) -> None:
+        """Start the day's look when it is due, and show what is known: from an
+        earlier look, this one once it is done, or another corral's. The look is
+        a process of its own, so neither the list nor quitting waits for it."""
+        if self.install is None:
+            return
+        if self.release_look is not None and self.release_look.poll() is not None:
+            self.release_look = None  # it ended
+        if self.cfg.upgrade_check and self.release_look is None:
+            self.release_look = notice.look_if_due(self.install)
+        self.show_release()
+
+    def show_release(self) -> None:
+        """Mark a newer release in the header while there is one, and name it in a
+        notification the first time."""
+        on = self.install is not None and self.cfg.upgrade_check
+        found = notice.news(self.install) if on and self.install else None
+        if found != self.release:
+            self.release = found
+            self.title = f"corral {__version__}" + (f"{MARK}{found}: press U" if found else "")
+            self.refresh_bindings()
+        if found and found not in self.announced:
+            self.announced.add(found)
+            self.notify(
+                f"corral {found} is out (this is {__version__}) -- press U to upgrade",
+                timeout=10,
+                markup=False,
+            )
+
     # messages and questions: a message shown over a question could hide what
     # it asks, so messages wait until it is answered; none is dropped
 
@@ -600,6 +657,7 @@ class CorralApp(App):
         self.render_table()
         self.action_rescan()
         self.sync_herdr()
+        self.show_release()
         self.notify(f"Saved to {config.tilde(self.config_path)}", markup=False)
 
     @work(group="herdr")
