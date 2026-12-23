@@ -223,7 +223,8 @@ the code site and in the doc that carries the rule.
   or lose work in progress, security, and release machinery, plus stopping
   agents and closing workspaces (`stop`, `close`, `--fresh`), saving the
   config file (`config.save`), writing herdr's config, and installing or
-  upgrading software (`corral tools install`, `corral harnesses upgrade`).
+  upgrading software (`corral tools install`, `corral harnesses upgrade`,
+  `corral upgrade`).
   A `relay:quick` that touches one goes to `relay:review` instead of merging
   itself.
 - **Authority:** `README.md` (what corral does), then
