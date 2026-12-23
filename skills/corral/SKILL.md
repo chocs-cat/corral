@@ -129,7 +129,9 @@ reads it as an option and exits `2`.
 When the prompt is the orchestrator command in the agent's own form
 (`" /corral:orchestrator <goal>"` for claude, `'$corral:orchestrator <goal>'`
 for codex), the new tab's `label` is `orchestrator_tab` and its agent is named
-like `claude-orch-opus-high`. Start one only when the user asks.
+like `claude-orch-opus-high`. Start one only when the user asks. The words
+`unattended`, and `keep` or `close` (what happens to its finished agents' tabs),
+go before the goal, and only if the user said them.
 
 `corral name-orchestrator --json` makes the session it runs in an orchestrator,
 the head of a *crew*, and gives its tab that name. It takes

@@ -1,7 +1,7 @@
 ---
 name: orchestrator
-description: Turn this session into an orchestrator of corral agent sessions — spawn agents in herdr workspaces (any project, any model and effort) with a task each, watch their status, read what they produced, decide what comes next, and stop or close only what this session created. Attended by default; `unattended` runs without stopping to ask. Invoked by the user only.
-argument-hint: "[unattended] <goal>"
+description: Turn this session into an orchestrator of corral agent sessions — spawn agents in herdr workspaces (any project, any model and effort) with a task each, watch their status, read what they produced, decide what comes next, and stop or close only what this session created. Attended by default; `unattended` runs without stopping to ask, and `keep` or `close` says what happens to finished agents' tabs. Invoked by the user only.
+argument-hint: "[unattended] [keep|close] <goal>"
 disable-model-invocation: true
 ---
 
@@ -25,8 +25,9 @@ from here on as yours. If it fails, say so in one line and carry on; never
 rename a tab any other way. If it exits `2`, this session isn't in a herdr
 pane and heads no crew: skip every `corral crew` command below.
 
-Then settle the mode (below), ask the user for the goal if they haven't given
-one, and record it (*Keep corral's record*). Then plan which agents you need:
+Then settle the mode and what happens to finished agents' tabs (both below),
+ask the user for the goal if they haven't given one, and record it (*Keep
+corral's record*). Then plan which agents you need:
 which project each works in, which model and effort, and the task each one
 gets.
 
@@ -43,7 +44,7 @@ when you start and when it changes.
 | Something you need to know | ask when it comes up | ask before you start; after that, make a reasonable choice and log it |
 | An agent waiting on a question or approval, in a dialog or in its text | report the question to corral, and ask the user before answering | answer what the goal clearly covers and log it; report the rest to corral and leave it for the user |
 | The workspace-trust prompt | report it; the user answers it | accept it only for a project folder the user named; report and leave any other |
-| An agent whose work is done | stop it when the user doesn't need its tab | stop it once you have recorded its result, unless it waits on the user |
+| An agent whose work is done, and that waits on nobody | finish it once you have recorded its result (*Finishing an agent*) | the same |
 | A workspace you created | close it when the user agrees | leave it open |
 
 *The one rule* below holds in both modes.
@@ -95,6 +96,18 @@ others, and finish when only work that waits on the user is left.
 gave and trust prompt you accepted: which agent, what it asked, what you
 answered and why.
 
+## Finished agents' tabs: keep or close
+
+A finished agent's tab closes or stays as the user's corral setting says
+(closed, unless they changed it), in both modes. The user can override that
+for this run with the word `keep` or `close` before the goal, before or after
+`unattended`. The word counts only when what follows it is a goal without it,
+or nothing: `keep fix the login bug` keeps the tabs, but `close stale issues`
+is all goal. They can also say it during the run, for every agent or for one.
+
+Only the user decides this, as with the mode, and you never ask. When you
+start, say which of these words you took from their message, if any.
+
 ## The one rule: only what you created
 
 The user's own sessions, possibly including yours, run in the same herdr
@@ -102,12 +115,15 @@ server. You may stop or close **only** the workspaces, tabs and agents that
 your own corral commands created in this session, addressed by the ids those
 commands returned:
 
-- Never take a target from a listing (`corral ls`, `herdr agent list`).
-  A listing tells you status; it never tells you what to stop.
+- Never take a target from a listing (`corral ls`, `corral crew`, `herdr
+  agent list`). A listing tells you status; it never tells you what to stop.
 - Never `corral stop --all`, never `corral --fresh`, never `herdr` close
   commands on anything not in your record.
-- Before stopping or closing, run it with `--dry-run` and check it names
-  what you recorded. If it doesn't, stop and tell the user.
+- Before `corral stop` or `corral close`, run it with `--dry-run` and check
+  it names what you recorded. If it doesn't, leave it and tell the user.
+- `corral crew finish` needs no dry run: corral itself checks that the agent is
+  in your crew, and closes only a tab it saw you open. That is why it may also
+  take a pane id from your own crew in `corral crew --json`.
 - When in doubt, leave it open and say so.
 
 ## Keep a record
@@ -245,8 +261,8 @@ The command exits `1` and the tab has `prompted: false` with the reason in
   idle, send the task: `herdr agent prompt <pane> '…'`.
 - **Not ready in time** or **a herdr error**: check `herdr agent get <pane>`,
   then send the task with `herdr agent prompt <pane> '…'` once it is idle.
-- **Exited**: the agent is gone. Stop its tab (below) and spawn another if you
-  still need it.
+- **Exited**: the agent is gone. Finish it (*Finishing an agent*) and spawn
+  another if you still need it.
 
 ## Watching
 
@@ -280,19 +296,73 @@ unattended, this skill's rules replace that advice.
 
 ## Tearing down
 
-When an agent's work is done and the user doesn't need its tab (unattended:
-once you have recorded its result, and never while it waits on the user), stop
-it by the pane id you recorded, checking first that the dry run names the
-agent you recorded for that pane:
+### Finishing an agent
+
+Finishing usually closes the tab, and its output is gone with it. corral
+refuses while herdr shows the agent busy or a question is reported for it, but
+it can't see a question that is only in the agent's text. So, in this order:
+
+1. Read the end of its last turn (*Reading results*). If it asks something, it
+   isn't finished: answer it or leave it for the user, as your mode says.
+2. Write down its result, with anything you will need for your report, and
+   report its missing issue or pull request number.
+3. Decide on any follow-up. If there is one, send it instead of finishing.
+4. Finish it, by the pane id you recorded:
+
+```sh
+corral crew finish w7:p3 --json           # the user's setting decides about the tab
+corral crew finish w7:p3 --keep --json    # the user said keep
+corral crew finish w7:p3 --close --json   # the user said close
+```
+
+Pass `--keep` or `--close` only if the user said that word. `closed` in the
+result says whether the tab is gone, and `note` why corral left it open: then
+it stays open. A kept agent you give more work is unfinished again, so finish
+it again afterwards.
+
+If it is `refused`, `error` says why. Deal with that, and never `corral stop`
+the agent instead:
+
+- **working**: wait for it, then start again at step 1.
+- **blocked**, or **waiting on the user**: its question comes first. Leave the
+  agent open for as long as the user hasn't settled it. If they have, and the
+  question is still there, clear it (*Keep corral's record*).
+- **heads a crew with unfinished workers**: it is waiting for them. So do you.
+- **not in this session's crew**: its tab is gone already, or corral no longer
+  recognises it: leave it. Only if the spawning command said it couldn't record
+  that agent, run `corral crew add <pane>` and finish it: its tab then stays.
+
+If it `failed`, or the tab didn't close (`closed: false` with an `error`), try
+once more, then leave the tab open and mention it.
+
+### Giving up on an agent
+
+`corral stop` is only for an agent you give up on, without a result to record,
+and for a session that heads no crew (`corral crew` doesn't work outside a herdr
+pane), once you have the result. Never stop an agent that waits on the user,
+heads a crew with unfinished workers, or was refused by `finish`. If the user
+said `keep`, or their setting does and they didn't say `close`, don't stop it
+either: leave it open and list it. The setting is `crew.finished` in `corral
+config show --json`.
+
+Use the pane id you recorded, and check first that the dry run names the agent
+you recorded for that pane:
 
 ```sh
 corral stop w7:p3 -w w7 --dry-run --json   # its "agent" must be the one in your record
 corral stop w7:p3 -w w7 --json
 ```
 
+If herdr was restarted since you opened it, leave it open: ids and names can
+belong to another agent by then. `stop` needs a running agent: finish one that
+exited, or without a crew leave its tab open.
+
+### Closing a workspace
+
 A workspace your `up` **created** (not `focused`) can be closed once
-everything in it is done and the user agrees. Unattended, leave it open and
-list it in your report:
+everything in it is done, no agent in it waits on the user, and the user
+agrees; tell them if it still holds tabs that were kept. Unattended, leave it
+open and list it in your report:
 
 ```sh
 corral close w7 --dry-run --json   # "label" must be the one you recorded; "agents" only yours
@@ -300,8 +370,10 @@ corral close w7 --json
 ```
 
 If the dry run shows an agent you didn't create, or more tabs than you made,
-the user is using the workspace: don't close it; stop your own agents in it
+the user is using the workspace: don't close it; finish your own agents in it
 instead.
+
+### Ending the run
 
 When the run is over (the goal is reached, the user calls it off, or only work
 that waits on the user is left), tell corral, once, just before your final
@@ -315,7 +387,7 @@ Do it also with agents still waiting on the user: they stay listed with their
 question. If the run goes on after that, or a new goal follows, run
 `corral name-orchestrator --json` and set the goal again.
 
-Then report to the user: what each agent did, what you left open and
-why, and anything that needs them. After an unattended run, add your log, and
-put first every agent still waiting on the user, blocked or not, with its
-question.
+Then report to the user: what each agent did, which tabs and workspaces are
+still open and why, and anything that needs them. After an unattended run, add
+your log, and put first every agent still waiting on the user, blocked or not,
+with its question.

@@ -62,6 +62,11 @@ def test_the_skill_shows_the_whole_run():
         "corral crew report w7:p3 --needs-you",
         "corral crew report --pr",
         "corral crew --json",
+        "corral crew finish w7:p3 --json",
+        "corral crew finish w7:p3 --keep",
+        "corral crew finish w7:p3 --close",
+        "corral stop w7:p3 -w w7 --dry-run",
+        "corral close w7 --dry-run",
         "corral crew end",
     ):
         assert any(c.startswith(start) for c in shown()), start
