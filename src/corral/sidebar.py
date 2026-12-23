@@ -214,6 +214,50 @@ def view(sort: str) -> tuple[str, list[dict]]:
     return label, [crews, *({"field": f, "order": o} for f, o in rest)]
 
 
+# --- the layout, in herdr's config ---------------------------------------------------
+
+
+@dataclass
+class Part:
+    """A part of herdr's config that corral lays out. Each stands on its own:
+    a user may have customized one and not another (DEC-42)."""
+
+    name: str
+    toml: str
+
+
+# For herdr's default sidebar of 26 columns, which leave a line about 21. A
+# line whose values are all missing disappears, so an agent outside crews
+# takes two. herdr takes colors only as hex, so the red isn't the theme's.
+AGENTS = Part(
+    "agents",
+    f"""\
+[ui.sidebar.agents]
+row_gap = 1
+rows = [
+  [{{ token = "${ORPHAN}", dim = true }}],
+  [
+    "state_icon",
+    {{ token = "agent", rules = [
+      {{ starts_with = "{BRANCH} {FINISHED}", dim = true }},
+      {{ starts_with = "{FINISHED}", dim = true }},
+    ] }},
+    "machine",
+    "workspace",
+  ],
+  [{{ token = "${FOR}", dim = true }}],
+  ["${REFS}", {{ token = "${REFS_DONE}", dim = true }}],
+  ["terminal_title_stripped"],
+  [{{ token = "${ALERT}", fg = "#e5484d", bold = true }}],
+]
+""",
+)
+
+
+def layout() -> list[Part]:
+    return [AGENTS]
+
+
 # --- the plugin's files -----------------------------------------------------------
 
 MANIFEST = "herdr-plugin.toml"

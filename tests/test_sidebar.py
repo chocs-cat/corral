@@ -2,6 +2,8 @@
 nothing unless its herdr plugin is linked (DEC-42)."""
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -457,3 +459,58 @@ def test_a_workers_own_report_shows(herdr, cfg, root, boss, run, connected, monk
     sit_in(monkeypatch, herdr, pane)
     assert run("crew", "report", "--pr", "7") == 0
     assert shown(herdr, pane)["refs"] == "PR #7"
+
+
+# --- the layout --------------------------------------------------------------------
+
+
+def layout_tokens(node) -> set[str]:
+    if isinstance(node, dict):
+        return layout_tokens(node.get("token", ""))
+    if isinstance(node, list):
+        return set().union(*map(layout_tokens, node))
+    return {node.removeprefix("$")} if node.startswith("$") else set()
+
+
+@pytest.mark.usefixtures("connected")
+def test_the_printed_layout_shows_every_value_reported(
+    herdr, two_crews, run, sync, capsys, tmp_path, monkeypatch
+):
+    herdr.unavailable = True
+    capsys.readouterr()
+    assert run("herdr", "print", "--json") == 0
+    [part] = json.loads(capsys.readouterr().out)["parts"]
+    assert run("herdr", "print") == 0
+    printed = capsys.readouterr().out
+    assert (part["name"], part["toml"] in printed) == ("agents", True)
+    rows = tomllib.loads(printed)["ui"]["sidebar"]["agents"]["rows"]
+
+    herdr.unavailable = False
+    reported: set[str] = set()
+
+    def look():
+        sync()
+        reported.update(k for p in herdr.panes.values() for k in p["tokens"])
+
+    run("crew", "report", two_crews["a"], "--issue", "1", "--needs-you", "?")
+    look()
+    run("crew", "report", two_crews["a"], "--needs-you", "")
+    run("crew", "finish", two_crews["a"], "--keep")
+    herdr.close_pane(two_crews["boss"])
+    look()
+    settings = tmp_path / "c.toml"
+    settings.write_text("crew.group = false")
+    monkeypatch.setenv("CORRAL_CONFIG", str(settings))
+    look()
+    assert layout_tokens(rows) == reported - {sidebar.NAME, sidebar.ORDER}
+
+
+@pytest.mark.skipif(not shutil.which("herdr"), reason="herdr isn't installed")
+def test_herdr_accepts_the_printed_layout(run, capsys, tmp_path):
+    """`herdr config check` reads the file named, and no server."""
+    run("herdr", "print")
+    copy = tmp_path / "config.toml"
+    copy.write_text(capsys.readouterr().out)
+    env = {**os.environ, "HERDR_CONFIG_PATH": str(copy)}
+    r = subprocess.run(["herdr", "config", "check"], env=env, capture_output=True, text=True)
+    assert (r.returncode, "ok" in r.stdout) == (0, True), r.stdout + r.stderr

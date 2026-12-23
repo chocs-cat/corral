@@ -6,7 +6,8 @@
     corral tab SPEC... ...      open agent tab(s)
     corral name-orchestrator    make this session an orchestrator, and name its tab
     corral crew [goal|add|report|finish|end]  an orchestrator's crew: show or update it
-    corral herdr sync           show the crews in herdr's sidebar, once connected
+    corral herdr [print|sync]   crews in herdr's sidebar: the layout for herdr's
+                                config; report the crews to herdr again
     corral stop TARGET... ...   stop agents
     corral close WS... ...      close whole workspaces
     corral reveal [TARGET]      open a folder in the file manager
@@ -38,7 +39,7 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
 
-from corral import __version__, config, harnesses, labels, ops, plugin, projects, tools
+from corral import __version__, config, harnesses, labels, ops, plugin, projects, sidebar, tools
 from corral.config import Config, ConfigError
 from corral.crew import CrewError
 from corral.herdr import Herdr, HerdrError
@@ -210,6 +211,15 @@ def cmd_crew_finish(ctx: Ctx) -> int:
 
 def cmd_crew_end(ctx: Ctx) -> int:
     return _crew_change(ctx, ops.crew_end)
+
+
+def cmd_herdr_print(ctx: Ctx) -> int:
+    parts = sidebar.layout()
+    ctx.emit({"parts": parts})
+    if not ctx.json:
+        print("# corral's part of herdr's config: crews in the sidebar's agents list")
+        print("\n".join(p.toml for p in parts), end="")
+    return EXIT_OK
 
 
 def cmd_herdr_sync(ctx: Ctx) -> int:
@@ -631,7 +641,8 @@ def _plugin_look_wanted(ctx: Ctx) -> bool:
         and not ctx.json
         # `corral plugin [install]` do it themselves; the TUI looks at every start.
         # `corral herdr` reads too little of the config to know if it may ask.
-        and ctx.args.func not in (cmd_plugin, cmd_plugin_install, cmd_tui, cmd_herdr_sync)
+        and ctx.args.command != "herdr"
+        and ctx.args.func not in (cmd_plugin, cmd_plugin_install, cmd_tui)
         and ctx.cfg.plugin_install
         and plugin.look_due()
     )
@@ -955,6 +966,17 @@ def build_parser() -> argparse.ArgumentParser:
         "Nothing is reported to herdr unless corral's herdr plugin is linked and enabled.",
     )
     hd_sub = hd.add_subparsers(dest="herdr_command", metavar="COMMAND", required=True)
+    pr = hd_sub.add_parser(
+        "print",
+        parents=[common],
+        help="the layout to put in herdr's config",
+        description="Print the part of herdr's config.toml that lays out its agents list for "
+        "crews, for herdr's default sidebar width of 26 columns. Put it there yourself, in "
+        "place of any [ui.sidebar.agents] you have, then run `herdr server reload-config`. "
+        "It changes nothing and holds no path, and needs neither the plugin nor a running "
+        "herdr.",
+    )
+    pr.set_defaults(func=cmd_herdr_print, load=config.load_sidebar)
     sy = hd_sub.add_parser(
         "sync",
         parents=[common],

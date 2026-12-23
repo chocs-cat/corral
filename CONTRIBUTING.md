@@ -22,7 +22,7 @@ The code is laid out in layers, each depending only on the ones above it:
 | `harnesses.py` | the agent CLIs (Claude Code, Codex): versions, install method, upgrading them |
 | `plugin.py` | corral's agent plugin in each harness, read through the harness's own plugin commands; what the TUI's and CLI's automatic offer does, and the cache of the CLI's last look |
 | `crew.py` | the records of each orchestrator's crew (DEC-40): the locked state file, and following herdr's panes through moves and restarts |
-| `sidebar.py` | what herdr's sidebar shows of the crews (DEC-41): each agent's name and values, worked out from the records and a look at herdr; and the text of corral's herdr plugin (DEC-42) |
+| `sidebar.py` | what herdr's sidebar shows of the crews (DEC-41): each agent's name and values, worked out from the records and a look at herdr; the order of the list; the layout for herdr's config; and the text of corral's herdr plugin (DEC-42) |
 | `ops.py` | the operations: `up`, `tab`, `add_agent`, `stop`, `close`, `reveal`, `fresh`, `close_others`, `favorite`, `move_favorite`, and an orchestrator's crew: `crews`, `crew_goal`, `crew_add`, `crew_report`, `crew_finish`, `crew_end`; `herdr_sync`, the only way corral reports to herdr's sidebar, and `write_herdr_plugin` |
 | `cli.py` | argparse front end, human and `--json` output |
 | `tui/app.py` | the Textual app; calls `ops` in worker threads |

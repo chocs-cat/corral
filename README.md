@@ -197,7 +197,27 @@ With herdr 0.9.5 or later, corral can show its crews in herdr's agents list. It
 reports nothing to herdr until its herdr plugin is linked there and enabled, and
 no corral command links it yet
 ([#201](https://github.com/chocs-cat/corral/issues/201)). Once it is, corral
-gives each agent a name and values for herdr to display:
+gives each agent a name and values, and herdr's config says where they go:
+`corral herdr print` outputs that layout. Put it in herdr's `config.toml`, in
+place of any `[ui.sidebar.agents]` there, and run `herdr server reload-config`.
+A crew then looks like this:
+
+```
+● 💎 · chocs-cat/corral
+Release 0.18
+
+● └ Opus•high · api
+#149 · PR #168
+Fix the done status
+BLOCKED
+
+● └ ✓ Sonnet•med · corral
+PR #170
+Bump the lock file
+```
+
+It is laid out for herdr's default sidebar of 26 columns, and herdr cuts what
+doesn't fit. The third line is the session's own title. The rest is corral's:
 
 - An agent takes its tab's name when that is `Opus•high` (`Sonnet•medium` is
   shortened to `Sonnet•med`) or an orchestrator's; otherwise it keeps herdr's.

@@ -218,7 +218,8 @@ plugin: nothing is reported, exit `0`) or `failed`, and `changed` lists the
 panes whose line changed. `view` is `set` or `cleared` when it changed the
 list's order, which keeps crews together unless `[crew] group` is `false`. When the list can't be updated after one of the
 commands above, stderr says so and the command's result and exit code stay as
-they are.
+they are. `corral herdr print --json` gives the layout herdr's config needs for
+this, as `{parts: [{name, toml}]}`; it changes nothing.
 
 ## Stopping agents, closing workspaces
 
