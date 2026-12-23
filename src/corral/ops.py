@@ -872,7 +872,7 @@ def herdr_status(h: Herdr) -> HerdrStatus:
     else:
         res.config = str(path)
         try:
-            found = tomllib.loads(path.read_text(encoding="utf-8"))
+            found = tomllib.loads(path.read_text(encoding="utf-8-sig"))
         except FileNotFoundError:
             found = {}
         except (OSError, ValueError) as e:

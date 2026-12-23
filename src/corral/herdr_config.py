@@ -1,0 +1,316 @@
+"""corral's text in herdr's config: putting it in, keeping a record of it, and
+taking it out again (DEC-42). No herdr calls here: `corral.ops` makes them.
+
+corral only adds text to that file, which is the user's. So an edit is one or
+more pieces of text put in between the bytes that are there, and each is
+proved instead of trusting the code that found the place: `add` parses the
+result, which must be the old settings plus exactly corral's part, and
+`take_out` must give the old bytes back. Where no place passes, the part is
+left out.
+
+What was added is on record, one file per config under corral's XDG state
+directory. `take_out` goes by the record alone: a layout that looks like
+corral's may be one the user put there.
+"""
+
+from __future__ import annotations
+
+import codecs
+import copy
+import hashlib
+import json
+import os
+import re
+import tomllib
+from collections.abc import Iterable, Iterator
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from corral.crew import state_home
+from corral.sidebar import Part
+
+VERSION = 1  # of the record's format
+
+
+class EditError(Exception):
+    """herdr's config, or the record of what corral added to it, can't be
+    read, or can't be edited safely."""
+
+
+@dataclass
+class Added:
+    """A part of the layout as corral put it in a config. `lead`, `head` and
+    `body` follow one another there; the first two may be empty."""
+
+    name: str
+    where: list[str]  # the keys that lead to it, as the corral that added it had them
+    toml: str  # and what it says, as `corral herdr print` gave it then
+    lead: str = ""  # line breaks, to stand apart from what was there
+    head: str = ""  # the table's header, when corral added it
+    body: str = ""
+
+    @property
+    def text(self) -> str:
+        return self.lead + self.head + self.body
+
+
+@dataclass
+class Record:
+    """What corral added to one config file."""
+
+    path: str
+    created: bool = False  # there was no file before
+    parts: list[Added] = field(default_factory=list)
+
+
+def _split_bom(data: bytes) -> tuple[bytes, bytes]:
+    text = data.removeprefix(codecs.BOM_UTF8)
+    return data[: len(data) - len(text)], text
+
+
+def parse(data: bytes) -> dict:
+    """herdr's config as herdr reads it, with or without a byte order mark.
+    ValueError when it isn't TOML in UTF-8."""
+    return tomllib.loads(_split_bom(data)[1].decode("utf-8"))
+
+
+def _parsed(data: bytes) -> dict:
+    try:
+        return parse(data)
+    except ValueError as e:
+        raise EditError(f"not valid TOML in UTF-8: {e}") from e
+
+
+def _maybe(data: bytes) -> dict | None:
+    try:
+        return parse(data)
+    except ValueError:
+        return None
+
+
+# --- adding ----------------------------------------------------------------------
+
+_END = r"[ \t]*(?:#[^\r\n]*)?(?:\r?\n|\Z)"  # the rest of a header's line
+
+
+def _key(name: str) -> str:
+    return rf"""(?:{name}|"{name}"|'{name}')"""
+
+
+def _header(where: tuple[str, ...]) -> re.Pattern[bytes]:
+    """The line of the table's header, however it is spaced."""
+    keys = r"[ \t]*\.[ \t]*".join(_key(k) for k in where)
+    return re.compile(rf"^[ \t]*\[[ \t]*{keys}[ \t]*\]{_END}".encode(), re.M)
+
+
+def _places(data: bytes, part: Part) -> Iterator[tuple[int, Added]]:
+    """Where `part` might go, best first, and the text for it there. Only
+    guesses: a match may be inside a string, or not be valid TOML."""
+    head, _, body = part.toml.partition("\n")
+    head += "\n"
+    is_table = isinstance(_at(tomllib.loads(part.toml), part.where), dict)
+    table = part.where if is_table else part.where[:-1]
+    key = part.where[-1]
+
+    if not is_table:
+        # `tab_bar_right = []`: its entries, between the brackets.
+        entries = body[body.index("[") + 1 : body.rindex("]")]
+        dotted = rf"(?:{_key(table[0])}[ \t]*\.[ \t]*)?"
+        for m in re.finditer(rf"^[ \t]*{dotted}{_key(key)}[ \t]*=[ \t]*\[".encode(), data, re.M):
+            yield m.end(), Added(part.name, [*part.where], part.toml, body=entries)
+    for m in _header(table).finditer(data):
+        lead = "" if m.group().endswith(b"\n") else "\n"
+        yield m.end(), Added(part.name, [*part.where], part.toml, lead, body=body)
+    if not is_table:
+        # `ui.mouse = false` at the top: a [ui] table can't follow.
+        for m in re.finditer(rf"^[ \t]*{_key(table[0])}[ \t]*\.".encode(), data, re.M):
+            yield m.start(), Added(part.name, [*part.where], part.toml, body=f"{table[0]}.{body}")
+    if not data:
+        lead = ""
+    elif not data.endswith(b"\n"):
+        lead = "\n\n"
+    else:
+        lead = "" if re.search(rb"\n\r?\n\Z", data) else "\n"
+    yield len(data), Added(part.name, [*part.where], part.toml, lead, head, body)
+
+
+def _at(config: object, where: Iterable[str]) -> object:
+    """What `config` has at `where`; None for nothing."""
+    for key in where:
+        if not isinstance(config, dict):
+            return None
+        config = config.get(key)
+    return config
+
+
+def _with(config: dict, part: Part) -> dict | None:
+    """`config` with `part` set, None when something else is in its way."""
+    out = copy.deepcopy(config)
+    table = out
+    for key in part.where[:-1]:
+        table = table.setdefault(key, {})
+        if not isinstance(table, dict):
+            return None
+    table[part.where[-1]] = _at(tomllib.loads(part.toml), part.where)
+    return out
+
+
+def _add_part(data: bytes, part: Part) -> tuple[bytes, Added] | None:
+    want = _with(_parsed(data), part)
+    if want is None:
+        return None
+    # A file with \r\n line ends gets them in corral's text too.
+    crlf = b"\r\n" in data[: data.find(b"\n") + 1]
+    for at, new in _places(data, part):
+        if crlf:
+            new.lead, new.head, new.body = (
+                s.replace("\n", "\r\n") for s in (new.lead, new.head, new.body)
+            )
+        text = new.text.encode()
+        result = data[:at] + text + data[at:]
+        if _maybe(result) == want and _take_part(result, new) == data:
+            return result, new
+    return None
+
+
+def add(data: bytes, layout: list[Part]) -> tuple[bytes, dict[str, str], list[Added]]:
+    """A config's bytes (none for no file) with the parts of `layout` it is
+    missing; what became of each part: "added", "current", "customized" or
+    "no-place"; and what was added. EditError when it isn't TOML."""
+    config = _parsed(data)
+    states: dict[str, str] = {}
+    done: list[Added] = []
+    bom, result = _split_bom(data)
+    for part in layout:
+        states[part.name] = part.state(config)
+        if states[part.name] != "missing":
+            continue
+        found = _add_part(result, part)
+        states[part.name] = "added" if found else "no-place"
+        if found:
+            result, new = found
+            done.append(new)
+    result = bom + result
+    back, _ = take_out(result, done, layout)
+    if back != data:
+        raise EditError("corral couldn't take its text out again, so it isn't adding any")
+    return result, states, done
+
+
+# --- taking out ------------------------------------------------------------------
+
+
+def _without(config: dict, where: tuple[str, ...]) -> dict:
+    """`config` without what is at `where`, and without empty tables: whether
+    a table that only held corral's part is still there says nothing."""
+
+    def tidy(table: dict, path: tuple[str, ...]) -> dict:
+        out = {}
+        for key, value in table.items():
+            rest = path[1:] if path and key == path[0] else ()
+            if rest == () and path[:1] == (key,):
+                continue
+            if isinstance(value, dict):
+                value = tidy(value, rest)
+                if not value:
+                    continue
+            out[key] = value
+        return out
+
+    return tidy(config, where)
+
+
+def _take_part(data: bytes, added: Added) -> bytes | None:
+    """`data` without `added`, None when it isn't there as corral wrote it."""
+    config, where = _parsed(data), tuple(added.where)
+    if _at(config, where) != _at(tomllib.loads(added.toml), where):
+        return None
+    if data.count(added.body.encode()) != 1:
+        return None
+    want = _without(config, where)
+    # Its line breaks or its header stay when something the user added since
+    # needs them, such as another key under a [ui] corral put there.
+    for text in (added.text, added.head + added.body, added.body):
+        before, found, after = data.partition(text.encode())
+        if not found or (text.startswith(("\n", "\r")) and _joins(before, after)):
+            continue
+        settings = _maybe(before + after)
+        if settings is None or _at(settings, where) or _without(settings, where) != want:
+            continue
+        return before + after
+    return None
+
+
+def _joins(before: bytes, after: bytes) -> bool:
+    """Whether the last line of one and the first of the other become one."""
+    ends = not before or before.endswith((b"\n", b"[")) or not after
+    return not ends and not after.startswith((b"\n", b"\r\n"))
+
+
+def take_out(
+    data: bytes, recorded: list[Added], layout: list[Part]
+) -> tuple[bytes, dict[str, str]]:
+    """A config's bytes without the text on record, and what became of each
+    part: "removed"; "edited", which stays whole; "missing"; or
+    "not-corrals", for one that is there but not on record. EditError when it
+    isn't TOML."""
+    config = _parsed(data)
+    states = {p.name: "missing" if p.state(config) == "missing" else "not-corrals" for p in layout}
+    bom, result = _split_bom(data)
+    # Backwards, as a later one may be between two pieces of an earlier one.
+    for added in reversed(recorded):
+        if not _at(config, added.where):
+            states[added.name] = "missing"
+            continue
+        without = _take_part(result, added)
+        states[added.name] = "edited" if without is None else "removed"
+        result = result if without is None else without
+    return bom + result, states
+
+
+# --- the record --------------------------------------------------------------------
+
+
+def record_file(config: Path) -> Path:
+    """Where the record for a config is. By its real path: a symlink to it, or
+    another way to write its path, is the same file."""
+    name = hashlib.sha256(os.path.realpath(config).encode()).hexdigest()[:16]
+    return state_home() / "corral" / "herdr-config" / f"{name}.json"
+
+
+def load(config: Path) -> Record | None:
+    """What corral added to `config`, None for nothing. EditError when the
+    record can't be read, which must stop a caller: a new one in its place
+    would leave text in the config that nothing can take out."""
+    path = record_file(config)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data["version"] != VERSION:
+            raise EditError(
+                f"{path}: written by another version of corral (format {data['version']})"
+            )
+        found = Record(data["path"], data["created"], [Added(**p) for p in data["parts"]])
+        for p in found.parts:
+            if not _at(tomllib.loads(p.toml), p.where) or not p.body:
+                raise ValueError(f"the part '{p.name}' is empty")
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as e:
+        raise EditError(f"{path}: can't read what corral added to herdr's config: {e}") from e
+    return found
+
+
+def save(config: Path, record: Record | None) -> None:
+    """Replace the record for `config`; None, or one without parts, drops it."""
+    path = record_file(config)
+    tmp = path.with_suffix(".tmp")
+    try:
+        if record is None or not record.parts:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps({"version": VERSION, **asdict(record)}, indent=1, ensure_ascii=False)
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
+    except OSError as e:
+        raise EditError(f"{path}: can't write what corral added to herdr's config: {e}") from e

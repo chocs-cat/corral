@@ -306,7 +306,7 @@ def user_sort() -> str:
     """How the user has herdr sort its agents list: "spaces" or "priority"."""
     path = herdr_config()
     try:
-        ui = tomllib.loads(path.read_text(encoding="utf-8")).get("ui") if path else None
+        ui = tomllib.loads(path.read_text(encoding="utf-8-sig")).get("ui") if path else None
     except (OSError, ValueError):
         ui = None
     found = ui.get("agent_panel_sort") if isinstance(ui, dict) else None
