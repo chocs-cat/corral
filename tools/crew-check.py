@@ -538,6 +538,8 @@ def by_hand(tmux: str) -> None:
     with step("10  by hand, all of what is printed, at the end of the file"):
         old = 'onboarding = false\n\n[ui.toast]\ndelivery = "herdr"\n'
         follow(old, f"{old}\n{printed}")
+    with step("10a by hand, with a [ui] table that has no tab_bar_right"):
+        follow(MINE, MINE.replace("[ui]\n", bar) + "\n" + lists)
     with step("10b by hand, with a [ui] table and lists of one's own"):
         check(pane in panes(), "the agent is gone")
         ui = "onboarding = false\n\n[ui]\ntab_bar_right = [\n%s]\nmouse_capture = true\n\n"

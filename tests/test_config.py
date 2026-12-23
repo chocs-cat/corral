@@ -652,7 +652,8 @@ def test_the_template_examples_load_when_uncommented():
 
 def test_the_readme_example_loads():
     readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
-    cfg = config.from_dict(tomllib.loads(readme.split("```toml\n")[1].split("```")[0]))
+    example = readme.split("\n## Configure\n")[1].split("```toml\n")[1].split("```")[0]
+    cfg = config.from_dict(tomllib.loads(example))
     assert cfg.hide_models == {"5.6-sol"}
     assert cfg.favorites == ("~/Code/shop/api", "~")
     assert cfg.utility == config.Utility()

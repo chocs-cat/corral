@@ -137,7 +137,8 @@ go before the goal, and only if the user said them.
 the head of a *crew*, and gives its tab that name. It takes
 no target; the orchestrator skill runs it, you don't need to. The result is
 `{action, label, tab, error}`, `action` `renamed`, `off` (`orchestrator_tab`
-is empty) or `failed` (exit `1`); outside a herdr pane it exits `2`.
+is empty) or `failed` (exit `1`). Outside a herdr pane it heads no crew and exits
+`2`, or `0` with `off`.
 
 ## An orchestrator's crew
 
