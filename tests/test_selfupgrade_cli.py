@@ -8,8 +8,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -17,87 +15,7 @@ import pytest
 import corral
 from corral import __version__, cli, selfupgrade
 from tests import install_layouts as layouts
-
-NEW = "99.1.0"
-LIB = f"python{sys.version_info[0]}.{sys.version_info[1]}"  # of the Python running the tests
-
-
-@dataclass
-class Machine:
-    """A stub logs its argv and exits as told; the last command of an upgrade
-    also writes the version the installed corral then says."""
-
-    top: Path
-    bin: Path
-
-    def script(self, path: Path, body: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"#!/bin/sh\n{body}\n")
-        path.chmod(0o755)
-
-    def installer(self, path: Path, then: str = "", code: int = 0) -> None:
-        log = f'echo "$(basename "$0") $*" >> "{self.top}/log"\necho "installer output"'
-        log += f'\npwd -P >> "{self.top}/folders"'
-        self.script(path, f"{log}\n{then}\nexit {code}")
-
-    def installed(self, path: Path) -> None:
-        """The installed corral's command."""
-        self.says(__version__)
-        self.script(path, f'echo "corral $(cat "{self.top}/version")"')
-
-    def says(self, version: str) -> None:
-        (self.top / "version").write_text(version)
-
-    @property
-    def sets_new(self) -> str:
-        return f'echo {NEW} > "{self.top}/version"'
-
-    @property
-    def runs(self) -> list[str]:
-        log = self.top / "log"
-        return log.read_text().splitlines() if log.exists() else []
-
-    @property
-    def folders(self) -> list[str]:
-        """Where each of the `runs` ran."""
-        return (self.top / "folders").read_text().splitlines()
-
-
-@pytest.fixture
-def machine(tmp_path, monkeypatch) -> Machine:
-    m = Machine(tmp_path, tmp_path / "path")
-    m.bin.mkdir()
-    monkeypatch.setenv("PATH", f"{m.bin}:/usr/bin:/bin")
-    return m
-
-
-@pytest.fixture
-def use(machine, monkeypatch):
-    """Runs `corral upgrade` as the corral of a layout, with `newest` out."""
-
-    def _use(at: layouts.Layout, newest: str | None = NEW) -> None:
-        monkeypatch.setattr(selfupgrade, "detect", at.detect)
-
-        def fetch(url: str) -> str:
-            if newest is None:
-                raise selfupgrade.LookupFailed("couldn't reach it")
-            if url == selfupgrade.FORMULA_URL:
-                return f'  url "https://x/corral_herdr-{newest}.tar.gz"\n'
-            return json.dumps({"releases": {newest: [{"requires_python": ">=3.11"}]}})
-
-        monkeypatch.setattr(selfupgrade, "_fetch", fetch)
-
-    return _use
-
-
-@pytest.fixture
-def uv(machine, use) -> layouts.Layout:
-    """A uv tool, and a uv that upgrades it."""
-    at = layouts.uv_tool(machine.top)
-    machine.installed(at.prefix / "bin/corral")
-    machine.installer(machine.bin / "uv", machine.sets_new)
-    use(at)
-    return at
+from tests.install_layouts import LIB, NEW, ROUTES, real_python
 
 
 def upgrade_json(capfd, *flags: str) -> tuple[int, dict, str]:
@@ -144,15 +62,6 @@ def test_the_installer_gets_the_terminals_stdin(machine, uv, capfd):
     assert (code, result["after"]) == (cli.EXIT_OK, NEW)
 
 
-@pytest.fixture
-def brewed(machine, use) -> layouts.Layout:
-    at = layouts.homebrew(machine.top)
-    machine.installed(machine.top.resolve() / "opt/corral-herdr/bin/corral")
-    machine.installer(machine.bin / "brew", f'[ "$1" = update ] || {machine.sets_new}')
-    use(at)
-    return at
-
-
 UPDATE, UPGRADE = "brew update", "brew upgrade chocs-cat/tap/corral-herdr"
 
 
@@ -172,31 +81,10 @@ def test_homebrew_doesnt_upgrade_when_the_refresh_fails(machine, brewed, capfd):
     assert machine.runs == [UPDATE]
 
 
-@pytest.fixture
-def pipx(machine, use) -> layouts.Layout:
-    at = layouts.pipx(machine.top)
-    machine.installed(at.prefix / "bin/corral")
-    machine.installer(machine.bin / "pipx", machine.sets_new)
-    use(at)
-    return at
-
-
 def test_pipx(machine, pipx, capfd):
     code, result, _ = upgrade_json(capfd)
     assert (code, result["action"], result["via"]) == (cli.EXIT_OK, "upgraded", "pipx")
     assert machine.runs == ["pipx upgrade corral-herdr"]
-
-
-@pytest.fixture
-def pip(machine, use) -> layouts.Layout:
-    """The environment's own Python does both: upgrading, and saying the version."""
-    at = layouts.environment(machine.top / "venv", "pip")
-    says = f'case "$*" in *--version) cat "{machine.top}/version"; exit;; esac'
-    machine.says(__version__)
-    machine.installer(at.python, f"{says}\n{machine.sets_new}")
-    at.python.write_text(at.python.read_text().replace('echo "installer output"', "", 1))
-    use(at)
-    return at
 
 
 def test_pip(machine, pip, capfd):
@@ -205,18 +93,6 @@ def test_pip(machine, pip, capfd):
     assert result["commands"] == [
         [str(pip.python), "-P", "-m", "pip", "install", "--upgrade", "corral-herdr"]
     ]
-
-
-ROUTES = ["brewed", "uv", "pipx", "pip"]
-
-
-@pytest.fixture
-def project(machine, monkeypatch) -> Path:
-    """The user's folder, whose files no installer may see."""
-    folder = machine.top / "project"
-    folder.mkdir()
-    monkeypatch.chdir(folder)
-    return folder
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -248,14 +124,6 @@ def test_the_printed_commands_leave_the_users_folder(
     assert (machine.top / "version").read_text().strip() == NEW
     assert len(machine.runs) == len(at.detect().commands)
     assert set(machine.folders) == {"/"}
-
-
-def real_python(at: layouts.Layout) -> None:
-    """Gives the layout's environment a Python that runs."""
-    python = Path(sys.executable).resolve()
-    at.python.parent.mkdir(exist_ok=True)
-    at.python.symlink_to(python)
-    (at.prefix / "pyvenv.cfg").write_text(f"home = {python.parent}\n")
 
 
 @pytest.mark.parametrize("via", ["pip", "pipx"])

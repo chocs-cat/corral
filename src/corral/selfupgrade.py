@@ -242,7 +242,7 @@ def _fetch(url: str) -> str:
 def _from_formula(text: str) -> str:
     """The formula has no version line: its sdist's name has it."""
     m = re.search(r'^\s*url "[^"]*/corral_herdr-([^/"]+)\.tar\.gz"', text, re.MULTILINE)
-    if not m or not _is_final(m.group(1)):
+    if not m or not is_final(m.group(1)):
         raise LookupFailed("the formula in corral's Homebrew tap names no version corral can read")
     return m.group(1)
 
@@ -254,7 +254,7 @@ def _from_pypi(text: str, python: tuple[int, ...]) -> str:
         usable = [
             version
             for version, files in releases.items()
-            if _is_final(version)
+            if is_final(version)
             and any(
                 not f.get("yanked") and _python_ok(f.get("requires_python"), python) for f in files
             )
@@ -266,7 +266,8 @@ def _from_pypi(text: str, python: tuple[int, ...]) -> str:
     return max(usable, key=_order)
 
 
-def _is_final(version: str) -> bool:
+def is_final(version: str) -> bool:
+    """Whether it is the version of a release, and not of a pre-release."""
     return re.fullmatch(r"\d+(\.\d+)*(\.post\d+)?", version) is not None
 
 

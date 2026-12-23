@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -10,11 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from corral import cli, config, harnesses, ops, plugin, sidebar
+from corral import __version__, cli, config, harnesses, notice, ops, plugin, selfupgrade, sidebar
 from corral.config import Config, Utility
 from corral.tui import dialogs, settings
+from tests import install_layouts as layouts
 from tests.crew_helpers import session, sit_in
 from tests.fake_herdr import FakeHerdr
+from tests.install_layouts import NEW, Machine
 
 
 @pytest.fixture
@@ -226,6 +229,104 @@ def home(tmp_path: Path, monkeypatch) -> Path:
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     return h
+
+
+# --- an installed corral, and stub installers that upgrade it (DEC-43) -------------
+
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch) -> Machine:
+    m = Machine(tmp_path, tmp_path / "path")
+    m.bin.mkdir()
+    monkeypatch.setenv("PATH", f"{m.bin}:/usr/bin:/bin")
+    return m
+
+
+@pytest.fixture
+def use(machine, monkeypatch):
+    """Runs `corral upgrade` as the corral of a layout, with `newest` out."""
+
+    def _use(at: layouts.Layout, newest: str | None = NEW) -> None:
+        monkeypatch.setattr(selfupgrade, "detect", at.detect)
+
+        def fetch(url: str) -> str:
+            if newest is None:
+                raise selfupgrade.LookupFailed("couldn't reach it")
+            if url == selfupgrade.FORMULA_URL:
+                return f'  url "https://x/corral_herdr-{newest}.tar.gz"\n'
+            return json.dumps({"releases": {newest: [{"requires_python": ">=3.11"}]}})
+
+        monkeypatch.setattr(selfupgrade, "_fetch", fetch)
+
+    return _use
+
+
+@pytest.fixture
+def uv(machine, use) -> layouts.Layout:
+    """A uv tool, and a uv that upgrades it."""
+    at = layouts.uv_tool(machine.top)
+    machine.installed(at.prefix / "bin/corral")
+    machine.installer(machine.bin / "uv", machine.sets_new)
+    use(at)
+    return at
+
+
+@pytest.fixture
+def brewed(machine, use) -> layouts.Layout:
+    at = layouts.homebrew(machine.top)
+    machine.installed(machine.top.resolve() / "opt/corral-herdr/bin/corral")
+    machine.installer(machine.bin / "brew", f'[ "$1" = update ] || {machine.sets_new}')
+    use(at)
+    return at
+
+
+@pytest.fixture
+def pipx(machine, use) -> layouts.Layout:
+    at = layouts.pipx(machine.top)
+    machine.installed(at.prefix / "bin/corral")
+    machine.installer(machine.bin / "pipx", machine.sets_new)
+    use(at)
+    return at
+
+
+@pytest.fixture
+def pip(machine, use) -> layouts.Layout:
+    """The environment's own Python does both: upgrading, and saying the version."""
+    at = layouts.environment(machine.top / "venv", "pip")
+    says = f'case "$*" in *--version) cat "{machine.top}/version"; exit;; esac'
+    machine.says(__version__)
+    machine.installer(at.python, f"{says}\n{machine.sets_new}")
+    at.python.write_text(at.python.read_text().replace('echo "installer output"', "", 1))
+    use(at)
+    return at
+
+
+@pytest.fixture
+def project(machine, monkeypatch) -> Path:
+    """The user's folder, whose files no installer may see."""
+    folder = machine.top / "project"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    return folder
+
+
+@pytest.fixture(autouse=True)
+def looks(monkeypatch) -> list[bool]:
+    """No test starts a process that looks for a release, which would use the
+    network: the starts are counted instead."""
+    started: list[bool] = []
+    monkeypatch.setattr(notice, "start_look", lambda: started.append(True))
+    return started
+
+
+@pytest.fixture(autouse=True)
+def _no_exec(monkeypatch):
+    """The TUI's restart would replace the test runner."""
+
+    def execv(path, argv):
+        raise AssertionError(f"a test would have become {argv}")
+
+    monkeypatch.setattr(os, "execv", execv)
 
 
 def git_available() -> bool:

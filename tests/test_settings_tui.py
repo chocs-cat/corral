@@ -1005,6 +1005,20 @@ async def test_the_plugin_switch_saves_and_reloads(app, cfg_path, harness_calls)
     assert cfg_path.read_text().startswith("# mine\n")
 
 
+async def test_the_new_releases_switch_saves_and_reloads(app, cfg_path):
+    async with app.run_test(size=(160, 60)) as pilot:
+        s = await open_settings(pilot, app)
+        assert s.query_one("#upgrade-check", Switch).value is True
+        s.query_one("#upgrade-check", Switch).value = False
+        await pilot.press("ctrl+s")
+        await settle(pilot, app)
+        assert app.cfg.upgrade_check is False
+        s = await open_settings(pilot, app)
+        assert s.query_one("#upgrade-check", Switch).value is False
+    assert saved(cfg_path)["upgrade"] == {"check": False}
+    assert cfg_path.read_text().startswith("# mine\n")
+
+
 async def test_the_crew_switches_save_and_reload(app, cfg_path):
     async with app.run_test(size=(160, 60)) as pilot:
         s = await open_settings(pilot, app)

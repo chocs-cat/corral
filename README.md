@@ -77,6 +77,14 @@ hasn't changed afterwards, as for an install pinned to a version: corral leaves
 the pin to you. It can't upgrade a checkout, an install from git, a file or a
 URL, or one made some other way, such as `uv pip install`, and says so.
 
+corral also looks for a newer release by itself, once a day and in the
+background, where it can upgrade your install. After a command at a terminal it
+then says so in one line, at most once a day; it never upgrades unasked. A
+`--json` run, or one with its input, output or errors redirected, neither looks
+nor says anything. To turn this off, set `check = false` under `[upgrade]` in
+the config file, or use the settings screen (Advanced); `corral upgrade` still
+works.
+
 ### The utility tab's tools
 
 The default utility tab runs two programs corral doesn't bundle:
@@ -496,8 +504,8 @@ Press `,` in the TUI for the settings screen. Its tabs cover the project root
 (with a folder browser), the agent tabs a new workspace gets, the name of
 an orchestrator's tab, whether its finished agents' tabs close, your favorite commands, the utility tab's layout, commands and sizes, Control
 Center's tabs, the model matrix and effort levels, the commands that upgrade
-Claude Code and Codex, whether corral offers its agent plugin, and a few
-advanced options.
+Claude Code and Codex, whether corral offers its agent plugin and looks for its
+own new releases, and a few advanced options.
 Saving writes the config file and keeps its comments and layout. It changes
 only the settings you edited, so a change made to the file while the screen
 was open is kept; if both changed the same setting, the screen's value wins.
@@ -566,6 +574,9 @@ install = false                     # don't offer or update corral's agent plugi
 
 [herdr]
 offer = false                       # don't offer to connect herdr or update the connection
+
+[upgrade]
+check = false                       # don't look for new releases of corral
 
 [crew]
 finished = "keep"                   # leave a finished worker's tab open; default "close"
