@@ -218,7 +218,10 @@ plugin: nothing is reported, exit `0`) or `failed`, and `changed` lists the
 panes whose line changed, and `workspaces` the workspaces. `view` is `set` or `cleared` when it changed the
 list's order, which keeps crews together unless `[crew] group` is `false`. When they can't be updated after one of the
 commands above, stderr says so and the command's result and exit code stay as
-they are. `corral herdr print --json` gives the layout herdr's config needs for
+they are. When connected, herdr
+also shows the user a notification at `end`, for a new question from an agent that
+isn't at a dialog, and, with `[crew] pr_toasts`, for a new `--pr` in `report`.
+Don't count on it: herdr may drop one. `corral herdr print --json` gives the layout herdr's config needs for
 this, as `{parts: [{name, toml}]}` with the parts `agents`, `spaces` and
 `tab_bar`; it changes nothing. A config with a `[ui]` table already takes only the entry in
 `tab_bar`'s `tab_bar_right`: herdr ignores a whole file that has two.
@@ -337,8 +340,9 @@ too) lists the first prompts the TUI offers for a new agent (`a` and `c`
 there), in order, `["/corral:orchestrator"]` without the setting and `[]` for
 none; each is one line of text, and anything else exits 2. The CLI doesn't use
 it: pass `--prompt`. `[crew] finished` (`"close"`, or `"keep"`) says whether
-`corral crew finish` closes the worker's tab, and `group` whether herdr's agents
-list keeps crews together. People can also change every setting
+`corral crew finish` closes the worker's tab, `group` whether herdr's agents
+list keeps crews together, and `pr_toasts` whether herdr announces a new pull
+request. People can also change every setting
 from the TUI's settings screen (press `,`), so point a user there rather than
 hand-editing the file for them unless they ask.
 

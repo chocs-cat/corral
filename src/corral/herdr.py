@@ -355,6 +355,11 @@ class Herdr:
         """Set the values herdr displays for a workspace, likewise."""
         self.call("workspace", "report-metadata", ws, "--source", source, *_token_options(values))
 
+    def notify(self, title: str, body: str) -> None:
+        """Show a toast, if the user's herdr shows any. It may well not, as
+        when another came just before; herdr then answers all the same."""
+        self.call("notification", "show", title, *([f"--body={body}"] if body else []))
+
     def set_agent_view(self, source: str, label: str, sort: list[dict]) -> None:
         """Order the agents list, in place of any other view. herdr shows
         `label` above it, and refuses a "plugin:<id>" source whose plugin

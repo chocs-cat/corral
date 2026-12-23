@@ -903,4 +903,10 @@ def test_the_crew_setting_is_written_once_changed(tmp_path, crew):
     for value in (False, True):
         c.crew_group = value
         config.save(c, f)
+        assert "pr_toasts" not in f.read_text()
+        assert config.to_data(config.load_file(f)) == config.to_data(c)
+    for value in (True, False):
+        c.crew_pr_toasts = value
+        config.save(c, f)
+        assert config.load_file(f).crew_pr_toasts is value
         assert config.to_data(config.load_file(f)) == config.to_data(c)

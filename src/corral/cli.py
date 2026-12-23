@@ -600,7 +600,7 @@ def cmd_config(ctx: Ctx) -> int:
             "hide_models": sorted(cfg.hide_models),
             "favorites": list(cfg.favorites),
             "plugin": {"install": cfg.plugin_install},
-            "crew": {"finished": cfg.crew_finished, "group": cfg.crew_group},
+            "crew": config.crew_data(cfg),
         }
         print(json.dumps(shown, indent=2, ensure_ascii=False))
     return EXIT_OK

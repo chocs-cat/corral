@@ -269,6 +269,13 @@ The right end of the tab bar has one total over all crews, such as `💎 1 block
 · 2 working · 1 idle · 3 finished`, up to 5 seconds late. It also counts agents
 whose orchestrator is gone. With no crew it is empty.
 
+herdr also shows a notification, if its `[ui.toast]` settings allow them, when an
+orchestrator says its run is over, and when an agent is left with a question for
+you that it asked in text: herdr announces dialogs itself. With `pr_toasts =
+true` under `[crew]` (settings screen: Agents), so does each new pull request an
+agent reports. herdr drops one that comes right after another, so none says
+anything the lists don't.
+
 The commands that change a crew report at once. The plugin runs `corral herdr
 sync` when an agent's state changes, a tab is renamed or closes, and after a
 herdr restart, which forgets the values. You can run it too: it reports only
@@ -466,6 +473,7 @@ install = false                     # don't offer or update corral's agent plugi
 [crew]
 finished = "keep"                   # leave a finished worker's tab open; default "close"
 group = false                       # keep herdr's own order in its agents list; default true
+pr_toasts = true                    # herdr announces each new pull request; default false
 ```
 
 ### The utility tab's layout

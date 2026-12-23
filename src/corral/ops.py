@@ -612,6 +612,22 @@ def _change_crew(
     return res
 
 
+def _toast(h: Herdr, title: str, body: str, report: Report) -> None:
+    """Tell the user of a change a command made, once it is saved (DEC-41);
+    only when corral is connected, like all it sends to herdr. Never from a
+    sync, which would repeat it. The change stands if it can't be shown."""
+    try:
+        if herdr_connected(h):
+            h.notify(title, body)
+    except HerdrError as e:
+        report(f"  couldn't show a notification in herdr — {e}", error=True)
+
+
+def _called(w: crew.Worker) -> str:
+    """A worker as a toast names it: "Opus•high · api"."""
+    return " · ".join(p for p in (w.label or w.agent, w.workspace_label) if p)
+
+
 def crew_goal(h: Herdr, cfg: Config, text: str, *, report: Report = _quiet) -> CrewResult:
     """Set the goal of the crew this session heads; "" clears it."""
 
@@ -667,6 +683,7 @@ def crew_report(
     if issue is None and pr is None and needs_you is None:
         raise ConfigError("nothing to report: give --issue, --pr or --needs-you")
     numbers = {"issue": parse_number(issue, "--issue"), "pr": parse_number(pr, "--pr")}
+    toasts: list[tuple[str, str]] = []
 
     def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
         itself = pane in (None, me.id, os.environ.get("HERDR_PANE_ID"))
@@ -678,21 +695,29 @@ def crew_report(
             worker = _own_worker(found, me, pane or "")
         if issue is not None:
             worker.issue = numbers["issue"]
-        if pr is not None:
-            worker.pr = numbers["pr"]
         if needs_you is not None:
             question = _one_line(needs_you)
             if question and not worker.open:
                 raise _Refused(f"{worker.pane} is finished and closed; it can't be waiting")
             agent = snap.agent_in(worker.pane)
+            # herdr itself announces an agent at a dialog.
+            at_dialog = agent is not None and agent.status == "blocked"
+            if question and question != worker.question and not at_dialog:
+                toasts.append((f"Needs you: {_called(worker)}", question))
             # A worker asks in the middle of its turn, whatever herdr shows.
             mid_turn = itself or (agent is not None and agent.status == "working")
             worker.ask(question, agent, mid_turn=mid_turn)
+        if pr is not None:
+            if cfg.crew_pr_toasts and numbers["pr"] not in (None, worker.pr):
+                toasts.append((f"PR #{numbers['pr']}", _called(worker)))
+            worker.pr = numbers["pr"]
         return CrewResult("reported", worker.pane)
 
     res = _change_crew(h, cfg, change, report)
     if res.ok:
         report(f"reported for {res.pane}")
+        for title, body in toasts:
+            _toast(h, title, body, report)
     return res
 
 
@@ -754,15 +779,20 @@ def crew_finish(
 def crew_end(h: Herdr, cfg: Config, *, report: Report = _quiet) -> CrewResult:
     """Say the run is over. Workers still open stay listed until their tabs
     close; with none, the crew is forgotten."""
+    toasts: list[tuple[str, str]] = []
 
     def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
         mine = _own_crew(found, me)
+        if not mine.ended and mine.head:
+            toasts.append((f"Crew finished: {mine.head.workspace_label}", mine.goal))
         mine.ended = True
         return CrewResult("ended", left=[w.pane for w in mine.workers if w.open])
 
     res = _change_crew(h, cfg, change, report)
     if res.ok:
         report("run ended" + (f"; still open: {', '.join(res.left)}" if res.left else ""))
+        for title, body in toasts:
+            _toast(h, title, body, report)
     return res
 
 

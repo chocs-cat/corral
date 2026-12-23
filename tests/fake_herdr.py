@@ -53,6 +53,8 @@ class FakeHerdr:
         self.free: list[str] = []  # those a restart made free again
         self.linked: dict[str, bool] = {}  # herdr plugins, and whether each is enabled
         self.plugins_fail = False
+        self.toasts: list[tuple[str, str]] = []  # (title, body)
+        self.toasts_fail = False
         self.view: dict = {}  # the agents list's active view: source, label, sort
 
     def _id(self, prefix: str) -> str:
@@ -247,6 +249,12 @@ class FakeHerdr:
     def _set_tokens(where: dict, values: Mapping[str, str | None]) -> None:
         merged = {**where["tokens"], **values}
         where["tokens"] = {k: v for k, v in merged.items() if v is not None}
+
+    def notify(self, title: str, body: str) -> None:
+        self.calls.append(("notify", title))
+        if self.toasts_fail:
+            raise fail("internal", "no toasts today")
+        self.toasts.append((title, body))
 
     def set_agent_view(self, source: str, label: str, sort: list[dict]) -> None:
         self.calls.append(("set_agent_view", source))

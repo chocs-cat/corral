@@ -2,7 +2,7 @@
 
 from corral import ops
 
-REPORTS = ("report_pane", "report_workspace", "set_agent_view", "clear_agent_view")
+REPORTS = ("report_pane", "report_workspace", "set_agent_view", "clear_agent_view", "notify")
 
 
 def session(herdr, root) -> str:
@@ -25,5 +25,5 @@ def hire(herdr, cfg, root, project="shop", **kw) -> str:
 
 
 def reports(herdr) -> list[tuple]:
-    """Every call that changed what herdr's sidebar shows."""
+    """Every call that showed something in herdr: its sidebar, or a toast."""
     return [c for c in herdr.calls if c[0] in REPORTS]

@@ -404,6 +404,16 @@ def test_what_a_workspace_displays_is_read_and_reported(stub):
     assert stub.calls()[1:] == [[*start, "--token", "a=b=c", "--clear-token", "d"]]
 
 
+def test_a_toast_that_isnt_shown_is_no_error(stub):
+    stub({"stdout": ok({"shown": False, "reason": "rate_limited"})}, {"stdout": ok({})})
+    Herdr().notify("Needs you: Opus•high", "--force it?")
+    Herdr().notify("Crew finished: shop", "")
+    assert stub.calls() == [
+        ["notification", "show", "Needs you: Opus•high", "--body=--force it?"],
+        ["notification", "show", "Crew finished: shop"],
+    ]
+
+
 @pytest.fixture
 def server(stub, monkeypatch):
     """server(*answers) listens where `herdr status` says and gives each request
