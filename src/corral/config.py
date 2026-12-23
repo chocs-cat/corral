@@ -36,8 +36,9 @@ in order (DEC-37); corral.ops turns one into what an agent is sent.
 corral's agent plugin (DEC-33); corral.plugin does the rest.
 
 [crew] `finished` says whether finishing a worker closes its tab (DEC-40), and
-`group` whether herdr's agents list keeps crews together (DEC-41); corral.ops
-and corral.sidebar apply them.
+`group` whether herdr's agents list keeps crews together, and `pr_toasts`
+whether herdr announces a worker's new pull request (DEC-41); corral.ops and
+corral.sidebar apply them.
 """
 
 from __future__ import annotations
@@ -532,6 +533,7 @@ class Config:
     plugin_install: bool = True  # offer and re-pin corral's plugin (DEC-33)
     crew_finished: str = "close"  # a finished worker's tab: "close" or "keep" (DEC-40)
     crew_group: bool = True  # herdr's agents list keeps crews together (DEC-41)
+    crew_pr_toasts: bool = False  # a toast for each new pull request (DEC-41)
     path: Path | None = None  # file it was loaded from, if any
 
     @property
@@ -906,7 +908,7 @@ def _crew(data: dict, cfg: Config) -> None:
     if "crew" not in data:
         return
     table = _expect(data, "crew", dict)
-    unknown = sorted(set(table) - {"finished", "group"})
+    unknown = sorted(set(table) - {"finished", "group", "pr_toasts"})
     if unknown:
         raise ConfigError(f"crew: unknown key(s): {', '.join(unknown)}")
     if table.get("finished", "close") not in CREW_FINISHED:
@@ -917,6 +919,8 @@ def _crew(data: dict, cfg: Config) -> None:
     cfg.crew_finished = table.get("finished", "close")
     if "group" in table:
         cfg.crew_group = _expect(table, "group", bool, "crew.")
+    if "pr_toasts" in table:
+        cfg.crew_pr_toasts = _expect(table, "pr_toasts", bool, "crew.")
 
 
 def check_command(command: object) -> None:
@@ -984,6 +988,15 @@ def expand_root(root: str) -> Path:
     return _expand(root, "root")
 
 
+def crew_data(cfg: Config) -> dict:
+    """The [crew] table with every setting."""
+    return {
+        "finished": cfg.crew_finished,
+        "group": cfg.crew_group,
+        "pr_toasts": cfg.crew_pr_toasts,
+    }
+
+
 def to_data(cfg: Config) -> dict:
     """cfg as TOML data -- the inverse of from_dict."""
     u = cfg.utility
@@ -1003,7 +1016,7 @@ def to_data(cfg: Config) -> dict:
         "control_center": cfg.control_center.data(),
         "favorites": list(cfg.favorites),
         "plugin": {"install": cfg.plugin_install},
-        "crew": {"finished": cfg.crew_finished, "group": cfg.crew_group},
+        "crew": crew_data(cfg),
     }
     if cfg.prune != DEFAULT_PRUNE:
         if cfg.prune > DEFAULT_PRUNE:
@@ -1674,9 +1687,11 @@ git_only = true
 # ("close") or leaves it open ("keep"). `--keep` and `--close` override it.
 # With corral connected to herdr, its agents list shows each orchestrator with
 # its agents under it; `group = false` keeps herdr's own order instead.
+# `pr_toasts = true` has herdr announce each new pull request an agent reports.
 # [crew]
 # finished = "keep"
 # group = false
+# pr_toasts = true
 
 # Custom models, added to the built-ins; one with a built-in's key replaces
 # it. `tool` is the herdr agent kind (claude, codex, gemini, opencode, ...).

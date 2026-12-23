@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
@@ -612,11 +613,27 @@ def _change_crew(
     return res
 
 
+def _toast(h: Herdr, title: str, body: str, report: Report) -> None:
+    """Tell the user of a change a command made, once it is saved (DEC-41);
+    only when corral is connected, like all it sends to herdr. Never from a
+    sync, which would repeat it. The change stands if it can't be shown."""
+    try:
+        if herdr_connected(h):
+            h.notify(title, body)
+    except HerdrError as e:
+        report(f"  couldn't show a notification in herdr — {e}", error=True)
+
+
+def _called(w: crew.Worker) -> str:
+    """A worker as a toast names it: "Opus•high · api"."""
+    return " · ".join(p for p in (w.label or w.agent, w.workspace_label) if p)
+
+
 def crew_goal(h: Herdr, cfg: Config, text: str, *, report: Report = _quiet) -> CrewResult:
     """Set the goal of the crew this session heads; "" clears it."""
 
     def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
-        _own_crew(found, me).goal = _one_line(text)
+        _own_crew(found, me).set_goal(_one_line(text), found)
         return CrewResult("set")
 
     res = _change_crew(h, cfg, change, report)
@@ -667,6 +684,7 @@ def crew_report(
     if issue is None and pr is None and needs_you is None:
         raise ConfigError("nothing to report: give --issue, --pr or --needs-you")
     numbers = {"issue": parse_number(issue, "--issue"), "pr": parse_number(pr, "--pr")}
+    toasts: list[tuple[str, str]] = []
 
     def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
         itself = pane in (None, me.id, os.environ.get("HERDR_PANE_ID"))
@@ -678,21 +696,29 @@ def crew_report(
             worker = _own_worker(found, me, pane or "")
         if issue is not None:
             worker.issue = numbers["issue"]
-        if pr is not None:
-            worker.pr = numbers["pr"]
         if needs_you is not None:
             question = _one_line(needs_you)
             if question and not worker.open:
                 raise _Refused(f"{worker.pane} is finished and closed; it can't be waiting")
             agent = snap.agent_in(worker.pane)
+            # herdr itself announces an agent at a dialog.
+            at_dialog = agent is not None and agent.status == "blocked"
+            if question and question != worker.question and not at_dialog:
+                toasts.append((f"Needs you: {_called(worker)}", question))
             # A worker asks in the middle of its turn, whatever herdr shows.
             mid_turn = itself or (agent is not None and agent.status == "working")
             worker.ask(question, agent, mid_turn=mid_turn)
+        if pr is not None:
+            if cfg.crew_pr_toasts and numbers["pr"] not in (None, worker.pr):
+                toasts.append((f"PR #{numbers['pr']}", _called(worker)))
+            worker.pr = numbers["pr"]
         return CrewResult("reported", worker.pane)
 
     res = _change_crew(h, cfg, change, report)
     if res.ok:
         report(f"reported for {res.pane}")
+        for title, body in toasts:
+            _toast(h, title, body, report)
     return res
 
 
@@ -754,15 +780,20 @@ def crew_finish(
 def crew_end(h: Herdr, cfg: Config, *, report: Report = _quiet) -> CrewResult:
     """Say the run is over. Workers still open stay listed until their tabs
     close; with none, the crew is forgotten."""
+    toasts: list[tuple[str, str]] = []
 
     def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
         mine = _own_crew(found, me)
+        if not mine.ended and mine.head:
+            toasts.append((f"Crew finished: {mine.head.workspace_label}", mine.goal))
         mine.ended = True
         return CrewResult("ended", left=[w.pane for w in mine.workers if w.open])
 
     res = _change_crew(h, cfg, change, report)
     if res.ok:
         report("run ended" + (f"; still open: {', '.join(res.left)}" if res.left else ""))
+        for title, body in toasts:
+            _toast(h, title, body, report)
     return res
 
 
@@ -775,20 +806,82 @@ class SyncResult:
 
     action: str  # synced | waiting (another sync is about to do it) | not-connected | failed
     changed: list[str] = field(default_factory=list)  # the panes reported
+    workspaces: list[str] = field(default_factory=list)  # the workspaces reported
     view: str = ""  # the agents list's order: set | cleared | "" (as it was)
     error: str = ""
+
+
+@dataclass
+class PartState:
+    """A part of corral's layout, in the user's herdr config."""
+
+    name: str
+    state: str  # current | missing | customized | unknown
+
+
+@dataclass
+class HerdrStatus:
+    """How far corral is connected to herdr (DEC-42)."""
+
+    connected: bool = False  # as a sync decides it
+    herdr: str | None = None  # its version; None without a herdr that says
+    supported: bool = False  # it is recent enough
+    plugin: str = "unknown"  # linked | disabled | missing | unknown
+    config: str = ""  # the path of herdr's config
+    parts: list[PartState] = field(default_factory=list)
+    error: str = ""
+
+
+def _plugin_state(h: Herdr) -> str:
+    """corral's plugin in herdr: "linked", "disabled", "missing", or "unknown"
+    when herdr can't say. Raises only without a herdr to ask."""
+    try:
+        enabled = h.plugins().get(sidebar.PLUGIN_ID)
+    except HerdrError as e:
+        if e.code == "herdr_missing":
+            raise
+        return "unknown"
+    return "missing" if enabled is None else ("linked" if enabled else "disabled")
 
 
 def herdr_connected(h: Herdr) -> bool:
     """Whether corral's herdr plugin is linked and enabled. If herdr can't
     say, it isn't: a line missing costs less than changing the sidebar of
     someone who never connected corral."""
+    return _plugin_state(h) == "linked"
+
+
+def herdr_status(h: Herdr) -> HerdrStatus:
+    """What is connected. Changes nothing and needs no running server; what
+    can't be read is in the result, never raised."""
+    res = HerdrStatus()
+    errors = []
     try:
-        return h.plugins().get(sidebar.PLUGIN_ID, False)
+        res.herdr = h.version() or None
+        res.supported = sidebar.supported(res.herdr or "")
+        res.plugin = _plugin_state(h)
+        if res.plugin == "unknown":
+            errors.append("herdr didn't list its plugins")
     except HerdrError as e:
-        if e.code == "herdr_missing":
-            raise
-        return False
+        errors.append(e.message)
+    res.connected = res.plugin == "linked"
+    found: dict | None = None
+    path = sidebar.herdr_config()
+    if path is None:
+        errors.append("herdr's config: its path names an unknown user")
+    else:
+        res.config = str(path)
+        try:
+            found = tomllib.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            found = {}
+        except (OSError, ValueError) as e:
+            errors.append(f"{path}: can't read herdr's config: {e}")
+    res.parts = [
+        PartState(p.name, "unknown" if found is None else p.state(found)) for p in sidebar.layout()
+    ]
+    res.error = "; ".join(errors)
+    return res
 
 
 def herdr_sync(h: Herdr, config_file: Path) -> SyncResult:
@@ -819,6 +912,18 @@ def herdr_sync(h: Herdr, config_file: Path) -> SyncResult:
                     raise
             else:
                 res.changed.append(pane.id)
+        marks = sidebar.spaces(found, snap, cfg)
+        for ws in snap.workspaces:
+            values = sidebar.changes(ws.tokens, marks[ws.id])
+            if not values:
+                continue
+            try:
+                h.report_workspace(ws.id, sidebar.SOURCE, values)
+            except HerdrError as e:
+                if e.code != "workspace_not_found":  # likewise
+                    raise
+            else:
+                res.workspaces.append(ws.id)
         res.view = _order_agents(h, any(sidebar.ORDER in s.values for s in want.values()))
         return res
 

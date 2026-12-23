@@ -395,6 +395,25 @@ def test_what_a_pane_displays_is_read_and_reported(stub):
     ]
 
 
+def test_what_a_workspace_displays_is_read_and_reported(stub):
+    shows = {"workspace_id": "w1", "tokens": {"corral_lead": "💎"}}
+    stub({"stdout": ok({"workspaces": [shows, {"workspace_id": "w2"}]})})
+    assert [w.tokens for w in Herdr().workspaces()] == [{"corral_lead": "💎"}, {}]
+    Herdr().report_workspace("w1", "corral", {"a": "b=c", "d": None})
+    start = ["workspace", "report-metadata", "w1", "--source", "corral"]
+    assert stub.calls()[1:] == [[*start, "--token", "a=b=c", "--clear-token", "d"]]
+
+
+def test_a_toast_that_isnt_shown_is_no_error(stub):
+    stub({"stdout": ok({"shown": False, "reason": "rate_limited"})}, {"stdout": ok({})})
+    Herdr().notify("Needs you: Opus•high", "--force it?")
+    Herdr().notify("Crew finished: shop", "")
+    assert stub.calls() == [
+        ["notification", "show", "Needs you: Opus•high", "--body", "--force it?"],
+        ["notification", "show", "Crew finished: shop"],
+    ]
+
+
 @pytest.fixture
 def server(stub, monkeypatch):
     """server(*answers) listens where `herdr status` says and gives each request

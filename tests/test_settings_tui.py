@@ -429,7 +429,7 @@ async def test_add_remove_and_reorder_default_agents(app, cfg_path):
 
 
 async def test_favorite_commands_are_added_edited_reordered_and_removed(app, cfg_path):
-    async with app.run_test(size=(80, 60)) as pilot:
+    async with app.run_test(size=(80, 70)) as pilot:
         s = await open_settings(pilot, app)
         await show_tab(pilot, s, "tab-agents")
         await pilot.click("#command-add")
@@ -1005,17 +1005,20 @@ async def test_the_plugin_switch_saves_and_reloads(app, cfg_path, harness_calls)
     assert cfg_path.read_text().startswith("# mine\n")
 
 
-async def test_the_finished_workers_switch_saves_and_reloads(app, cfg_path):
+async def test_the_crew_switches_save_and_reload(app, cfg_path):
     async with app.run_test(size=(160, 60)) as pilot:
         s = await open_settings(pilot, app)
         assert s.query_one("#crew-close", Switch).value is True
+        assert s.query_one("#crew-pr-toasts", Switch).value is False
         s.query_one("#crew-close", Switch).value = False
+        s.query_one("#crew-pr-toasts", Switch).value = True
         await pilot.press("ctrl+s")
         await settle(pilot, app)
-        assert app.cfg.crew_finished == "keep"
+        assert (app.cfg.crew_finished, app.cfg.crew_pr_toasts) == ("keep", True)
         s = await open_settings(pilot, app)
         assert s.query_one("#crew-close", Switch).value is False
-    assert saved(cfg_path)["crew"] == {"finished": "keep"}
+        assert s.query_one("#crew-pr-toasts", Switch).value is True
+    assert saved(cfg_path)["crew"] == {"finished": "keep", "pr_toasts": True}
     assert cfg_path.read_text().startswith("# mine\n")
 
 

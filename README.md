@@ -116,6 +116,7 @@ corral tab sonnet --new                 # another one: Sonnet•medium-2
 corral tab opus/high --prompt "fix the failing tests"   # and give its agent a first task
 corral name-orchestrator                # make this session an orchestrator; name its tab 💎
 corral crew                             # orchestrators, their agents and what each is on
+corral herdr                            # whether herdr's sidebar shows them
 corral stop "Opus•high"                 # by tab label, agent name or pane id
 corral close courses --dry-run          # what closing would take with it
 corral reveal shop/api                  # open its folder in Finder (xdg-open on Linux)
@@ -193,14 +194,16 @@ orchestrator.
 
 ### Crews in herdr's sidebar
 
-With herdr 0.9.5 or later, corral can show its crews in herdr's agents list. It
-reports nothing to herdr until its herdr plugin is linked there and enabled, and
-no corral command links it yet
+With herdr 0.9.5 or later, corral can show its crews in herdr's agents list,
+spaces list and tab bar. It reports nothing to herdr until its herdr plugin is
+linked there and enabled, and no corral command links it yet
 ([#201](https://github.com/chocs-cat/corral/issues/201)). Once it is, corral
-gives each agent a name and values, and herdr's config says where they go:
+gives agents and spaces their values, and herdr's config says where they go:
 `corral herdr print` outputs that layout. Put it in herdr's `config.toml`, in
-place of any `[ui.sidebar.agents]` there, and run `herdr server reload-config`.
-A crew then looks like this:
+place of any `[ui.sidebar.agents]` and `[ui.sidebar.spaces]` there, and run
+`herdr server reload-config`. If the file has a `[ui]` table already, add only
+the printed entry to its `tab_bar_right`: herdr ignores a whole file that has
+two. A crew then looks like this in the agents list:
 
 ```
 ● 💎 · chocs-cat/corral
@@ -238,6 +241,46 @@ with its own agents right after it. The other agents follow in the order herdr's
 another plugin's until the crew is gone. `group = false` under `[crew]` (settings
 screen: Agents) leaves the order alone; an agent then says whose it is, `for 💎
 chocs-cat/corral`, instead of `└`.
+
+In the spaces list, an orchestrator's space and one it opened look like this:
+
+```
+● 💎 · chocs-cat/corral
+master · ↑2
+1 blocked
+2 working · 1 idle
+3 finished
+Release 0.18
+
+● api
+feat/auth
+for 💎 chocs-cat/corral
+```
+
+- The counts cover the orchestrator's agents in every project. `blocked` also
+  counts those with a question for you, `idle` those that stopped without a
+  recorded result, and `finished`, until the run ends, those whose tab has
+  closed too. Zeros are left out.
+- The last line is the run's goal. Once the run is over it reads `✓ Release
+  0.18`, until the last of its agents' tabs closes.
+- Two orchestrators in one space share its counts, and the goal set last shows.
+- An orchestrator whose tab closed, or that exited, marks no space.
+
+The right end of the tab bar has one total over all crews, such as `💎 1 blocked
+· 2 working · 1 idle · 3 finished`, up to 5 seconds late. It also counts agents
+whose orchestrator is gone. With no crew it is empty.
+
+herdr also shows a notification, if its `[ui.toast]` settings allow them, when
+an orchestrator says its run is over, and when an agent is left with a question
+for you that it asked in text: herdr announces dialogs itself. With `pr_toasts =
+true` under `[crew]` (settings screen: Agents), so does each new pull request an
+agent reports. herdr drops one that comes right after another, so none says
+anything the lists don't.
+
+`corral herdr` says what is connected and changes nothing: herdr's version,
+whether the plugin is linked, and whether herdr's config has each part of the
+layout (`current`), has something of yours there (`customized`), or nothing
+(`missing`).
 
 The commands that change a crew report at once. The plugin runs `corral herdr
 sync` when an agent's state changes, a tab is renamed or closes, and after a
@@ -436,6 +479,7 @@ install = false                     # don't offer or update corral's agent plugi
 [crew]
 finished = "keep"                   # leave a finished worker's tab open; default "close"
 group = false                       # keep herdr's own order in its agents list; default true
+pr_toasts = true                    # herdr announces each new pull request; default false
 ```
 
 ### The utility tab's layout

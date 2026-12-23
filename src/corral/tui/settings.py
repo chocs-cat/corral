@@ -900,6 +900,14 @@ class SettingsScreen(Screen[Config | None]):
                     "orchestrator with its agents under it; off: herdr's own order",
                     classes="hint",
                 )
+                with Horizontal(classes="row"):
+                    yield SwitchLabel("PR toasts", classes="field")
+                    yield Switch(c.crew_pr_toasts, id="crew-pr-toasts")
+                yield Static(
+                    "once corral is connected to herdr: a notification there when an "
+                    "orchestrator's agent reports a new pull request",
+                    classes="hint",
+                )
                 yield Static("Favorite commands", classes="section")
                 yield Static(
                     "What you can send a new agent as its first prompt, in order: "
@@ -1869,6 +1877,7 @@ class SettingsScreen(Screen[Config | None]):
             plugin_install=self.query_one("#plugin-install", Switch).value,
             crew_finished="close" if self.query_one("#crew-close", Switch).value else "keep",
             crew_group=self.query_one("#crew-group", Switch).value,
+            crew_pr_toasts=self.query_one("#crew-pr-toasts", Switch).value,
         )
 
     def dirty(self) -> bool:

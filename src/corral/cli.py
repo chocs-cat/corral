@@ -6,8 +6,8 @@
     corral tab SPEC... ...      open agent tab(s)
     corral name-orchestrator    make this session an orchestrator, and name its tab
     corral crew [goal|add|report|finish|end]  an orchestrator's crew: show or update it
-    corral herdr [print|sync]   crews in herdr's sidebar: the layout for herdr's
-                                config; report the crews to herdr again
+    corral herdr [print|sync]   crews in herdr's sidebar: what is connected; the
+                                layout for herdr's config; report them again
     corral stop TARGET... ...   stop agents
     corral close WS... ...      close whole workspaces
     corral reveal [TARGET]      open a folder in the file manager
@@ -213,11 +213,40 @@ def cmd_crew_end(ctx: Ctx) -> int:
     return _crew_change(ctx, ops.crew_end)
 
 
+HERDR_PARTS = {"agents": "agents list", "spaces": "spaces list", "tab_bar": "tab bar"}
+
+
+def cmd_herdr(ctx: Ctx) -> int:
+    # No need_herdr: it says what is there, whether or not a server runs.
+    res = ops.herdr_status(ctx.herdr)
+    ctx.emit(res)
+    if ctx.json:
+        return EXIT_OK
+    old = "" if res.supported or not res.herdr else f" (crews need {sidebar.MIN_HERDR} or later)"
+    print(f"herdr        {res.herdr or 'unknown'}{old}")
+    print(f"plugin       {res.plugin}")
+    print(f"config       {config.tilde(Path(res.config)) if res.config else 'unknown'}")
+    for p in res.parts:
+        print(f"{HERDR_PARTS[p.name]:<12} {p.state}")
+    if res.error:
+        print(f"couldn't read everything: {res.error}")
+    if not res.connected:
+        print("Not connected: corral reports nothing to herdr.")
+    elif any(p.state != "current" for p in res.parts):
+        print("Connected, but a part that isn't current may not show crews: `corral herdr print`")
+        print("outputs them all.")
+    else:
+        print("Connected.")
+    return EXIT_OK
+
+
 def cmd_herdr_print(ctx: Ctx) -> int:
     parts = sidebar.layout()
-    ctx.emit({"parts": parts})
+    ctx.emit({"parts": [{"name": p.name, "toml": p.toml} for p in parts]})
     if not ctx.json:
-        print("# corral's part of herdr's config: crews in the sidebar's agents list")
+        print("# corral's parts of herdr's config: crews in the agents and spaces lists, and")
+        print("# their total in the tab bar. If your file has a [ui] table already, add only the")
+        print("# entry to its tab_bar_right: herdr ignores a whole file that has two.")
         print("\n".join(p.toml for p in parts), end="")
     return EXIT_OK
 
@@ -598,7 +627,7 @@ def cmd_config(ctx: Ctx) -> int:
             "hide_models": sorted(cfg.hide_models),
             "favorites": list(cfg.favorites),
             "plugin": {"install": cfg.plugin_install},
-            "crew": {"finished": cfg.crew_finished, "group": cfg.crew_group},
+            "crew": config.crew_data(cfg),
         }
         print(json.dumps(shown, indent=2, ensure_ascii=False))
     return EXIT_OK
@@ -961,18 +990,24 @@ def build_parser() -> argparse.ArgumentParser:
     hd = sub.add_parser(
         "herdr",
         parents=[common],
-        help="crews in herdr's sidebar",
-        description="Show orchestrators' crews in herdr's sidebar (herdr 0.9.5 or later). "
-        "Nothing is reported to herdr unless corral's herdr plugin is linked and enabled.",
+        help="crews in herdr's sidebar and tab bar",
+        description="Show orchestrators' crews in herdr's sidebar and tab bar (herdr 0.9.5 or "
+        "later). Nothing is reported to herdr unless corral's herdr plugin is linked and enabled. "
+        "Bare, `corral herdr` says whether it is, and which parts of corral's layout herdr's "
+        "config has. It changes nothing and needs no running herdr.",
     )
-    hd_sub = hd.add_subparsers(dest="herdr_command", metavar="COMMAND", required=True)
+    hd.set_defaults(func=cmd_herdr, load=config.load_sidebar)
+    hd_sub = hd.add_subparsers(dest="herdr_command", metavar="COMMAND")
     pr = hd_sub.add_parser(
         "print",
         parents=[common],
         help="the layout to put in herdr's config",
-        description="Print the part of herdr's config.toml that lays out its agents list for "
-        "crews, for herdr's default sidebar width of 26 columns. Put it there yourself, in "
-        "place of any [ui.sidebar.agents] you have, then run `herdr server reload-config`. "
+        description="Print the parts of herdr's config.toml that show crews: the agents and "
+        "spaces lists, for herdr's default sidebar width of 26 columns, and the tab bar's "
+        "total. Put them there yourself, in place of any [ui.sidebar.agents] and "
+        "[ui.sidebar.spaces] you have; with a [ui] table already there, add only the entry to "
+        "its tab_bar_right, as herdr ignores a whole file that has two. Then "
+        "run `herdr server reload-config`. "
         "It changes nothing and holds no path, and needs neither the plugin nor a running "
         "herdr.",
     )
@@ -981,7 +1016,7 @@ def build_parser() -> argparse.ArgumentParser:
         "sync",
         parents=[common],
         help="report the crews to herdr again",
-        description="Bring what herdr's agents list shows to what the crew records say, "
+        description="Bring what herdr's agents and spaces lists show to what the crew records say, "
         "reporting only what differs. corral's herdr plugin runs it when an agent's state "
         "changes and after a herdr restart, and the commands that change a crew do the same. "
         "Without the plugin it says so and changes nothing.",

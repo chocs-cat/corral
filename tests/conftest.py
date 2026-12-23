@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from corral import cli, config, harnesses, ops, plugin
+from corral import cli, config, harnesses, ops, plugin, sidebar
 from corral.config import Config, Utility
 from corral.tui import settings
 from tests.crew_helpers import session, sit_in
@@ -71,6 +71,18 @@ def boss(herdr, cfg, root, monkeypatch) -> str:
     sit_in(monkeypatch, herdr, pane)
     ops.name_orchestrator(herdr, cfg)
     return pane
+
+
+@pytest.fixture
+def connected(herdr) -> None:
+    """corral's herdr plugin is linked: only then does herdr get anything (DEC-42)."""
+    herdr.linked[sidebar.PLUGIN_ID] = True
+
+
+@pytest.fixture
+def sync(run):
+    """Sync as the plugin does; returns the exit code."""
+    return lambda: run("herdr", "sync")
 
 
 @pytest.fixture(autouse=True)

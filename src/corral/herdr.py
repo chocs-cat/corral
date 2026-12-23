@@ -44,6 +44,8 @@ class Workspace:
     agent_status: str = ""
     tab_count: int = 0
     focused: bool = False
+    # Display only, and lost when herdr restarts: the values reported by name.
+    tokens: Mapping[str, str] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True)
@@ -159,6 +161,13 @@ def _agent(a: dict) -> Agent:
     )
 
 
+def _token_options(values: Mapping[str, str | None]) -> list[str]:
+    argv = []
+    for key, value in values.items():
+        argv += ["--clear-token", key] if value is None else ["--token", f"{key}={value}"]
+    return argv
+
+
 class Herdr:
     """Real herdr, via subprocess. Tests substitute a fake with the same
     methods (tests/fake_herdr.py)."""
@@ -244,6 +253,24 @@ class Herdr:
         m = re.search(r"--kind\b.*?\[possible values: ([^\]]+)\]", out, re.S)
         return [k.strip() for k in m.group(1).split(",")] if m else list(AGENT_KINDS)
 
+    def version(self) -> str:
+        """The installed herdr's version, "" when it doesn't say. Works
+        without a server."""
+        try:
+            out = subprocess.run(
+                [self.binary, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                stdin=subprocess.DEVNULL,
+            ).stdout
+        except FileNotFoundError as e:
+            raise HerdrError("herdr_missing", f"{self.binary} is not on PATH") from e
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise HerdrError("", f"{self.binary} --version: {e}") from e
+        m = re.search(r"\d+\.\d+\.\d+\S*", out)
+        return m.group() if m else ""
+
     def call(self, *args: str) -> dict:
         try:
             proc = subprocess.run(
@@ -279,6 +306,7 @@ class Herdr:
                 w.get("agent_status") or "",
                 w.get("tab_count") or 0,
                 bool(w.get("focused")),
+                w.get("tokens") or {},
             )
             for w in self.call("workspace", "list").get("workspaces", [])
         ]
@@ -339,9 +367,16 @@ class Herdr:
         argv = ["pane", "report-metadata", pane, "--source", source]
         if name is not None:
             argv += ["--display-agent", name] if name else ["--clear-display-agent"]
-        for key, value in values.items():
-            argv += ["--clear-token", key] if value is None else ["--token", f"{key}={value}"]
-        self.call(*argv)
+        self.call(*argv, *_token_options(values))
+
+    def report_workspace(self, ws: str, source: str, values: Mapping[str, str | None]) -> None:
+        """Set the values herdr displays for a workspace, likewise."""
+        self.call("workspace", "report-metadata", ws, "--source", source, *_token_options(values))
+
+    def notify(self, title: str, body: str) -> None:
+        """Show a toast, if the user's herdr shows any. It may well not, as
+        when another came just before; herdr then answers all the same."""
+        self.call("notification", "show", title, *(["--body", body] if body else []))
 
     def set_agent_view(self, source: str, label: str, sort: list[dict]) -> None:
         """Order the agents list, in place of any other view. herdr shows
