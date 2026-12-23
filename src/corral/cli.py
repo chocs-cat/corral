@@ -73,6 +73,7 @@ class Ctx:
             root=getattr(args, "root", None),
         )
         self.herdr = Herdr()
+        self.argv: list[str] = []  # as typed, for the TUI's restart
 
     def report(self, line: str, error: bool = False) -> None:
         # In --json mode stdout is reserved for the result.
@@ -705,8 +706,28 @@ def cmd_tui(ctx: Ctx) -> int:
             raise ConfigError(f"root is not a directory: {ctx.cfg.root}")
     # A bad root from the config file opens the TUI's settings instead.
     path = config.config_file(ctx.args.config)
-    run(ctx.cfg, path, override, look=_may_offer(ctx))
-    return EXIT_OK
+    upgraded = run(ctx.cfg, path, override, look=_may_offer(ctx))
+    return EXIT_OK if upgraded is None else _restart(ctx, upgraded)
+
+
+def _restart(ctx: Ctx, upgraded: selfupgrade.Install) -> int:
+    """Become the corral that has just replaced this one, with the same options,
+    environment and folder (DEC-43). This one's files may be gone, so nothing
+    here may import anything."""
+    command = selfupgrade.restart_command(upgraded, sys.argv[0])
+    sys.stdout.flush()
+    sys.stderr.flush()
+    selfupgrade.forget_typing()
+    try:
+        os.execv(command[0], [*command, *ctx.argv])
+    except OSError as e:
+        again = shlex.join(["corral", *ctx.argv])
+        print(
+            f"corral was upgraded, but couldn't restart ({command[0]}: {e.strerror}): "
+            f"run `{again}` to start it",
+            file=sys.stderr,
+        )
+    return EXIT_FAILED
 
 
 def _is_terminal(stream: TextIO | None) -> bool:
@@ -1450,6 +1471,7 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_OK
     try:
         ctx = Ctx(args)
+        ctx.argv = sys.argv[1:] if argv is None else argv
         asked = False
         if _plugin_look_wanted(ctx):
             try:

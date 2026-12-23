@@ -20,6 +20,7 @@ run on one."""
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
@@ -29,6 +30,7 @@ import shutil
 import site
 import subprocess
 import sys
+import termios
 import tomllib
 import urllib.error
 import urllib.request
@@ -445,6 +447,28 @@ def run(
     else:
         result.action = "upgraded"
     return result
+
+
+def forget_typing() -> None:
+    """Drop what was typed while an installer ran: a key meant for it, or for
+    nothing, would answer the next question or act in the restarted TUI."""
+    with contextlib.suppress(OSError, ValueError, AttributeError, termios.error):
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+
+
+def restart_command(install: Install, argv0: str) -> list[str]:
+    """What starts the installed corral, once it has replaced this one, which was
+    started as `argv0`. By that same path where it leads there: the record of
+    which corral keeps its plugins up to date knows it by it (DEC-33, DEC-42)."""
+    installed, started = list(install.ask[:-1]), Path(argv0)
+    try:
+        # pip writes the command again where it was; its `ask` is the interpreter.
+        same = install.via == "pip" or started.samefile(installed[0])
+        if started.name == "corral" and same and os.access(started, os.X_OK):
+            return [str(started.absolute())]
+    except OSError:
+        pass  # that path is gone
+    return installed
 
 
 def _installed_version(ask: tuple[str, ...]) -> str | None:

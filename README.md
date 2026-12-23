@@ -77,6 +77,13 @@ hasn't changed afterwards, as for an install pinned to a version: corral leaves
 the pin to you. It can't upgrade a checkout, an install from git, a file or a
 URL, or one made some other way, such as `uv pip install`, and says so.
 
+In the TUI, `U` opens the upgrades screen, with corral first. After its own
+upgrade the TUI restarts as the new version, in the same terminal and with the
+same options; your agents and workspaces aren't touched. If the TUI is still
+working on something, such as opening a project, the upgrade waits for that and
+says so. *Upgrade all* does corral last. When the upgrade fails, the TUI says
+why and stays open.
+
 corral also looks for a newer release by itself, once a day and in the
 background, where it can upgrade your install. When one is out, the TUI says so
 once and keeps `↑` and the new version in its header, and a command at a terminal
@@ -123,10 +130,10 @@ corral harnesses             # installed and latest versions, how each was insta
 corral harnesses upgrade     # upgrade them (or name one: corral harnesses upgrade codex)
 ```
 
-A harness already on the latest version is left alone. In the TUI, `U` opens
-the upgrades screen: each harness's installed and latest version, how it was
-installed and the upgrade command, with an Upgrade button for each and one
-for all. The settings screen's Harnesses tab sets your own upgrade command
+A harness already on the latest version is left alone. The TUI's upgrades
+screen (`U`) lists both under corral itself, each with its installed and latest
+version, how it was installed, the upgrade command and an Upgrade button, and
+one button for all. The settings screen's Harnesses tab sets your own upgrade command
 for a harness (`[harnesses.<name>] command` in the config file). Agents
 already running keep their version until restarted.
 
@@ -473,7 +480,7 @@ answered. If you open another dialog or screen before the question for `x` or
 | `/` | filter the list by path: enter or `↓` goes to the list, esc clears the filter |
 | `g` `q` | refresh, quit |
 | `?` | list every key |
-| `U` | upgrades: Claude Code's and Codex's versions, and upgrading them |
+| `U` | upgrades: corral's, Claude Code's and Codex's versions, and upgrading them |
 | `,` | settings |
 
 ### Favorite commands

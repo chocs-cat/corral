@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import subprocess
 from collections.abc import Callable, Generator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
@@ -32,6 +33,7 @@ from textual.widgets import (
     RichLog,
     Static,
 )
+from textual.worker import get_current_worker
 
 from corral import (
     __version__,
@@ -96,6 +98,32 @@ class NodeState:
 
 def status_text(status: str) -> Text:
     return Text("●", style=STATUS_STYLE.get(status, "dim"))
+
+
+class Threads(ThreadPoolExecutor):
+    """The threads asyncio.to_thread uses, knowing which calls are still
+    running: a cancelled worker leaves its call to finish."""
+
+    def __init__(self) -> None:
+        super().__init__(thread_name_prefix="corral")
+        self.running: set[Future] = set()
+
+    def submit(self, fn, /, *args, **kwargs):
+        call = super().submit(fn, *args, **kwargs)
+        self.running.add(call)
+        call.add_done_callback(self.running.discard)
+        return call
+
+
+# What a worker group is doing, for someone who has to wait for it.
+DOING = {
+    "looks": "looking at corral's plugin and its connection to herdr",
+    "herdr": "updating herdr's sidebar",
+    "herdr-change": "changing herdr's config",
+    "favorites": "saving your favorites",
+    "upgrades-check": "checking Claude Code's and Codex's versions",
+    "upgrades-check-corral": "checking corral's version",
+}
 
 
 # --- app ---------------------------------------------------------------------
@@ -205,7 +233,7 @@ class CorralApp(App):
             "U",
             "upgrades",
             "Upgrades",
-            tooltip="Claude Code's and Codex's versions, and upgrading them; "
+            tooltip="corral's, Claude Code's and Codex's versions, and upgrading them; "
             "↑ in the header names a newer corral",
         ),
         Binding("question_mark", "keys", "Keys", tooltip="Show this list"),
@@ -254,6 +282,10 @@ class CorralApp(App):
         self.release: str | None = None
         self.announced: set[str] = set()
         self.release_look: subprocess.Popen[bytes] | None = None
+        # corral upgrades itself: nothing new starts (DEC-43)
+        self.standstill = False
+        self.look_cut = False  # the looks ended early for it
+        self.threads = Threads()
 
     # layout
 
@@ -275,6 +307,7 @@ class CorralApp(App):
         yield KeysBar(self.main_keys(), self.useful_actions, self.filter_keys)
 
     def on_mount(self) -> None:
+        asyncio.get_running_loop().set_default_executor(self.threads)
         self.title = f"corral {__version__}"
         self.sub_title = config.tilde(self.cfg.root)
         table = self.query_one("#projects", DataTable)
@@ -322,6 +355,8 @@ class CorralApp(App):
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         # False: disabled. What the keys bar shows is useful_actions' business.
         if action in self.MAIN_SCREEN_ACTIONS and len(self.screen_stack) > 1:
+            return False
+        if action == "command_palette" and self.standstill:  # it can quit
             return False
         if action == "move_favorite":
             with contextlib.suppress(NoMatches):  # before the list is mounted
@@ -397,6 +432,9 @@ class CorralApp(App):
                 asked = await self._plugin_look()
             finally:
                 self.plugin_look_state = "done"
+        if self.standstill:
+            self.look_cut = True
+            return
         if self.cfg.herdr_offer and not asked:
             self.herdr_look_state = "looking"
             try:
@@ -415,8 +453,12 @@ class CorralApp(App):
     async def may_ask(self, wanted: Callable[[], bool]) -> bool:
         """Wait until a question can open by itself: nothing else is on top
         (the settings a missing root opens) and nobody types. False when it
-        isn't `wanted` any more, turned off in the settings meanwhile."""
+        isn't `wanted` any more, turned off in the settings meanwhile, or
+        corral is about to upgrade itself; that asks again if it fails."""
         while wanted():
+            if self.standstill:
+                self.look_cut = True
+                return False
             if len(self.screen_stack) == 1 and not self.asking and not self.typing():
                 return True
             await asyncio.sleep(0.1)
@@ -563,7 +605,7 @@ class CorralApp(App):
             return
         if self.release_look is not None and self.release_look.poll() is not None:
             self.release_look = None  # it ended
-        if self.cfg.upgrade_check and self.release_look is None:
+        if self.cfg.upgrade_check and self.release_look is None and not self.standstill:
             self.release_look = notice.look_if_due(self.install)
         self.show_release()
 
@@ -618,6 +660,36 @@ class CorralApp(App):
 
     def action_upgrades(self) -> None:
         self.push_screen(UpgradeScreen(self.cfg))
+
+    # corral's own upgrade: its files change under it, so it starts nothing new,
+    # and what it is doing ends first (DEC-43)
+
+    def stand_still(self) -> None:
+        """Start nothing more. The timers go on, and do nothing."""
+        self.standstill = True
+
+    def unfinished(self) -> list[str]:
+        """What the app is still doing, but for the worker that asks, in words;
+        what it has started since `stand_still` too, so ask until there is none."""
+        me = get_current_worker()
+        out = [f"working on {rel}" for rel in sorted(self.busy - {OTHERS})]
+        if OTHERS in self.busy:
+            out.append("closing the other workspaces")
+        groups = {w.group for w in self.workers if w is not me and not w.is_finished}
+        out += [what for group, what in DOING.items() if group in groups]
+        if not out and groups:
+            out.append("refreshing the project list")
+        elif not out and self.threads.running:
+            out.append("finishing what was started before")
+        return out
+
+    def go_on(self) -> None:
+        """As before `stand_still`: the upgrade didn't happen."""
+        self.standstill = False
+        self.action_rescan()
+        if self.look_cut:
+            self.look_cut = False
+            self.look_around()
 
     # settings
 
@@ -684,6 +756,8 @@ class CorralApp(App):
 
     @work(exclusive=True, group="scan")
     async def action_rescan(self) -> None:
+        if self.standstill:
+            return
         tree = await asyncio.to_thread(projects.scan, self.cfg)
         # Pick up favorites changed elsewhere (`corral favorite`, an editor):
         # only that key, so the session's root override stays (DEC-5). Under
@@ -701,7 +775,7 @@ class CorralApp(App):
 
     @work(exclusive=True, group="refresh")
     async def action_refresh(self) -> None:
-        if self.scanned:
+        if self.scanned and not self.standstill:
             await self._refresh_herdr()
 
     async def _refresh_herdr(self) -> None:
@@ -930,6 +1004,8 @@ class CorralApp(App):
 
     @work(exclusive=True, group="details")
     async def update_details(self) -> None:
+        if self.standstill:
+            return
         with contextlib.suppress(NoMatches):  # the app is tearing down its widgets
             await self._update_details()
 
@@ -1390,6 +1466,7 @@ def run(
     root_override: str | None = None,
     *,
     look: bool,
-) -> None:
-    """`look`: whether corral may offer things, and update what it installed, by itself."""
-    CorralApp(cfg, config_path=config_path, root_override=root_override, look=look).run()
+) -> selfupgrade.Install | None:
+    """`look`: whether corral may offer things, and update what it installed, by itself.
+    Returns the install that was upgraded, for the caller to start it again."""
+    return CorralApp(cfg, config_path=config_path, root_override=root_override, look=look).run()
