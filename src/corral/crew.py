@@ -339,17 +339,20 @@ def changing(socket: str) -> Generator[list[Crew]]:
 
 
 @contextmanager
-def showing(socket: str) -> Generator[bool]:
+def showing(socket: str, *, must: bool = False) -> Generator[bool]:
     """One corral at a time tells herdr what the records say, and must read
     them inside: then the last to write has read the newest. At most one more
     waits for its turn. False for any other, with nothing left to do: the one
-    waiting has yet to read, so it will show whatever this one would.
+    waiting has yet to read, so it will show whatever this one would. With
+    `must`, wait behind that one too: Busy instead of False.
 
     Not the records' own lock, which nothing slow may hold."""
     records = records_file(socket)
     try:
-        queue = _lock(records.with_suffix(".next"), wait=0)
+        queue = _lock(records.with_suffix(".next"), wait=LOCK_WAIT_S if must else 0)
     except Busy:
+        if must:
+            raise
         queue = None
     if queue is None:
         yield False

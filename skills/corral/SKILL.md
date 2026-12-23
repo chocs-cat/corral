@@ -236,6 +236,25 @@ with the parts `agents`, `spaces` and `tab_bar`; it changes nothing. A config
 with a `[ui]` table already takes only the entry in `tab_bar`'s `tab_bar_right`:
 herdr ignores a whole file that has two.
 
+`corral herdr install` connects corral: it links its herdr plugin and adds the
+layout's missing parts to the user's herdr config. **Run it only when the user
+asks for it.** Show them `corral herdr install --dry-run --json` first, then pass
+`--yes`: with `--json`, or without a terminal, it can't ask, so without `--yes`
+it changes nothing, answers `needs-yes` and exits `1`. `--plugin-only` leaves
+herdr's config alone, for a user who puts the printed layout there. It gives
+`{action, plugin, config, parts: [{name, action}], diff, backup, error}`:
+
+- `action` is `installed`, `current` (nothing to do), `planned` (a dry run),
+  `needs-yes` or `failed`, which exits `1` (`3` without herdr). With `planned` and
+  `needs-yes`, the rest says what it would do.
+- `plugin` is `linked` or `current`; when it `failed`, `linked` says that the
+  plugin was linked all the same.
+- A part is `added`, `current`, `customized` (the user's own) or `no-place` (the
+  file has nowhere to add it, such as an inline `ui` table). The last two are left
+  alone, which isn't a failure: offer the user `corral herdr print`.
+- `diff` is the change to the file at `config`, and `backup` the path of the file
+  as it was. After `failed` the config is as it was, unless `error` says otherwise.
+
 ## Stopping agents, closing workspaces
 
 ```sh

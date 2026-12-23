@@ -204,7 +204,9 @@ def test_the_record_is_per_real_file_and_never_guessed(tmp_path):
 
 def test_an_older_layout_on_record_still_comes_out():
     """The layout may change in a later corral (and take_out goes by the record)."""
-    older = sidebar.Part("agents", '[ui.sidebar.agents]\nrows = [["agent"]]\n', AGENTS.where)
+    older = sidebar.Part(
+        "agents", "agents list", '[ui.sidebar.agents]\nrows = [["agent"]]\n', AGENTS.where
+    )
     out, _, added = hc.add(MINE, [older, SPACES, TAB_BAR])
     assert add(out)[1] == ["customized", "current", "current"]
     assert take_out(out, added) == (MINE, ["removed"] * 3)

@@ -17,12 +17,18 @@ from __future__ import annotations
 
 import codecs
 import copy
+import difflib
 import hashlib
 import json
 import os
 import re
+import secrets
+import stat
+import tempfile
+import time
 import tomllib
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -314,3 +320,149 @@ def save(config: Path, record: Record | None) -> None:
         tmp.replace(path)
     except OSError as e:
         raise EditError(f"{path}: can't write what corral added to herdr's config: {e}") from e
+
+
+# --- the file ----------------------------------------------------------------------
+
+
+@dataclass
+class Found:
+    """herdr's config as it was when read, which is what an edit was made for."""
+
+    path: Path  # where herdr looks for it
+    real: Path  # the file itself, behind any symlink
+    data: bytes | None  # None: there is no file
+    mode: int = 0
+    made: list[Path] = field(default_factory=list)  # the folders `replace` made, innermost first
+
+    def same(self) -> bool:
+        """Whether the file is still as found."""
+        try:
+            now = read(self.path)
+        except EditError:
+            return False
+        return (now.real, now.data) == (self.real, self.data)
+
+
+def read(path: Path) -> Found:
+    """The config at `path`, there or not. EditError when corral can't edit it."""
+    path = path.absolute()
+    real = Path(os.path.realpath(path))
+    try:
+        if not path.exists():
+            if path.is_symlink():
+                raise EditError(f"{path}: a symlink to nothing")
+            return Found(path, real, None)
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise EditError(f"{path}: not a regular file")
+        return Found(path, real, path.read_bytes(), stat.S_IMODE(info.st_mode))
+    except OSError as e:
+        raise EditError(f"{path}: can't read herdr's config: {e}") from e
+
+
+def _write_new(path: Path, data: bytes, mode: int | None) -> None:
+    """Write a file that isn't there yet, with `mode` from the start; None for
+    what the user's new files get."""
+    with os.fdopen(
+        os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if mode is None else mode), "wb"
+    ) as f:
+        if mode is not None:
+            os.fchmod(f.fileno(), mode)  # the umask took some away
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+@contextmanager
+def copy_of(found: Found, data: bytes) -> Generator[Path]:
+    """`data` in a file for herdr to check, removed at the end. Beside the
+    config, as herdr resolves relative paths from the folder it is in; in a
+    folder of its own when that isn't there yet."""
+    mode = 0o600 if found.data is None else found.mode | stat.S_IRUSR
+    try:
+        with tempfile.TemporaryDirectory(prefix="corral-") as private:
+            folder = found.path.parent if found.path.parent.is_dir() else Path(private)
+            copy = folder / f".{found.path.name}.corral-check-{secrets.token_hex(4)}"
+            try:
+                _write_new(copy, data, mode)
+                yield copy
+            finally:
+                copy.unlink(missing_ok=True)
+    except OSError as e:
+        raise EditError(f"{found.path}: can't check a copy of it: {e}") from e
+
+
+def back_up(found: Found) -> Path | None:
+    """Copy the config as found beside the path herdr reads, never over
+    another file; None without one."""
+    if found.data is None:
+        return None
+    first = f"{found.path.name}.bak-corral-{time.strftime('%Y%m%d-%H%M%S')}"
+    for n in range(1, 100):
+        path = found.path.with_name(first if n == 1 else f"{first}-{n}")
+        try:
+            _write_new(path, found.data, found.mode)
+        except FileExistsError:
+            continue
+        except OSError as e:
+            path.unlink(missing_ok=True)
+            raise EditError(f"{path}: can't back up herdr's config: {e}") from e
+        return path
+    raise EditError(f"{found.path.with_name(first)}: too many backups")
+
+
+def replace(found: Found, data: bytes | None) -> None:
+    """Put `data` in the config's place at once, keeping its permissions and
+    any symlink to it; None deletes the file. EditError, with the file as it
+    is, when it isn't as found any more."""
+    real = found.real
+    tmp = real.with_name(f".{real.name}.corral-{secrets.token_hex(4)}")
+    try:
+        try:
+            if data is not None:
+                found.made = [d for d in real.parents if not d.exists()]
+                real.parent.mkdir(parents=True, exist_ok=True)
+                _write_new(tmp, data, None if found.data is None else found.mode)
+            if not found.same():
+                raise EditError(f"{found.path}: changed meanwhile, so corral left it alone")
+            if data is None:
+                real.unlink()
+            else:
+                tmp.replace(real)
+        finally:
+            tmp.unlink(missing_ok=True)
+    except OSError as e:
+        raise EditError(f"{found.path}: can't write herdr's config: {e}") from e
+
+
+def put_back(found: Found, written: bytes | None) -> bool:
+    """Undo `replace(found, written)`; False when the file has changed since."""
+    try:
+        now = read(found.path)
+        if now.real != found.real or now.data != written:
+            return False
+        now.mode = found.mode
+        if now.data is None and found.data is not None:
+            _write_new(found.real, found.data, found.mode)
+        else:
+            replace(now, found.data)
+        for folder in found.made:
+            folder.rmdir()
+    except (EditError, OSError):
+        return False
+    return True
+
+
+def diff(found: Found, data: bytes | None) -> str:
+    """What an edit changes, as a unified diff."""
+
+    def lines(text: bytes) -> list[str]:
+        out = [f"{line}\n" for line in text.decode("utf-8").split("\n")]
+        last = out.pop()[:-1]  # after the last line break: "" when the file ends in one
+        return [*out, f"{last}\n\\ No newline at end of file\n"] if last else out
+
+    name = str(found.path)
+    old = "/dev/null" if found.data is None else name
+    new = "/dev/null" if data is None else name
+    return "".join(difflib.unified_diff(lines(found.data or b""), lines(data or b""), old, new))

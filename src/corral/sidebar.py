@@ -338,6 +338,7 @@ class Part:
     a user may have customized one and not another (DEC-42)."""
 
     name: str
+    title: str  # for people
     toml: str
     where: tuple[str, ...] = ()  # the keys that lead to it
 
@@ -364,6 +365,7 @@ class Part:
 RED = "#e5484d"
 AGENTS = Part(
     "agents",
+    "agents list",
     f"""\
 [ui.sidebar.agents]
 row_gap = 1
@@ -391,6 +393,7 @@ rows = [
 # herdr's own two lines, then corral's.
 SPACES = Part(
     "spaces",
+    "spaces list",
     f"""\
 [ui.sidebar.spaces]
 row_gap = 1
@@ -417,6 +420,7 @@ TAB_BAR_COMMAND = (
 )
 TAB_BAR = Part(
     "tab_bar",
+    "tab bar",
     f"""\
 [ui]
 tab_bar_right = [
