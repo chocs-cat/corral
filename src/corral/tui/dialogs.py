@@ -373,8 +373,8 @@ class PluginOffer(Offer):
                 yield Static(
                     Content(
                         "The plugin's skills teach agents corral's CLI, and let a session "
-                        f"orchestrate others (/corral:orchestrator). It is pinned to corral "
-                        f"{self.version}, and kept there when corral is upgraded. Turn this "
+                        f"orchestrate others (/corral:orchestrator). It ships with corral "
+                        f"{self.version}, and is updated when corral is upgraded. Turn this "
                         "off in Settings (Harnesses); `corral plugin install` works either way."
                     )
                 )

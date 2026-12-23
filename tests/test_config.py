@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from corral import config
+from corral import config, plugin
 from corral.config import ConfigError
 
 
@@ -665,7 +665,7 @@ def test_the_readme_example_loads():
 
 
 def test_the_skills_control_center_example_loads():
-    skill = Path(__file__).parent.parent / "skills" / "corral" / "SKILL.md"
+    skill = plugin.SHIPPED / "skills" / "corral" / "SKILL.md"
     text = skill.read_text(encoding="utf-8").split("```toml\n")[1].split("```")[0]
     assert control_tabs(text) == (
         config.ControlTab("Monitor", command="btop"),

@@ -1041,7 +1041,7 @@ class SettingsScreen(Screen[Config | None]):
                     yield Switch(c.plugin_install, id="plugin-install")
                 yield Static(
                     "when corral starts, offer its agent plugin to each harness that lacks "
-                    "it, and keep an installed one pinned to this release; "
+                    "it, and keep an installed one up to date with corral; "
                     "`corral plugin install` works either way",
                     classes="hint",
                     markup=False,

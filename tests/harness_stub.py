@@ -1,17 +1,26 @@
 """Stub `claude` and `codex` executables for the plugin tests (DEC-33).
 
 Each keeps its plugin state in a JSON file and answers the plugin commands
-corral runs the way the real one does (the JSON shapes come from Claude Code
-2.1 and Codex 0.179), logging its argv. PATH holds only the stubs, so a
-harness left out is missing however the machine is set up."""
+corral runs the way the real one does (seen with Claude Code 2.1.357 and Codex
+0.180.0), logging its argv. PATH holds only the stubs, so a harness left out is
+missing however the machine is set up.
+
+What differs between the two, and corral relies on: Claude Code reads a folder
+marketplace in place, and Codex keeps a copy; Claude Code re-points a
+marketplace added from elsewhere, and Codex refuses; Codex lists nothing at all
+while its marketplace's folder is missing, and no plugin while the marketplace
+is removed; and both turn a disabled plugin on when told to install it."""
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+from corral import plugin as corral_plugin
 
 STUB = f"""#!{sys.executable}
 import json, os, sys
@@ -28,22 +37,50 @@ def done(code=0, out=""):
     sys.stdout.write(out)
     sys.exit(code)
 
+def die(why):
+    sys.stderr.write(why + "\\n")
+    done(1)
+
 def fail(what):
     if what in st["fail"]:
-        sys.stderr.write(what + " failed\\n")
-        done(1)
+        die(what + " failed")
 
-def installed_version():
+def is_folder(source):
+    return source.startswith("/")
+
+def readable(source):
+    return not is_folder(source) or os.path.isfile(
+        os.path.join(source, ".claude-plugin", "marketplace.json"))
+
+def files(source):
+    \"\"\"What a harness gets from a marketplace: a folder's files, or a tag's.\"\"\"
+    if not is_folder(source):
+        return {{"from": source}}
+    found = {{}}
+    for d, _, names in os.walk(source):
+        for n in names:
+            with open(os.path.join(d, n)) as f:
+                found[os.path.relpath(os.path.join(d, n), source)] = f.read()
+    return found
+
+def version():
     m = st["market"]
-    return (m["ref"] or "v9.9.9").lstrip("v") if m else None
+    if not is_folder(m["source"]):
+        return (m["ref"] or "v9.9.9").lstrip("v")
+    with open(os.path.join(m["source"], ".claude-plugin", "plugin.json")) as f:
+        return json.load(f)["version"]
 
 if args[:1] != ["plugin"]:
     done(2)
 args = args[1:]
-if args[:2] == ["marketplace", "list"]:
+m, plugin = st["market"], st["plugin"]
+if "list" in args:
     fail("list")
-    m = st["market"]
-    local = bool(m) and m["source"].startswith("/")
+    if name == "codex" and m and not readable(m["source"]):
+        die("Error: failed to load marketplace(s):\\n- `corral` at " + m["source"]
+            + ": marketplace root does not contain a supported manifest")
+if args[:2] == ["marketplace", "list"]:
+    local = bool(m) and is_folder(m["source"])
     if name == "claude":
         if local:
             rows = [{{"name": "corral", "source": "directory", "path": m["source"],
@@ -59,45 +96,55 @@ if args[:2] == ["marketplace", "list"]:
     rows = [] if not m else [{{"name": "corral", "root": "/x", "marketplaceSource": src}}]
     done(0, json.dumps({{"marketplaces": rows}}))
 if args[:1] == ["list"]:
-    fail("list")
-    v = st["plugin"]
     if name == "claude":
         rows = [{{"id": "other@x", "version": "1", "scope": "user", "enabled": True}}]
-        if v:
-            rows.append({{"id": "corral@corral", "version": v, "scope": "user", "enabled": True}})
+        if plugin:
+            row = {{"id": "corral@corral", "version": plugin["version"], "scope": "user",
+                    "enabled": plugin["enabled"]}}
+            if m and is_folder(m["source"]) and readable(m["source"]):
+                row |= {{"readFromFolder": m["source"], "folderVersion": version()}}
+            rows.append(row)
         done(0, json.dumps(rows))
-    rows = [] if not v else [{{"pluginId": "corral@corral", "version": v, "installed": True,
-                               "enabled": True}}]
+    rows = [] if not plugin or not m else [{{"pluginId": "corral@corral", "installed": True,
+        "version": plugin["version"], "enabled": plugin["enabled"]}}]
     done(0, json.dumps({{"installed": rows, "available": []}}))
 if args[:2] == ["marketplace", "add"]:
     fail("add")
-    if st["market"]:
-        done(1)  # both harnesses refuse a marketplace that is already added
     src, ref = args[2], None
     if "#" in src:
         src, ref = src.split("#", 1)
     if "--ref" in args:
         ref = args[args.index("--ref") + 1]
-    st["market"] = {{"source": src, "ref": ref}}
+    if not readable(src):
+        die("no marketplace file in " + src)
+    new = {{"source": src, "ref": ref}}
+    if name == "codex" and m and m != new:
+        die("marketplace 'corral' is already added from a different source")
+    st["market"] = new
     done(0, "{{}}")
 if args[:2] == ["marketplace", "remove"]:
+    fail("remove")
+    if not m:
+        die("no such marketplace")
     st["market"] = None
-    if name == "claude" and st["remove_uninstalls"]:
-        st["plugin"] = None
+    if name == "claude" and plugin and not plugin["enabled"]:
+        st["plugin"] = None  # it uninstalls a disabled one (#142)
     done(0)
 if args[:1] in (["install"], ["add"]):
     fail("install")
-    if not st["market"]:
-        done(1)
-    # Claude Code leaves an installed plugin at its version, and exits 0.
-    if name == "codex" or not st["plugin"]:
-        st["plugin"] = installed_version()
+    if not m:
+        die("no such marketplace")
+    if name == "codex" or not plugin:
+        st["plugin"] = {{"version": version(), "files": files(m["source"])}}
+    # Claude Code leaves an installed plugin at its version, but turns it on.
+    st["plugin"]["enabled"] = True
     done(0, "{{}}")
 if args[:1] == ["update"] and name == "claude":
     fail("update")
-    if not st["market"] or not st["plugin"]:
-        done(1)
-    st["plugin"] = installed_version()
+    if not m or not plugin:
+        die("nothing to update")
+    if plugin["version"] != version():  # the same version is "already at the latest"
+        plugin |= {{"version": version(), "files": files(m["source"])}}
     done(0)
 done(2)
 """
@@ -114,27 +161,37 @@ class Stubs:
         source: str | None = None,
         ref: str | None = None,
         plugin: str | None = None,
+        enabled: bool = True,
         fail: tuple[str, ...] = (),
-        remove_uninstalls: bool = False,
     ) -> None:
         """Put a stub `name` on PATH with this plugin state: the corral
-        marketplace added from `source` (at `ref`; an absolute path is a
-        local-path marketplace, listed as each harness lists a checkout), the plugin at version
-        `plugin`, and the commands in `fail` failing. Removing the
-        marketplace keeps the plugin, as Claude Code does when run from the
-        home directory, unless `remove_uninstalls`, as it does elsewhere."""
+        marketplace added from `source` (at `ref`; an absolute path is a folder,
+        listed as each harness lists one), the plugin at version `plugin`, and
+        the commands in `fail` failing."""
         exe = self.dir / name
         exe.write_text(STUB)
         exe.chmod(0o755)
-        market = {"source": source, "ref": ref} if source else None
-        state = {
-            "market": market,
-            "plugin": plugin,
-            "fail": list(fail),
-            "remove_uninstalls": remove_uninstalls,
-            "log": [],
-        }
+        self._put(
+            name,
+            {
+                "market": {"source": source, "ref": ref} if source else None,
+                "plugin": {"version": plugin, "enabled": enabled, "files": {"from": source}}
+                if plugin
+                else None,
+                "fail": list(fail),
+                "log": [],
+            },
+        )
+
+    def _put(self, name: str, state: dict) -> None:
         (self.dir / f"{name}.json").write_text(json.dumps(state))
+
+    def set(self, name: str, **state) -> None:
+        """Change parts of a stub's state, such as which commands fail."""
+        self._put(name, self.state(name) | state)
+
+    def disable(self, name: str) -> None:
+        self.set(name, plugin=self.state(name)["plugin"] | {"enabled": False})
 
     def state(self, name: str) -> dict:
         return json.loads((self.dir / f"{name}.json").read_text())
@@ -146,6 +203,20 @@ class Stubs:
         """The commands that change something: all but the listings."""
         return [a for a in self.calls(name) if "list" not in a]
 
+    def reads(self, name: str) -> dict[str, str]:
+        """The plugin's files as the harness's sessions get them."""
+        st = self.state(name)
+        source = Path(st["market"]["source"])
+        if name == "claude" and source.is_absolute():
+            return text(source)
+        return st["plugin"]["files"]
+
+
+def text(folder: Path) -> dict[str, str]:
+    return {
+        p.relative_to(folder).as_posix(): p.read_text() for p in folder.rglob("*") if p.is_file()
+    }
+
 
 def make(tmp_path: Path, monkeypatch) -> Stubs:
     d = tmp_path / "harness-bin"
@@ -154,3 +225,27 @@ def make(tmp_path: Path, monkeypatch) -> Stubs:
     monkeypatch.setenv("STUB_HARNESS_DIR", str(d))
     assert os.environ["PATH"] == str(d)
     return Stubs(d)
+
+
+def checkout(tmp_path: Path) -> Path:
+    """A folder with the plugin's files, as a contributor's checkout has them."""
+    d = tmp_path / "checkout"
+    shutil.copytree(corral_plugin.SHIPPED, d)
+    return d
+
+
+def own_files(tmp_path: Path, monkeypatch) -> Path:
+    """Have this corral ship files of the test's own, which it may change."""
+    d = tmp_path / "shipped"
+    shutil.copytree(corral_plugin.SHIPPED, d)
+    monkeypatch.setattr(corral_plugin, "SHIPPED", d)
+    return d
+
+
+def run_as(tmp_path: Path, monkeypatch, name: str) -> Path:
+    """Be the corral installed at `name`/corral from here on."""
+    exe = tmp_path / name / "corral"
+    exe.parent.mkdir(exist_ok=True)
+    exe.touch()
+    monkeypatch.setattr(sys, "argv", [str(exe)])
+    return exe

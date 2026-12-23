@@ -3,6 +3,8 @@ corral does with each harness, and how often the CLI looks. Harnesses are
 the stubs of tests/harness_stub.py, never the real ones."""
 
 import json
+import shutil
+import sys
 import tomllib
 from dataclasses import replace
 from pathlib import Path
@@ -10,10 +12,10 @@ from pathlib import Path
 import pytest
 
 from corral import __version__, cli, config, plugin
-from tests.harness_stub import make
+from tests.harness_stub import checkout, make, own_files, run_as, text
 
-TAG = f"v{__version__}"
 REPO = "chocs-cat/corral"
+SKILL = "skills/corral/SKILL.md"
 
 
 @pytest.fixture
@@ -98,39 +100,33 @@ def test_a_missing_harness_has_nothing_to_do_and_a_missing_plugin_is_offered(stu
 
 
 def test_a_plugin_removed_by_hand_is_offered_again(stubs):
-    # The marketplace stays, pinned to the tag; the plugin is gone.
-    stubs.install("claude", source=REPO, ref=TAG)
-    stubs.install("codex", source=REPO, ref=TAG)
+    installed(stubs)
+    for name in ("claude", "codex"):
+        stubs.set(name, plugin=None)
     assert decisions() == {"claude": plugin.OFFER, "codex": plugin.OFFER}
+    stubs.set("codex", market=None)
+    assert decisions()["codex"] == plugin.OFFER
 
 
 def test_current_is_left_alone(stubs):
-    stubs.install("claude", source=REPO, ref=TAG, plugin=__version__)
-    stubs.install("codex", source=REPO, ref=TAG, plugin=__version__)
+    installed(stubs)
     assert decisions() == {"claude": plugin.CURRENT, "codex": plugin.CURRENT}
 
 
-def test_an_older_tag_is_re_pinned(stubs):
-    stubs.install("claude", source=REPO, ref="v0.1.0", plugin="0.1.0")
-    stubs.install("codex", source=REPO, ref="v0.1.0", plugin="0.1.0")
-    assert decisions() == {"claude": plugin.REPIN, "codex": plugin.REPIN}
+@pytest.mark.parametrize("version", ["0.1.0", __version__])
+def test_a_github_install_moves(stubs, version):
+    from_github(stubs, plugin=version)
+    assert decisions() == {"claude": plugin.MOVE, "codex": plugin.MOVE}
 
 
-def test_an_unpinned_install_at_corrals_version_is_re_pinned_in_claude_code(stubs):
-    # Codex doesn't report a ref, so its install is current by version.
-    stubs.install("claude", source=REPO, plugin=__version__)
-    stubs.install("codex", source=REPO, plugin=__version__)
-    assert decisions() == {"claude": plugin.REPIN, "codex": plugin.CURRENT}
-
-
-@pytest.mark.parametrize("installed", [None, "0.1.0"], ids=["no-plugin", "plugin"])
-def test_a_local_path_marketplace_is_left_alone(stubs, tmp_path, installed):
-    checkout = str(tmp_path / "corral")
-    stubs.install("claude", source=checkout, plugin=installed)
-    stubs.install("codex", source=checkout, plugin=installed)
+@pytest.mark.parametrize("version", [None, "0.1.0"], ids=["no-plugin", "plugin"])
+def test_a_local_path_marketplace_is_left_alone(stubs, tmp_path, version):
+    source = str(checkout(tmp_path))
+    stubs.install("claude", source=source, plugin=version)
+    stubs.install("codex", source=source, plugin=version)
     assert decisions() == {"claude": plugin.LOCAL, "codex": plugin.LOCAL}
     st = plugin.status_of("claude")
-    assert (st.local, st.source) == (True, checkout)
+    assert (st.local, st.source) == (True, source)
     assert stubs.changes("claude") == stubs.changes("codex") == []
 
 
@@ -139,14 +135,6 @@ def test_unreadable_plugin_state_is_said(stubs):
     d = plugin.decide()[0]
     assert d.action == plugin.UNREADABLE
     assert "exited with status 1" in d.status.error
-
-
-def test_re_pinning_brings_it_to_corrals_tag(stubs):
-    stubs.install("claude", source=REPO, ref="v0.1.0", plugin="0.1.0")
-    (d,) = [d for d in plugin.decide() if d.name == "claude"]
-    res = plugin.repin(d)
-    assert (res.action, res.before, res.after) == ("updated", "0.1.0", __version__)
-    assert plugin.status_of("claude").current
 
 
 # --- how often the CLI looks ------------------------------------------------------
@@ -200,8 +188,8 @@ class Stdin:
 
 @pytest.fixture
 def term(monkeypatch, tmp_path):
-    """A terminal on stdin and stdout, a scratch state dir and config file."""
-    monkeypatch.setattr(cli, "_on_terminal", lambda: True)
+    """A terminal on stdin, stdout and stderr, a scratch state dir and config file."""
+    monkeypatch.setattr(cli, "_is_terminal", lambda stream: True)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     cfg = tmp_path / "config.toml"
     cfg.write_text('# mine\nroot = "/tmp"\n')
@@ -215,9 +203,38 @@ def term(monkeypatch, tmp_path):
     return run
 
 
+@pytest.fixture
+def look(term, capsys):
+    """A command at a terminal whose look is due, which asks nothing and works
+    like any other; the lines corral said on its own."""
+
+    def _look() -> list[str]:
+        plugin.look_file().unlink(missing_ok=True)
+        capsys.readouterr()
+        assert term("config", "path")[:2] == (0, 0)
+        return [ln for ln in capsys.readouterr().err.splitlines() if ln.startswith("corral:")]
+
+    return _look
+
+
 def missing_both(stubs) -> None:
     stubs.install("claude")
     stubs.install("codex")
+
+
+def installed(stubs) -> None:
+    missing_both(stubs)
+    assert all(r.action == "installed" for r in plugin.install_all())
+
+
+def from_github(stubs, **state) -> None:
+    for name in ("claude", "codex"):
+        stubs.install(name, **{"source": REPO, "ref": "v0.1.0", "plugin": "0.1.0"} | state)
+
+
+def ran(stubs) -> tuple:
+    """Everything the harnesses were asked, listings included."""
+    return stubs.calls("claude"), stubs.calls("codex")
 
 
 def test_an_interactive_command_asks_and_yes_installs(stubs, term, capsys):
@@ -252,20 +269,161 @@ def test_dont_ask_again_saves_the_setting_and_never_looks_again(stubs, term):
     assert len(stubs.calls("claude")) == before
 
 
-def test_a_version_mismatch_re_pins_without_a_question(stubs, term, capsys):
-    stubs.install("claude", source=REPO, ref="v0.1.0", plugin="0.1.0")
-    code, reads, _ = term("config", "path")
-    assert (code, reads) == (0, 0)
-    assert plugin.status_of("claude").current
-    assert f"updated its plugin in Claude Code to {__version__}" in capsys.readouterr().err
+def test_a_github_install_moves_over_with_one_line_each(stubs, look):
+    from_github(stubs)
+    said = look()
+    assert len(said) == 2
+    for name, title, line in zip(("claude", "codex"), ("Claude Code", "Codex"), said, strict=True):
+        assert title in line
+        assert REPO in line
+        assert plugin.status_of(name).current
+        assert stubs.reads(name) == text(plugin.SHIPPED)
+    assert look() == []
 
 
-def test_a_failed_re_pin_is_one_line_and_leaves_the_exit_code(stubs, term, capsys):
-    stubs.install("claude", source=REPO, ref="v0.1.0", plugin="0.1.0", fail=("add",))
-    assert term("config", "path")[:2] == (0, 0)
-    lines = [ln for ln in capsys.readouterr().err.splitlines() if ln.startswith("corral:")]
-    assert len(lines) == 1
-    assert "couldn't update its plugin in Claude Code" in lines[0]
+def test_changed_files_at_the_same_version_reach_both(stubs, look, tmp_path, monkeypatch):
+    mine = own_files(tmp_path, monkeypatch)
+    installed(stubs)
+    (mine / SKILL).write_text("new text")
+    assert [("updated" in line) for line in look()] == [True, True]
+    assert stubs.reads("claude")[SKILL] == stubs.reads("codex")[SKILL] == "new text"
+    assert look() == []
+
+
+def test_a_disabled_plugin_stays_disabled(stubs, look, tmp_path, monkeypatch):
+    mine = own_files(tmp_path, monkeypatch)
+    from_github(stubs, enabled=False)
+    assert len(look()) == 1  # Claude Code's
+    claude = plugin.status_of("claude")
+    assert (claude.enabled, claude.current) == (False, True)
+    (mine / SKILL).write_text("new text")
+    assert len(look()) == 1
+    assert plugin.status_of("claude").enabled is False
+    assert stubs.reads("claude")[SKILL] == "new text"
+    assert stubs.changes("codex") == []
+
+
+@pytest.mark.parametrize("version", ["0.1.0", __version__], ids=["older", "same-version"])
+@pytest.mark.parametrize(
+    ("name", "step"),
+    [
+        ("claude", "add"),
+        ("claude", "update"),
+        ("codex", "remove"),
+        ("codex", "add"),
+        ("codex", "install"),
+    ],
+)
+def test_a_failed_move_is_one_line_and_finished_at_the_next_look(stubs, look, name, step, version):
+    stubs.install(name, source=REPO, plugin=version, fail=(step,))
+    (line,) = look()
+    assert "couldn't update its plugin" in line
+    stubs.set(name, fail=[])
+    look()  # and it asks nothing: the plugin was there
+    assert plugin.status_of(name).current
+    assert stubs.reads(name) == text(plugin.SHIPPED)
+    assert look() == []
+
+
+def test_a_failed_refresh_is_tried_again(stubs, look, tmp_path, monkeypatch):
+    mine = own_files(tmp_path, monkeypatch)
+    installed(stubs)
+    (mine / SKILL).write_text("new text")
+    stubs.set("codex", fail=["install"])
+    assert len(look()) == 2
+    stubs.set("codex", fail=[])
+    (line,) = look()
+    assert "updated its plugin in Codex" in line
+    assert stubs.reads("codex")[SKILL] == "new text"
+
+
+def test_a_missing_folder_is_back_before_codex_is_read(stubs, look):
+    installed(stubs)
+    shutil.rmtree(plugin.folder())
+    assert look() == []
+    assert plugin.status_of("codex").current
+    assert stubs.reads("claude") == text(plugin.SHIPPED)
+
+
+def test_no_folder_before_a_yes(stubs, term):
+    missing_both(stubs)
+    assert term("config", "path", answer="n\n")[1] == 1
+    assert not plugin.folder().exists()
+
+
+# --- two corrals ------------------------------------------------------------------
+
+
+@pytest.fixture
+def second(stubs, term, tmp_path, monkeypatch):
+    """The plugin installed by one corral, and now another one runs, with other
+    files; its result is what the first is called."""
+    first = run_as(tmp_path, monkeypatch, "first")
+    installed(stubs)
+    mine = own_files(tmp_path, monkeypatch)
+    (mine / SKILL).write_text("the second's")
+    run_as(tmp_path, monkeypatch, "second")
+    return first
+
+
+@pytest.mark.parametrize("state", ["stale", "from-github", "missing", "no-folder"])
+def test_another_corrals_plugin_is_left_alone(stubs, second, look, state):
+    if state == "from-github":
+        from_github(stubs)
+    elif state == "missing":
+        missing_both(stubs)
+    elif state == "no-folder":
+        shutil.rmtree(plugin.folder())
+    before = ran(stubs)
+    assert look() == []
+    assert ran(stubs) == before  # not even read
+    assert plugin.folder().exists() is (state != "no-folder")
+    assert not plugin.look_file().exists()  # the first one's next look isn't put off
+
+
+@pytest.mark.parametrize("state", ["stale", "no-folder"])
+def test_the_next_corral_keeps_it_up_once_the_first_is_gone(stubs, second, look, state):
+    second.unlink()
+    if state == "no-folder":
+        shutil.rmtree(plugin.folder())
+    look()
+    assert stubs.reads("claude")[SKILL] == stubs.reads("codex")[SKILL] == "the second's"
+    second.touch()  # back, and no longer the one that keeps it
+    assert look() == []
+
+
+def test_a_corral_on_path_by_another_name_is_the_same_one(stubs, term, look, tmp_path, monkeypatch):
+    first = run_as(tmp_path, monkeypatch, "first")
+    installed(stubs)
+    (own_files(tmp_path, monkeypatch) / SKILL).write_text("new text")
+    link = tmp_path / "bin" / "corral"
+    link.parent.mkdir()
+    link.symlink_to(first)
+    monkeypatch.setattr(sys, "argv", [str(link)])
+    assert len(look()) == 2
+
+
+def test_what_another_corral_did_meanwhile_isnt_done_again(stubs, term, tmp_path, monkeypatch):
+    run_as(tmp_path, monkeypatch, "second")
+    from_github(stubs)
+    stale = plugin.decide()
+    second = sys.argv
+    run_as(tmp_path, monkeypatch, "first")
+    assert all(r.ok for r in plugin.install_all())
+    before = stubs.changes("claude"), stubs.changes("codex")
+    monkeypatch.setattr(sys, "argv", second)
+    assert [plugin.refresh(d) for d in stale] == [None, None]
+    assert (stubs.changes("claude"), stubs.changes("codex")) == before
+
+
+def test_a_late_yes_doesnt_replace_what_came_meanwhile(stubs, term, tmp_path):
+    missing_both(stubs)
+    offered = plugin.decide()
+    source = str(checkout(tmp_path))
+    stubs.install("claude", source=source, plugin="0.1.0")
+    claude, codex = plugin.install_offered(offered)
+    assert (claude.action, codex.action) == ("failed", "installed")
+    assert stubs.state("claude")["market"]["source"] == source
 
 
 def test_an_unreadable_harness_is_one_line_and_the_command_runs(stubs, term, capsys):
@@ -297,11 +455,12 @@ def test_json_never_looks(stubs, term, args):
     assert not plugin.look_file().exists()
 
 
-def test_a_piped_run_never_looks(stubs, term, monkeypatch):
-    missing_both(stubs)
-    monkeypatch.setattr(cli, "_on_terminal", lambda: False)
+@pytest.mark.parametrize("name", ["stdin", "stdout", "stderr"])
+def test_a_redirected_run_never_looks(stubs, term, monkeypatch, name):
+    from_github(stubs)
+    monkeypatch.setattr(cli, "_is_terminal", lambda stream: stream is not getattr(sys, name))
     assert term("config", "path", answer="y\n")[1] == 0
-    assert stubs.calls("claude") == []
+    assert ran(stubs) == ([], [])
     assert not plugin.look_file().exists()
 
 
@@ -320,6 +479,7 @@ def test_off_never_looks(stubs, term, tmp_path):
     assert term("config", "path", answer="y\n")[1] == 0
     assert stubs.calls("claude") == stubs.calls("codex") == []
     assert not plugin.look_file().exists()
+    assert not plugin.folder().exists()
 
 
 def test_a_bare_corral_leaves_the_look_to_the_tui(stubs, term, monkeypatch):

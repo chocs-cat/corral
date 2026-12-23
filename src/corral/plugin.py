@@ -1,11 +1,14 @@
 """corral's agent plugin (DEC-14) in each harness (DEC-22): whether it is
-installed, at which version and from which marketplace.
+installed and current, and installing it.
 
-Everything is read through the harness's own plugin commands, never its
-settings files, whose formats are its own (DEC-33). The plugin is `corral`
-from the `corral` marketplace, which is this repo on GitHub; corral wants it
-pinned to the tag of its own release (`vX.Y.Z`), so the skills describe the
-CLI the user has.
+The package carries the plugin's files (`SHIPPED`). corral writes them to one
+folder under its XDG data directory, and that folder is the marketplace both
+harnesses install from (DEC-33), so the skills always describe the CLI they
+came with. Each harness is read and changed through its own plugin commands,
+never its settings files, whose formats are its own.
+
+One corral keeps the folder: the last to install from it. That one, and what
+no harness tells, are on record in the XDG state directory (`Record`).
 
 The CLI (`corral plugin`) uses this, and so does the automatic path that
 offers the plugin when the TUI starts or a command runs at a terminal
@@ -13,32 +16,216 @@ offers the plugin when the TUI starts or a command runs at a terminal
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
+import sys
 import time
-from dataclasses import dataclass, field
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from corral import __version__
+from corral import __version__, config
+from corral.crew import CrewError, lock, state_home
 from corral.harnesses import HARNESSES, known
+from corral.sidebar import command_gone, own_command
 
-REPO = "chocs-cat/corral"  # the marketplace's GitHub repo
 MARKETPLACE = "corral"  # its name, from .claude-plugin/marketplace.json
 PLUGIN = "corral"
 PLUGIN_ID = f"{PLUGIN}@{MARKETPLACE}"
+SHIPPED = Path(__file__).parent / "agent-plugin"  # its files, in the package
+MANIFESTS = ".claude-plugin"  # without these a harness can't read the folder
 LIST_TIMEOUT_S = 30
-
-
-def tag() -> str:
-    """The tag the plugin is pinned to: the running corral's release."""
-    return f"v{__version__}"
+TURN_WAIT_S = 30.0  # another corral's turn has a few harness commands in it
 
 
 class PluginError(Exception):
-    """A harness's plugin command failed or said something unreadable."""
+    """A harness's plugin command failed or said something unreadable, or
+    corral's own files for the plugin can't be read or written."""
+
+
+# --- corral's folder ----------------------------------------------------------
+
+
+def folder() -> Path:
+    """Where corral keeps the plugin for the harnesses, whether it is there or
+    not. ConfigError when $XDG_DATA_HOME names an unknown user."""
+    return config.data_dir() / "agent-plugin"
+
+
+def _files(root: Path) -> dict[str, bytes | None]:
+    """The files under `root` by relative path; None for a symlink. Leaves out
+    what editors, Finder and Python put in a checkout."""
+    found: dict[str, bytes | None] = {}
+    for p in root.rglob("*"):
+        rel = p.relative_to(root)
+        if "__pycache__" in rel.parts or p.name == ".DS_Store" or p.name.endswith((".swp", "~")):
+            continue
+        if p.is_symlink():
+            found[rel.as_posix()] = None
+        elif not p.is_dir():
+            found[rel.as_posix()] = p.read_bytes()
+    return found
+
+
+def shipped() -> dict[str, bytes]:
+    """The plugin's files as this corral has them; an editable install's are
+    the checkout's, as they are now."""
+    try:
+        files = {name: data for name, data in _files(SHIPPED).items() if data is not None}
+    except OSError as e:
+        raise PluginError(f"can't read the plugin's files in {SHIPPED}: {e}") from e
+    if not any(name.startswith(MANIFESTS) for name in files):
+        # As when an upgrade deleted this version while it still runs.
+        raise PluginError(f"the plugin's files aren't in {SHIPPED} any more")
+    return files
+
+
+def _digest(files: dict[str, bytes]) -> str:
+    h = hashlib.sha256()
+    for name in sorted(files):
+        for part in (name.encode(), files[name]):
+            h.update(len(part).to_bytes(8, "big") + part)
+    return h.hexdigest()
+
+
+def _written() -> dict[str, bytes | None]:
+    """The files in corral's folder; none when it isn't there."""
+    try:
+        return {} if folder().is_symlink() else _files(folder())
+    except OSError as e:
+        raise PluginError(f"can't read {folder()}: {e}") from e
+
+
+def folder_missing() -> bool:
+    """Whether a harness finds no marketplace in corral's folder."""
+    here = folder() / MANIFESTS
+    return not all((here / name).is_file() for name in ("marketplace.json", "plugin.json"))
+
+
+def _write_folder() -> bool:
+    """Bring the folder to this corral's files; whether that changed anything.
+    Only while holding the turn. The folder stays there throughout and each
+    file is replaced whole, the manifests after the skills they list and what
+    this version dropped last, so a harness never finds it broken. A run that
+    stops halfway leaves it different from every corral's files: not current."""
+    want, has, target = shipped(), _written(), folder()
+    if has == want:
+        return False
+    try:
+        if target.is_symlink():
+            target.unlink()  # never write through it, into someone's checkout
+        for name in [n for n, data in has.items() if data is None]:
+            (target / name).unlink()
+        for name in sorted(want, key=lambda n: (n.startswith(MANIFESTS), n)):
+            if has.get(name) != want[name]:
+                _write(target, name, want[name])
+        for name in has.keys() - want.keys():
+            old = target / name
+            old.unlink(missing_ok=True)
+            for parent in old.relative_to(target).parents:
+                with suppress(OSError):  # not empty
+                    (target / parent).rmdir()
+    except OSError as e:
+        raise PluginError(f"{target}: can't write corral's agent plugin: {e}") from e
+    return True
+
+
+def _write(target: Path, name: str, data: bytes) -> None:
+    dest = target / name
+    for parent in dest.relative_to(target).parents:
+        if (target / parent).is_file():  # a file where this version has a folder
+            (target / parent).unlink()
+    if dest.is_dir():
+        shutil.rmtree(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f"{dest.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+# --- the record ---------------------------------------------------------------
+
+
+@dataclass
+class Record:
+    """What corral has to remember, in one file for every corral."""
+
+    keeper: list[str] = field(default_factory=list)  # the command that runs it; [] for none
+    # The digest of the files a harness that keeps a copy last took, by `_key`:
+    # its listing doesn't show that the copy is old.
+    taken: dict[str, str] = field(default_factory=dict)
+    # Where an update stopped between removing the marketplace and installing
+    # from corral's: the harness then lists no plugin, as if it never had it.
+    unfinished: list[str] = field(default_factory=list)
+
+
+def _record_file() -> Path:
+    try:
+        return state_home().absolute() / "corral" / "agent-plugin.json"
+    except CrewError as e:
+        raise PluginError(str(e)) from e
+
+
+def _load() -> Record:
+    """The record; an unreadable one is as good as none."""
+    try:
+        data = json.loads(_record_file().read_text(encoding="utf-8"))
+        rec = Record(list(data["keeper"]), dict(data["taken"]), list(data["unfinished"]))
+    except (OSError, ValueError, LookupError, TypeError):
+        return Record()
+    return rec if all(isinstance(word, str) for word in rec.keeper) else Record()
+
+
+def _save(rec: Record) -> None:
+    path = _record_file()
+    tmp = path.with_suffix(".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(asdict(rec), indent=1), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as e:
+        raise PluginError(f"{path}: can't write what corral installed: {e}") from e
+
+
+def _key(name: str) -> str:
+    """A harness in the record. Codex has a separate setup in each CODEX_HOME."""
+    home = os.environ.get("CODEX_HOME") if name == "codex" else None
+    return f"{name} {home}" if home else name
+
+
+@contextmanager
+def _turn() -> Generator[None]:
+    """One corral at a time changes the folder, the record and the harnesses'
+    plugin. What was read before it may have changed: read it again inside."""
+    try:
+        held = lock(_record_file().with_suffix(".lock"), TURN_WAIT_S, "corral's agent plugin")
+    except CrewError as e:
+        raise PluginError(str(e)) from e
+    with held:
+        yield
+
+
+def _take_over() -> bool:
+    """Make this corral the keeper and the folder its own; whether the folder
+    changed. Only while holding the turn."""
+    shipped()  # before anything changes: this corral may have no files to give
+    rec, me = _load(), own_command(sys.argv[0])
+    if rec.keeper != me:
+        rec.keeper = me
+        _save(rec)
+    return _write_folder()
+
+
+# --- the plugin in a harness ----------------------------------------------------
 
 
 @dataclass
@@ -46,27 +233,23 @@ class PluginStatus:
     name: str  # the harness: "claude"
     title: str  # "Claude Code"
     installed: bool  # the harness is
-    plugin_installed: bool
-    plugin_version: str | None
-    enabled: bool | None  # None when not installed
-    source: str | None  # the corral marketplace's source; None when not added
-    ref: str | None  # the ref it is pinned to; None when unpinned or unknown
-    # Whether it is pinned to corral's tag; None when the harness doesn't say
-    # (Codex's plugin commands don't report a marketplace's ref).
-    pinned: bool | None
+    plugin_installed: bool = False
+    # The version the harness reads: for Claude Code, the folder's.
+    plugin_version: str | None = None
+    enabled: bool | None = None  # None when not installed
+    source: str | None = None  # the corral marketplace's source; None when not added
+    local: bool = False  # that is a local path: corral's folder, or a checkout
+    current: bool = False  # from corral's folder, with this corral's files in both
     error: str = ""  # why the plugin state couldn't be read
-    local: bool = False  # the corral marketplace is a local path (a checkout)
+    # Not in `corral plugin --json`:
+    ours: bool = False  # the marketplace is corral's folder
+    in_place: bool = False  # the harness reads the folder instead of a copy
+    registered: str | None = None  # the version the harness has noted at its last update
 
-    @property
-    def current(self) -> bool:
-        """Installed at corral's version, from this repo, and not known to be
-        pinned elsewhere."""
-        return (
-            self.plugin_installed
-            and self.plugin_version == __version__
-            and self.source == REPO
-            and self.pinned is not False
-        )
+    def as_json(self) -> dict:
+        return {
+            k: v for k, v in asdict(self).items() if k not in ("ours", "in_place", "registered")
+        }
 
 
 def _run(argv: list[str], timeout: float = LIST_TIMEOUT_S) -> subprocess.CompletedProcess[str]:
@@ -89,8 +272,10 @@ def _run(argv: list[str], timeout: float = LIST_TIMEOUT_S) -> subprocess.Complet
 def _json(argv: list[str]):
     proc = _run(argv)
     if proc.returncode != 0:
-        why = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or [""]
-        raise PluginError(f"{' '.join(argv)} exited with status {proc.returncode}: {why[0]}")
+        lines = (proc.stderr or proc.stdout).strip().splitlines() or [""]
+        # Codex names each marketplace it can't load on a line of its own.
+        why = next((ln for ln in lines if f"`{MARKETPLACE}`" in ln), lines[-1])
+        raise PluginError(f"{' '.join(argv)} exited with status {proc.returncode}: {why}")
     try:
         return json.loads(proc.stdout)
     except ValueError as e:
@@ -109,8 +294,12 @@ def source_name(value: str | None) -> str | None:
     return m.group(1) if m else value
 
 
-def _claude(exe: str) -> tuple[dict | None, dict | None]:
-    """Claude Code's corral marketplace entry and user-scope plugin entry."""
+def _same_path(a: str | Path, b: str | Path) -> bool:
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
+def _claude(exe: str, st: PluginStatus) -> None:
+    """Fill in the corral marketplace and the user-scope plugin of Claude Code."""
     markets = _json([exe, "plugin", "marketplace", "list", "--json"])
     plugins = _json([exe, "plugin", "list", "--json"])
     if not isinstance(markets, list) or not isinstance(plugins, list):
@@ -121,16 +310,18 @@ def _claude(exe: str) -> tuple[dict | None, dict | None]:
         None,
     )
     if market is not None:
-        raw = market.get("repo") or market.get("url") or market.get("path")
-        local = market.get("source") in ("directory", "file")
-        ref = market.get("ref") or None
-        market = {"source": source_name(raw), "ref": ref, "known": True, "local": local}
-    return market, plugin
+        st.source = source_name(market.get("repo") or market.get("url") or market.get("path"))
+        st.local = market.get("source") in ("directory", "file")
+    if plugin is not None:
+        _found(st, plugin)
+        reads = plugin.get("readFromFolder")
+        if reads:
+            st.in_place = _same_path(reads, folder())
+            st.plugin_version = str(plugin.get("folderVersion") or "") or st.registered
 
 
-def _codex(exe: str) -> tuple[dict | None, dict | None]:
-    """Codex's corral marketplace entry and plugin entry. Codex reports no
-    marketplace ref, so whether it is pinned stays unknown."""
+def _codex(exe: str, st: PluginStatus) -> None:
+    """Fill in the corral marketplace and the plugin of Codex."""
     markets = _json([exe, "plugin", "marketplace", "list", "--json"])
     plugins = _json([exe, "plugin", "list", "--json"])
     try:
@@ -140,12 +331,16 @@ def _codex(exe: str) -> tuple[dict | None, dict | None]:
         raise PluginError("codex plugin list printed something unexpected") from e
     if market is not None:
         src = market.get("marketplaceSource") or {}
-        raw = src.get("source") or market.get("root")
-        local = src.get("sourceType") == "local"
-        market = {"source": source_name(raw), "ref": None, "known": False, "local": local}
-    if plugin is not None and plugin.get("installed") is False:
-        plugin = None
-    return market, plugin
+        st.source = source_name(src.get("source") or market.get("root"))
+        st.local = src.get("sourceType") == "local"
+    if plugin is not None and plugin.get("installed") is not False:
+        _found(st, plugin)
+
+
+def _found(st: PluginStatus, plugin: dict) -> None:
+    st.plugin_installed = True
+    st.plugin_version = st.registered = str(plugin.get("version") or "") or None
+    st.enabled = bool(plugin.get("enabled", True))
 
 
 def _which(name: str) -> str | None:
@@ -158,30 +353,43 @@ def status_of(name: str) -> PluginStatus:
     if not h:
         raise ValueError(f"unknown harness {name}")
     exe = _which(name)
-    st = PluginStatus(name, h.title, bool(exe), False, None, None, None, None, None)
+    st = PluginStatus(name, h.title, bool(exe))
     if not exe:
         return st
     try:
-        market, plugin = (_claude if name == "claude" else _codex)(exe)
+        (_claude if name == "claude" else _codex)(exe, st)
+        st.ours = st.local and st.source is not None and _same_path(st.source, folder())
+        st.current = _is_current(st)
     except PluginError as e:
-        st.error = str(e)
-        return st
-    if plugin is not None:
-        st.plugin_installed = True
-        st.plugin_version = str(plugin.get("version") or "") or None
-        st.enabled = bool(plugin.get("enabled", True))
-    if market is not None:
-        st.source, st.ref, st.local = market["source"], market["ref"], market["local"]
-        if market["known"]:
-            st.pinned = st.source == REPO and st.ref == tag()
+        st = PluginStatus(name, h.title, True, error=str(e))
+        if _names_missing_folder(st.error):
+            st.error += "; `corral plugin install` writes corral's folder again"
     return st
+
+
+def _is_current(st: PluginStatus) -> bool:
+    if not (st.ours and st.plugin_installed and st.registered == __version__):
+        return False
+    want = shipped()
+    has_them = st.in_place or _load().taken.get(_key(st.name)) == _digest(want)
+    return has_them and _written() == want
+
+
+def _names_missing_folder(error: str) -> bool:
+    """Whether a harness failed for want of corral's folder: Codex then lists
+    nothing at all, and says which marketplace it can't load."""
+    paths = {str(folder()), os.path.realpath(folder())}
+    return folder_missing() and any(p in error for p in paths)
 
 
 def status() -> list[PluginStatus]:
     return [status_of(h.name) for h in HARNESSES]
 
 
-INSTALL_TIMEOUT_S = 300  # a clone of the marketplace
+# --- installing it ------------------------------------------------------------
+
+
+INSTALL_TIMEOUT_S = 300
 
 
 @dataclass
@@ -193,6 +401,7 @@ class InstallResult:
     before: str | None = None  # the plugin version installed before
     after: str | None = None  # and after
     error: str = ""
+    note: str = ""  # what else the user should know: whether the plugin is on
 
     @property
     def ok(self) -> bool:
@@ -200,73 +409,126 @@ class InstallResult:
 
 
 def steps(st: PluginStatus) -> list[list[str]]:
-    """The commands that bring the plugin to corral's version, pinned to its
-    tag; none when it is current. A marketplace from elsewhere, or not
-    pinned to the tag, is removed and added again: neither harness changes
-    an added marketplace's source or ref. Codex keeps the plugin through
-    that and `add` updates it. Claude Code uninstalls it or, run from the
-    home directory as here, keeps it at its old version, which `install`
-    then leaves alone; so a plugin that was there is installed, then updated
-    (each does nothing when the other did the work)."""
-    if st.current:
-        return []
-    exe = st.name
+    """The commands that make a harness take the plugin from corral's folder,
+    once that has this corral's files.
+
+    Claude Code re-points a marketplace it has when it is added from
+    elsewhere. Removing it first would lose that the plugin was disabled
+    (#142), and so would `install`, for one that is there: `update` keeps it.
+    Codex refuses to re-point one, and keeps the plugin while its marketplace
+    is removed. Its `add` takes the files again, even at the same version, and
+    turns the plugin on: it has no command that doesn't."""
+    exe, where = st.name, str(folder())
     if exe == "claude":
-        remove = [exe, "plugin", "marketplace", "remove", MARKETPLACE, "--scope", "user"]
-        add = [exe, "plugin", "marketplace", "add", f"{REPO}#{tag()}", "--scope", "user"]
-        install = [exe, "plugin", "install", PLUGIN_ID, "--scope", "user"]
-    else:
-        remove = [exe, "plugin", "marketplace", "remove", MARKETPLACE]
-        add = [exe, "plugin", "marketplace", "add", REPO, "--ref", tag()]
-        install = [exe, "plugin", "add", PLUGIN_ID]
-    if st.source == REPO and st.pinned and not st.plugin_installed:
-        return [install]
-    todo = [remove, add, install] if st.source else [add, install]
-    if exe == "claude" and st.plugin_installed:
-        todo.append([exe, "plugin", "update", PLUGIN_ID, "--scope", "user"])
-    return todo
+        user = ["--scope", "user"]
+        todo = [] if st.ours else [[exe, "plugin", "marketplace", "add", where, *user]]
+        if not st.plugin_installed:
+            todo.append([exe, "plugin", "install", PLUGIN_ID, *user])
+        elif todo or st.registered != __version__ or not st.in_place:
+            todo.append([exe, "plugin", "update", PLUGIN_ID, *user])
+        return todo
+    todo = []
+    if not st.ours:
+        if st.source:
+            todo.append([exe, "plugin", "marketplace", "remove", MARKETPLACE])
+        todo.append([exe, "plugin", "marketplace", "add", where])
+    return [*todo, [exe, "plugin", "add", PLUGIN_ID]]
 
 
 def install(name: str, *, named: bool = True, dry_run: bool = False) -> InstallResult:
-    """Install corral's plugin into one harness pinned to corral's tag, or
-    re-pin and update it; one already current is left alone. A harness that
-    isn't installed is skipped, or, when `named`, a failure (DEC-33)."""
+    """Install corral's plugin into one harness from corral's folder, or bring
+    it up to date, and make this corral the one that keeps it so. A harness
+    that isn't installed is skipped, or, when `named`, a failure (DEC-33)."""
     if not known(name):
         choices = ", ".join(h.name for h in HARNESSES)
         return InstallResult(
             name, "unknown", error=f"corral has no plugin for {name} (only {choices})"
         )
-    st = status_of(name)
-    if not st.installed:
+    if not _which(name):
         return InstallResult(
             name, "not-installed" if named else "skipped", error=f"{name} is not installed"
         )
+    try:
+        if dry_run:
+            return _planned(name)
+        with _turn():
+            # The folder comes first: without it Codex can't be read.
+            wrote = _take_over()
+            return _bring(status_of(name), wrote)
+    except PluginError as e:
+        return InstallResult(name, "failed", error=str(e))
+
+
+def _planned(name: str) -> InstallResult:
+    st = status_of(name)
+    if st.current:
+        return InstallResult(name, "current", [], st.registered, st.plugin_version)
+    if st.error:
+        if not _names_missing_folder(st.error):
+            return InstallResult(name, "failed", error=st.error)
+        st.ours = True  # and Codex has to take the plugin from it again
+    return InstallResult(name, "planned", steps(st), st.registered)
+
+
+def _bring(st: PluginStatus, wrote: bool) -> InstallResult:
+    """Make a harness take the plugin from corral's folder, which `_take_over`
+    just gave this corral's files; `wrote` when that changed it. Only while
+    holding the turn."""
+    name, before = st.name, st.registered
     if st.error:
         return InstallResult(name, "failed", error=st.error)
-    before = st.plugin_version
-    todo = steps(st)
-    if not todo:
-        return InstallResult(name, "current", [], before, before)
-    if dry_run:
-        return InstallResult(name, "planned", todo, before)
+    if st.current:
+        # Claude Code had the old files until the folder changed.
+        action = "updated" if wrote and st.in_place else "current"
+        return InstallResult(name, action, [], before, st.plugin_version, note=_note(st, st))
+    todo, key, rec = steps(st), _key(name), _load()
+    rec.taken.pop(key, None)
+    if st.plugin_installed and any("remove" in argv for argv in todo) and key not in rec.unfinished:
+        rec.unfinished.append(key)
+    _save(rec)
     for i, argv in enumerate(todo):
-        try:
-            proc = _run(argv, INSTALL_TIMEOUT_S)
-        except PluginError as e:
-            return InstallResult(name, "failed", todo[: i + 1], before, error=str(e))
-        if proc.returncode != 0:
-            tail = (proc.stderr or proc.stdout).strip().splitlines()[-3:]
-            why = f"{' '.join(argv)} exited with status {proc.returncode}"
+        why = _failure(argv)
+        if why:
+            if "remove" in argv and key in rec.unfinished:  # nothing was taken away
+                rec.unfinished.remove(key)
+                _save(rec)
             after = status_of(name).plugin_version
-            return InstallResult(
-                name, "failed", todo[: i + 1], before, after, "\n".join([why, *tail])
-            )
+            return InstallResult(name, "failed", todo[: i + 1], before, after, why)
+    rec.taken[key] = _digest(shipped())
+    if key in rec.unfinished:
+        rec.unfinished.remove(key)
+    _save(rec)
     now = status_of(name)
-    action = "updated" if st.plugin_installed else "installed"
     if not now.current:
-        why = now.error or f"the plugin is at {now.plugin_version or 'nothing'}, not {__version__}"
+        rec.taken.pop(key)
+        _save(rec)
+        why = now.error or (
+            f"{st.title} didn't take corral's plugin: it is at {now.plugin_version or 'nothing'}, "
+            f"from {now.source or 'nowhere'}"
+        )
         return InstallResult(name, "failed", todo, before, now.plugin_version, why)
-    return InstallResult(name, action, todo, before, now.plugin_version)
+    action = "updated" if st.plugin_installed else "installed"
+    return InstallResult(name, action, todo, before, now.plugin_version, note=_note(st, now))
+
+
+def _failure(argv: list[str]) -> str:
+    """Run a step; "" when it worked, else why not."""
+    try:
+        proc = _run(argv, INSTALL_TIMEOUT_S)
+    except PluginError as e:
+        return str(e)
+    if proc.returncode == 0:
+        return ""
+    tail = (proc.stderr or proc.stdout).strip().splitlines()[-3:]
+    return "\n".join([f"{' '.join(argv)} exited with status {proc.returncode}", *tail])
+
+
+def _note(before: PluginStatus, now: PluginStatus) -> str:
+    if now.enabled is False:
+        return f"it is still disabled in {now.title}"
+    if before.enabled is False:
+        return f"it was disabled in {now.title}, which turns it on to update it"
+    return ""
 
 
 def install_all(names: list[str] | None = None, *, dry_run: bool = False) -> list[InstallResult]:
@@ -279,8 +541,10 @@ def install_all(names: list[str] | None = None, *, dry_run: bool = False) -> lis
 # --- the automatic path (DEC-33 "What the automatic path does") -------------
 
 OFFER = "offer"  # the plugin is missing: ask
-REPIN = "re-pin"  # installed but not current: re-pin and update, unasked
-LOCAL = "local"  # the marketplace is a local path: leave it alone
+REFRESH = "refresh"  # from corral's folder but not current: update it, unasked
+MOVE = "move"  # from GitHub, or an update that stopped halfway: the same
+LOCAL = "local"  # the marketplace is another local path: leave it alone
+DISABLED = "disabled"  # and updating it would turn it on: leave it alone
 CURRENT = "current"  # nothing to do
 MISSING = "missing"  # the harness isn't installed
 UNREADABLE = "unreadable"  # its plugin state couldn't be read: say so
@@ -301,32 +565,90 @@ class Decision:
 
 
 def decide_one(st: PluginStatus) -> Decision:
-    """What the automatic path does with one harness, by DEC-33's table. A
+    """What the automatic path does with one harness, by DEC-33's list. A
     local-path marketplace wins over a missing plugin: only `corral plugin
     install` replaces a contributor's checkout."""
     if not st.installed:
         return Decision(st, MISSING)
     if st.error:
         return Decision(st, UNREADABLE)
-    if st.local:
+    if st.local and not st.ours:
         return Decision(st, LOCAL)
     if not st.plugin_installed:
-        return Decision(st, OFFER)
-    return Decision(st, CURRENT if st.current else REPIN)
+        halfway = not st.source and _key(st.name) in _load().unfinished
+        return Decision(st, MOVE if halfway else OFFER)
+    if st.name == "codex" and st.enabled is False:
+        return Decision(st, DISABLED)
+    if st.current:
+        return Decision(st, CURRENT)
+    return Decision(st, REFRESH if st.ours else MOVE)
+
+
+def _kept_by_another() -> bool:
+    """Whether another corral keeps the plugin up to date, and is still there:
+    then this one leaves it alone, unless told to install it."""
+    keeper, me = _load().keeper, own_command(sys.argv[0])
+    if not keeper or keeper == me or command_gone(keeper):
+        return False
+    # One corral may be on PATH by two names. Not so for `python -m corral`:
+    # different environments' interpreters can be links to the same one.
+    return not (len(keeper) == len(me) == 1 and _same_path(keeper[0], me[0]))
 
 
 def decide() -> list[Decision]:
-    """The automatic path's decision for each harness. The caller checks the
-    config's off switch first: with it off nothing is looked at."""
+    """The automatic path's decision for each harness; none, without a look at
+    them, when another corral keeps the plugin. The caller checks the config's
+    off switch first: with it off nothing is looked at. Raises PluginError or
+    ConfigError when a missing folder can't be written back."""
+    if _kept_by_another():
+        return []
+    # Codex can't be read without the folder. Only where corral has installed
+    # the plugin before: nobody else gets a folder without having said yes.
+    if _load().keeper and folder_missing() and any(_which(h.name) for h in HARNESSES):
+        with _turn():
+            if _kept_by_another():
+                return []
+            _take_over()
     return [decide_one(st) for st in status()]
 
 
-def repin(d: Decision) -> InstallResult:
-    """Re-pin and update a stale plugin (a REPIN decision). Never reached
-    for a local-path marketplace, which `install` would replace."""
-    if d.action != REPIN:
-        raise ValueError(f"{d.name}: nothing to re-pin ({d.action})")
-    return install(d.name)
+def _act(name: str, wanted: tuple[str, ...]) -> InstallResult | None:
+    """Install into one harness what `decide` found to do, if it is still one
+    of `wanted`: another corral, or the user, may have acted since. None when
+    it isn't."""
+    try:
+        with _turn():
+            if _kept_by_another():
+                return None
+            st = status_of(name)
+            if decide_one(st).action not in wanted:
+                return None
+            wrote = _take_over()
+            return _bring(status_of(name) if wrote else st, wrote)
+    except PluginError as e:
+        return InstallResult(name, "failed", error=str(e))
+
+
+def refresh(d: Decision) -> InstallResult | None:
+    """Update a stale plugin, or move one from GitHub to corral's folder (a
+    REFRESH or MOVE decision); None when there is nothing left to do."""
+    if d.action not in (REFRESH, MOVE):
+        raise ValueError(f"{d.name}: nothing to update ({d.action})")
+    return _act(d.name, (REFRESH, MOVE))
+
+
+def install_offered(offered: list[Decision]) -> list[InstallResult]:
+    """Install the plugin where the user said yes to the offer."""
+    return [_act(d.name, (OFFER,)) or _meanwhile(d.name) for d in offered]
+
+
+def _meanwhile(name: str) -> InstallResult:
+    """The result where the offer no longer fits when it is answered."""
+    st = status_of(name)
+    if st.current:
+        return InstallResult(name, "current", [], st.registered, st.plugin_version)
+    why = "its setup changed while corral asked; `corral plugin` shows it"
+    return InstallResult(name, "failed", error=why)
 
 
 # How often an interactive CLI command looks (DEC-33 "How often the CLI
@@ -370,17 +692,10 @@ def record_look(now: float | None = None, what: str = "plugin") -> None:
         pass
 
 
-def install_offered(offered: list[Decision]) -> list[InstallResult]:
-    """Install the plugin where the user said yes to the offer."""
-    return [install(d.name) for d in offered]
-
-
 def stop_offering(path: Path) -> None:
     """ "Don't ask again": save installing as off in the config file at
     `path` (DEC-33), from the file as it is now, so a session's --root
     doesn't land in it. Raises ConfigError when it can't be saved."""
-    from corral import config  # config imports nothing of this module's
-
     cfg = config.load_file(path)
     cfg.plugin_install = False
     config.save(cfg, path)

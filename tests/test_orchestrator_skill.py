@@ -4,13 +4,12 @@ CLI as it is now, so renaming a command or a flag fails here (DEC-34, DEC-40).""
 import argparse
 import re
 import shlex
-from pathlib import Path
 
 import pytest
 
-from corral import cli
+from corral import cli, plugin
 
-SKILL = Path(__file__).parent.parent / "skills" / "orchestrator" / "SKILL.md"
+SKILL = plugin.SHIPPED / "skills" / "orchestrator" / "SKILL.md"
 FENCE = re.compile(r"^```sh\n(.*?)^```", re.M | re.S)
 
 

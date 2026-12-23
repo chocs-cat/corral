@@ -482,6 +482,17 @@ def own_command(argv0: str) -> list[str]:
     return [sys.executable, "-m", "corral"]
 
 
+def command_gone(corral: list[str]) -> bool:
+    """Whether the corral a command from `own_command` runs isn't there any more."""
+    try:
+        Path(corral[0]).stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        pass  # there, or no way to tell
+    return False
+
+
 @dataclass
 class Runs:
     """What a plugin's file has herdr run."""
@@ -492,13 +503,7 @@ class Runs:
 
     def gone(self) -> bool:
         """Whether that corral is no longer there."""
-        try:
-            Path(self.corral[0]).stat()
-        except (FileNotFoundError, NotADirectoryError):
-            return True
-        except OSError:
-            pass  # there, or no way to tell
-        return False
+        return command_gone(self.corral)
 
 
 def read_manifest(text: str) -> Runs | None:

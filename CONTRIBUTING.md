@@ -23,7 +23,7 @@ The code is laid out in layers, each depending only on the ones above it:
 | `projects.py` | scanning the root, workspace matching |
 | `tools.py` | the program a pane's command runs and whether it's installed; installing yazi and lazygit |
 | `harnesses.py` | the agent CLIs (Claude Code, Codex): versions, install method, upgrading them |
-| `plugin.py` | corral's agent plugin in each harness, read through the harness's own plugin commands; what the TUI's and CLI's automatic offer does, and the cache of the CLI's last look, at it and at herdr |
+| `plugin.py` | corral's agent plugin in each harness, read and changed through the harness's own plugin commands; the folder it is installed from (DEC-33), and the record of which corral keeps it and what Codex last took; what the TUI's and CLI's automatic offer does, and the cache of the CLI's last look, at it and at herdr |
 | `crew.py` | the records of each orchestrator's crew (DEC-40): the locked state file, and following herdr's panes through moves and restarts |
 | `sidebar.py` | what herdr's sidebar shows of the crews (DEC-41): each agent's name and values and each workspace's values, worked out from the records and a look at herdr; the order of the list; the layout for herdr's config; what earlier releases printed (`EARLIER`: a released part that changes goes there); and the text of corral's herdr plugin (DEC-42) |
 | `herdr_config.py` | corral's text in herdr's config (DEC-42): adding the layout's missing parts and replacing an earlier corral's, each addition proved against the old file; the record of what was added; taking exactly that out; reading, backing up and replacing the file; and the lock that lets one corral at a time connect or disconnect |
@@ -36,12 +36,16 @@ The code is laid out in layers, each depending only on the ones above it:
 | `tui/settings.py` | the settings screen (`,`) over `ops.save_settings` |
 | `tui/upgrades.py` | the upgrades screen (`U`): harness versions and upgrading them |
 
-The agent plugin lives beside the package: `.claude-plugin/` holds the
-marketplace and the one `corral` plugin's manifest, which Claude Code and
-Codex both read, and `skills/` its skills (`corral`, `orchestrator`), which
-both discover there. A skill only the user may invoke says so to each
-harness: `disable-model-invocation: true` in its `SKILL.md` for Claude Code,
-`agents/openai.yaml` with `allow_implicit_invocation: false` for Codex.
+The agent plugin ships in the package, in `src/corral/agent-plugin/`:
+`.claude-plugin/` holds the marketplace and the one `corral` plugin's manifest,
+which Claude Code and Codex both read, and `skills/` its skills (`corral`,
+`orchestrator`), which both discover there. A skill only the user may invoke
+says so to each harness: `disable-model-invocation: true` in its `SKILL.md` for
+Claude Code, `agents/openai.yaml` with `allow_implicit_invocation: false` for
+Codex. corral copies these files to a folder under its XDG data directory, and
+the harnesses install the plugin from there; the repo itself is no marketplace
+(DEC-14, DEC-33). To try a changed skill, run `uv run corral plugin install`:
+your own agents then have the checkout's, until another corral installs its own.
 
 The CLI and the TUI both go through `ops`, so put behaviour changes there.
 Tests use `tests/fake_herdr.py`, an in-memory herdr with the same methods as
@@ -96,8 +100,8 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 1. Merge conventional commits to `master`.
 2. release-please opens or updates a **release PR** that bumps the version
    (in `pyproject.toml`, `uv.lock`, `src/corral/__init__.py` and
-   `.claude-plugin/plugin.json`, the plugin's version in both harnesses) and
-   adds a section to `CHANGELOG.md`. A plugin or marketplace manifest that
+   `src/corral/agent-plugin/.claude-plugin/plugin.json`, the plugin's version
+   in both harnesses) and adds a section to `CHANGELOG.md`. A plugin or marketplace manifest that
    carries a version must be in `release-please-config.json`'s `extra-files`;
    `tests/test_plugin.py` fails otherwise.
 3. Merging that PR tags `vX.Y.Z` and creates the GitHub release. The

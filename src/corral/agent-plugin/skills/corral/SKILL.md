@@ -461,32 +461,36 @@ upgrading: it changes software on the user's machine. Agents already running kee
 version until restarted.
 
 `corral plugin --json` reports corral's agent plugin (these skills) per
-harness: `{version, ref, harnesses: [{name, title, installed, plugin_installed,
-plugin_version, enabled, source, ref, pinned, local, current, error}]}`.
-`installed` is the harness; `source` is the corral marketplace's
-(`chocs-cat/corral`, a local path when `local` is true, or null when it isn't
-added), `ref` the tag it is pinned to. corral wants it
-pinned to its own release tag (the top-level `ref`); `current` says it is.
-Codex doesn't report a marketplace's ref, so there `ref` and `pinned` are
-null and `current` goes by version. `error` says why a harness's plugins
-couldn't be read.
+harness: `{version, folder, harnesses: [{name, title, installed, plugin_installed,
+plugin_version, enabled, source, local, current, error}]}`.
+corral ships the plugin and installs it from `folder`, its own copy of the
+files, which Claude Code and Codex have as the `corral` marketplace.
+`installed` is the harness; `source` is where its corral marketplace comes from
+(null when it isn't added), and `local` whether that is a path: `folder`, or a
+checkout. `current` says the harness has the plugin from `folder` with the
+files of the corral you ran. `error` says why a harness's plugins couldn't be
+read. The command changes nothing, not even a missing `folder`, which
+`corral plugin install` writes again.
 
 `corral plugin install [claude|codex]` installs the plugin at user level, or
-brings a stale or unpinned one to corral's tag: it adds the `chocs-cat/corral`
-marketplace pinned to corral's release, removing and re-adding one from
-elsewhere or at another ref, then installs or updates the plugin. One already `current`
-is left alone. With no name it does both, skipping (`action: "skipped"`) a
-harness that isn't installed; a named one that isn't is `not-installed` and
-exits 1. `--json` gives one `{name, action, commands, before, after, error}`
+updates it, from this corral's own files; nothing is downloaded. A `corral`
+marketplace from anywhere else, a local checkout too, is replaced. One already
+`current` is left alone. With no name it does both, skipping (`action: "skipped"`)
+a harness that isn't installed; a named one that isn't is `not-installed` and
+exits 1. `--json` gives one `{name, action, commands, before, after, error, note}`
 per harness, `action` one of `installed`, `updated`, `current`, `planned`
 (`--dry-run`), `skipped`, `not-installed`, `failed`; a failure in one harness
-exits 1 with the other still done. It changes the harnesses' settings: run it
-with `--dry-run` first and ask before installing. A running session picks the
-plugin up when restarted.
+exits 1 with the other still done. `commands` can be empty when only `folder`
+changes, which Claude Code reads in place. A plugin the user disabled stays
+disabled in Claude Code, but Codex turns it on to update it: `note` says which.
+It changes the harnesses' settings: run it with `--dry-run` first and ask before
+installing. A running session picks the plugin up when restarted.
 
 On its own, corral offers the plugin when the TUI starts and when a command
-runs at a terminal (at most daily), re-pins a stale one without asking, and
-leaves a local-path marketplace alone. A `--json` or non-terminal run never
+runs at a terminal (at most daily), updates a stale one and moves one installed
+from GitHub to its own `folder` without asking. It leaves alone a checkout's
+marketplace, a plugin disabled in Codex, and everything while the corral that
+last installed the plugin is another one and still there. A `--json` or non-terminal run never
 does any of that, so your commands change no harness setup. The config's
 `[plugin] install = false` turns it off; `corral plugin install` works
 either way.

@@ -3,6 +3,7 @@ harnesses of tests/harness_stub.py. Each test waits on the look reaching a
 state, never on a dialog not having appeared yet."""
 
 import math
+import shutil
 from pathlib import Path
 
 import pytest
@@ -98,17 +99,31 @@ async def test_dont_ask_again_saves_the_setting_keeping_comments(
     assert any("won't offer its plugin again" in n for n in notes)
 
 
-async def test_a_stale_plugin_is_re_pinned_with_a_notification(herdr, tmp_path, root, stubs, notes):
-    stubs.install("claude", source=REPO, ref="v0.1.0", plugin="0.1.0")
+async def test_a_github_install_moves_over_with_a_notification(herdr, tmp_path, root, stubs, notes):
+    for name in ("claude", "codex"):
+        stubs.install(name, source=REPO, ref="v0.1.0", plugin="0.1.0")
     app, _ = app_for(herdr, tmp_path, root)
     async with app.run_test(size=(160, 50)) as pilot:
         await done(pilot, app)
         assert not isinstance(app.screen, PluginOffer)
-    assert plugin.status_of("claude").current
-    assert any(n.startswith("Updated corral's plugin in Claude Code") for n in notes)
+    for name, title in (("claude", "Claude Code"), ("codex", "Codex")):
+        assert plugin.status_of(name).current
+        assert len([n for n in notes if f"{title} came from {REPO}" in n]) == 1
 
 
-async def test_a_failed_re_pin_is_a_notification(herdr, tmp_path, root, stubs, notes):
+async def test_a_folder_that_cant_be_written_back_is_a_notification(
+    herdr, tmp_path, root, missing, notes, monkeypatch
+):
+    plugin.install_all()
+    shutil.rmtree(plugin.folder())
+    monkeypatch.setattr(plugin, "SHIPPED", tmp_path / "deleted")
+    app, _ = app_for(herdr, tmp_path, root)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await done(pilot, app)
+    assert any(n.startswith("Couldn't look at corral's plugin") for n in notes)
+
+
+async def test_a_failed_move_is_a_notification(herdr, tmp_path, root, stubs, notes):
     stubs.install("claude", source=REPO, ref="v0.1.0", plugin="0.1.0", fail=("add",))
     app, _ = app_for(herdr, tmp_path, root)
     async with app.run_test(size=(160, 50)) as pilot:
@@ -123,6 +138,7 @@ async def test_off_shows_nothing_and_runs_no_harness_command(herdr, tmp_path, ro
         assert app.plugin_look_state == ""  # never started
         assert not isinstance(app.screen, PluginOffer)
     assert missing.calls("claude") == missing.calls("codex") == []
+    assert not plugin.folder().exists()
 
 
 async def test_a_missing_roots_settings_screen_stays_on_top_until_closed(herdr, tmp_path, missing):

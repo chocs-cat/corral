@@ -397,10 +397,15 @@ class CorralApp(App):
         return False
 
     async def _plugin_look(self) -> bool:
-        """Re-pin a stale plugin with a notification, say what couldn't be
-        read, and offer the plugin to the harnesses that lack it (DEC-33 "What
+        """Update a stale plugin, or move one from GitHub, with a notification,
+        say what couldn't be read, and offer the plugin to the harnesses that lack it (DEC-33 "What
         the automatic path does"). Returns whether it asked."""
-        decisions = await asyncio.to_thread(plugin.decide)
+        try:
+            decisions = await asyncio.to_thread(plugin.decide)
+        except (plugin.PluginError, ConfigError) as e:
+            title = "Couldn't look at corral's plugin"
+            self.notify(str(e), title=title, severity="warning", markup=False)
+            return False
         for d in decisions:
             if d.action == plugin.UNREADABLE:
                 self.notify(
@@ -409,14 +414,18 @@ class CorralApp(App):
                     severity="warning",
                     markup=False,
                 )
-            elif d.action == plugin.REPIN:
-                r = await asyncio.to_thread(plugin.repin, d)
-                if r.ok:
+            elif d.action in (plugin.REFRESH, plugin.MOVE):
+                r = await asyncio.to_thread(plugin.refresh, d)
+                if r is None:
+                    continue  # done meanwhile
+                if r.ok and d.action == plugin.MOVE and d.status.source:
                     self.notify(
-                        f"Updated corral's plugin in {d.title} to {r.after}, "
-                        f"pinned to {plugin.tag()}",
+                        f"corral's plugin in {d.title} came from {d.status.source}; it now "
+                        f"comes with corral ({r.after})",
                         markup=False,
                     )
+                elif r.ok:
+                    self.notify(f"Updated corral's plugin in {d.title} to {r.after}", markup=False)
                 else:
                     self.notify(
                         r.error.splitlines()[0] if r.error else r.action,
