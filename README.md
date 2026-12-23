@@ -221,6 +221,9 @@ There are two ways:
   problem already in the file stops it too.
 - The file as it was is kept beside it, as `config.toml.bak-corral-<time>`. If
   herdr doesn't take the new one, the old one is put back.
+- If the file, its permissions or corral's plugin change while it asks, it
+  changes nothing and says so. Two corrals never do this at the same time: the
+  second waits for the first.
 
 **`corral herdr remove`** takes out what `install` added and clears what corral
 showed in herdr, with the same questions, checks and backup. corral keeps a

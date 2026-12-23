@@ -1143,6 +1143,97 @@ def _failed(
     return res
 
 
+@dataclass
+class _Plan:
+    """What `herdr_install` or `herdr_remove` would do, as things are now."""
+
+    res: HerdrChange
+    lines: list[str]  # what it does besides the diff, and what it leaves alone
+    target: Path  # the plugin's file
+    found: herdr_config.Found | None = None  # herdr's config; None when it isn't touched
+    new: bytes | None = None  # what to write there; None deletes it
+    record: herdr_config.Record | None = None
+
+    def within(self, shown: _Plan) -> bool:
+        """Whether this is what was shown, or a part of it: another corral may
+        have linked the plugin already."""
+        return (
+            set(self.lines) <= set(shown.lines)
+            and self.found == shown.found
+            and (self.res.parts, self.res.diff) == (shown.res.parts, shown.res.diff)
+        )
+
+
+@dataclass
+class _InstallPlan(_Plan):
+    written: str | None = None  # what the plugin's file says
+    added: list[herdr_config.Added] = field(default_factory=list)
+
+    @property
+    def idle(self) -> bool:
+        return self.res.plugin == "current" and not self.added
+
+
+@dataclass
+class _RemovePlan(_Plan):
+    states: dict[str, str] = field(default_factory=dict)
+    linked: bool = False  # the plugin herdr has is corral's
+    clear: bool = False  # take back what herdr shows
+
+    @property
+    def edit(self) -> bool:
+        return "removed" in self.states.values()
+
+    @property
+    def idle(self) -> bool:
+        return not self.edit and self.res.plugin != "removed" and not self.clear
+
+
+def _changed_meanwhile(res: HerdrChange, report: Report) -> HerdrChange:
+    res.plugin = ""
+    return _failed(
+        res,
+        "herdr's config or corral's plugin there changed meanwhile, so corral left "
+        "both alone; run this again to see what it would do now",
+        report,
+    )
+
+
+def _plan_install(h: Herdr, config_file: Path, plugin_only: bool) -> _InstallPlan:
+    target, text = _herdr_plugin(config_file)
+    plan = _InstallPlan(HerdrChange("planned", "linked"), [], target)
+    res, lines = plan.res, plan.lines
+    root = h.plugin_root(sidebar.PLUGIN_ID)
+    here = _same_folder(root, target)
+    with suppress(OSError, ValueError):
+        plan.written = target.read_text(encoding="utf-8")
+    if here and herdr_connected(h) and plan.written == text:
+        res.plugin = "current"
+    else:
+        instead = f", in place of the one in {root}" if root and not here else ""
+        lines.append(f"herdr plugin: link {target.parent}{instead}")
+    if plugin_only:
+        return plan
+
+    plan.found = found = _find_herdr_config()
+    plan.record = herdr_config.load(found.path)
+    try:
+        plan.new, states, plan.added = herdr_config.add(found.data or b"", sidebar.layout())
+    except EditError as e:
+        raise EditError(f"{found.path}: {e}") from None
+    res.config = str(found.path)
+    res.parts = [PartChange(name, action) for name, action in states.items()]
+    if plan.added:
+        res.diff = herdr_config.diff(found, plan.new)
+    why = {"customized": "you have your own", "no-place": "the file leaves no place to add it"}
+    lines += [
+        f"{p.title}: left alone, {why[states[p.name]]}; `corral herdr print` has corral's"
+        for p in sidebar.layout()
+        if states[p.name] in why
+    ]
+    return plan
+
+
 def herdr_install(
     h: Herdr,
     config_file: Path,
@@ -1167,67 +1258,45 @@ def herdr_install(
             f"need {sidebar.MIN_HERDR} or later; restart it first"
         )
 
-    res = HerdrChange("planned", "linked")
-    lines = []
-    target, text = _herdr_plugin(config_file)
-    root = h.plugin_root(sidebar.PLUGIN_ID)
-    here = _same_folder(root, target)
-    try:
-        written = target.read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        written = None
-    if here and herdr_connected(h) and written == text:
-        res.plugin = "current"
-    else:
-        instead = f", in place of the one in {root}" if root and not here else ""
-        lines.append(f"herdr plugin: link {target.parent}{instead}")
-
-    found, new, record, added = None, b"", None, []
-    if not plugin_only:
-        found = _find_herdr_config()
-        record = herdr_config.load(found.path)
-        try:
-            new, states, added = herdr_config.add(found.data or b"", sidebar.layout())
-        except EditError as e:
-            raise EditError(f"{found.path}: {e}") from None
-        res.config = str(found.path)
-        res.parts = [PartChange(name, action) for name, action in states.items()]
-        if added:
-            _check_herdr_config(h, found, new)
-            res.diff = herdr_config.diff(found, new)
-        why = {"customized": "you have your own", "no-place": "the file leaves no place to add it"}
-        lines += [
-            f"{p.title}: left alone, {why[states[p.name]]}; `corral herdr print` has corral's"
-            for p in sidebar.layout()
-            if states[p.name] in why
-        ]
-    _show_change(res, lines, report)
-    if res.plugin == "current" and not added:
-        res.action = "current"
+    shown = _plan_install(h, config_file, plugin_only)
+    if shown.added and shown.found and shown.new is not None:
+        _check_herdr_config(h, shown.found, shown.new)
+    _show_change(shown.res, shown.lines, report)
+    if shown.idle:
+        shown.res.action = "current"
         report("nothing to do")
-        return res
-    if not _may_change(res, confirm, dry_run, report):
-        return res
+        return shown.res
+    if not _may_change(shown.res, confirm, dry_run, report):
+        return shown.res
 
-    if res.plugin == "linked":
-        try:
-            h.link_plugin(str(write_herdr_plugin(config_file)))
-        except (HerdrError, ConfigError) as e:
-            res.plugin = ""
-            if written is None:
-                with suppress(ConfigError):
-                    _delete_herdr_plugin(target)
-            return _failed(res, f"couldn't link corral's herdr plugin: {e}", report)
-    if added and found:
-        try:
-            _put_layout(h, found, new, added, record, res)
-        except EditError as e:
-            linked = (
-                ""
-                if res.plugin == "current"
-                else ("\ncorral's herdr plugin is linked; `corral herdr remove` takes it out")
-            )
-            return _failed(res, f"{e}{linked}", report)
+    with herdr_config.turn():
+        plan = _plan_install(h, config_file, plugin_only)
+        res = plan.res
+        if plan.idle:
+            res.action = "current"
+            report("nothing left to do: another corral did it meanwhile")
+            return res
+        if not plan.within(shown):
+            return _changed_meanwhile(res, report)
+        if res.plugin == "linked":
+            try:
+                h.link_plugin(str(write_herdr_plugin(config_file)))
+            except (HerdrError, ConfigError) as e:
+                res.plugin = ""
+                if plan.written is None:
+                    with suppress(ConfigError):
+                        _delete_herdr_plugin(plan.target)
+                return _failed(res, f"couldn't link corral's herdr plugin: {e}", report)
+        if plan.added and plan.found and plan.new is not None:
+            try:
+                _put_layout(h, plan.found, plan.new, plan.added, plan.record, res)
+            except EditError as e:
+                linked = (
+                    ""
+                    if res.plugin == "current"
+                    else ("\ncorral's herdr plugin is linked; `corral herdr remove` takes it out")
+                )
+                return _failed(res, f"{e}{linked}", report)
     res.action = "installed"
     if h.available():
         try:
@@ -1285,59 +1354,46 @@ def _clear_sidebar(h: Herdr) -> None:
         _order_agents(h, False)
 
 
-def herdr_remove(
-    h: Herdr, *, confirm: Confirm | None, dry_run: bool = False, report: Report = _quiet
-) -> HerdrChange:
-    """Take out what corral added (DEC-42): its text in herdr's config, by the
-    record of it, then its plugin and what it reported to herdr. The crew
-    records stay. Asks and raises as `herdr_install` does."""
-    recent = sidebar.supported(h.version())
-    res = HerdrChange("planned", "missing")
-    lines = []
-
+def _plan_remove(h: Herdr, recent: bool) -> _RemovePlan:
+    """`recent`: this herdr is new enough for what corral shows."""
     target, _ = _herdr_plugin(config.config_path())
+    plan = _RemovePlan(HerdrChange("planned", "missing"), [], target)
+    res, lines = plan.res, plan.lines
     try:
         root = h.plugin_root(sidebar.PLUGIN_ID)
     except HerdrError:
         if recent:
             raise
         root = None  # too old to have plugins
-    linked = _same_folder(root, target)
+    plan.linked = _same_folder(root, target)
     server = h.server_version()
-    clear = server is not None and sidebar.supported(server)
-    if root is not None and not linked:
-        res.plugin, clear = "not-corrals", False
+    plan.clear = server is not None and sidebar.supported(server)
+    if root is not None and not plan.linked:
+        res.plugin, plan.clear = "not-corrals", False
         lines.append(
             f"herdr plugin: left alone, it is linked from {root}, not {target.parent}; "
             f"`herdr plugin unlink {sidebar.PLUGIN_ID}` takes it out"
         )
-    elif linked or target.exists():
+    elif plan.linked or target.exists():
         res.plugin = "removed"
         lines.append(f"herdr plugin: take out, and delete {target}")
-    elif clear:
-        clear = _leftovers(h)
-    if clear:
+    elif plan.clear:
+        plan.clear = _leftovers(h)
+    if plan.clear:
         lines.append("herdr's lists: clear the names, values and order corral gave them")
 
-    found = _find_herdr_config()
-    record = herdr_config.load(found.path)
+    plan.found = found = _find_herdr_config()
+    plan.record = record = herdr_config.load(found.path)
     recorded = record.parts if record else []
     try:
-        left, states = herdr_config.take_out(found.data or b"", recorded, sidebar.layout())
+        left, plan.states = herdr_config.take_out(found.data or b"", recorded, sidebar.layout())
     except EditError as e:
         raise EditError(f"{found.path}: {e}") from None
     res.config = str(found.path)
-    res.parts = [PartChange(name, action) for name, action in states.items()]
-    edit = "removed" in states.values()
-    new = None if record and record.created and herdr_config.is_blank(left) else left
-    if edit:
-        if new is not None:
-            try:
-                _check_herdr_config(h, found, new)
-            except HerdrError as e:
-                if recent or e.code != "no_config_check":
-                    raise
-        res.diff = herdr_config.diff(found, new)
+    res.parts = [PartChange(name, action) for name, action in plan.states.items()]
+    plan.new = None if record and record.created and herdr_config.is_blank(left) else left
+    if plan.edit:
+        res.diff = herdr_config.diff(found, plan.new)
     why = {
         "edited": "it changed since corral added it",
         "not-corrals": "corral has no record of adding it",
@@ -1345,56 +1401,88 @@ def herdr_remove(
     titles = {p.name: p.title for p in sidebar.layout()}
     lines += [
         f"{titles.get(name, name)}: left alone, {why[action]}"
-        for name, action in states.items()
+        for name, action in plan.states.items()
         if action in why
     ]
-    _show_change(res, lines, report)
-    if not edit and res.plugin != "removed" and not clear:
-        res.action = "current"
-        report("nothing to take out")
-        if not dry_run:
-            _forget_parts(found, record, states, report)
-        return res
-    if not _may_change(res, confirm, dry_run, report):
-        return res
+    return plan
 
-    if edit:
+
+def herdr_remove(
+    h: Herdr, *, confirm: Confirm | None, dry_run: bool = False, report: Report = _quiet
+) -> HerdrChange:
+    """Take out what corral added (DEC-42): its text in herdr's config, by the
+    record of it, then its plugin and what it reported to herdr. The crew
+    records stay. Asks and raises as `herdr_install` does."""
+    recent = sidebar.supported(h.version())
+    shown = _plan_remove(h, recent)
+    if shown.edit and shown.found and shown.new is not None:
         try:
-            res.backup = _put_herdr_config(h, found, new)
-        except EditError as e:
-            return _failed(res, e, report)
-    _forget_parts(found, record, states, report)
-    try:
-        if linked:
-            h.drop_plugin(sidebar.PLUGIN_ID)
-        if clear:
-            _clear_sidebar(h)
-        if res.plugin == "removed":
-            _delete_herdr_plugin(target)
-    except (HerdrError, CrewError, ConfigError) as e:
-        if edit:
-            e = f"herdr's config is done, but the rest isn't: {e}"
-        return _failed(res, f"{e}\nrun `corral herdr remove` again", report, config_done=edit)
+            _check_herdr_config(h, shown.found, shown.new)
+        except HerdrError as e:
+            if recent or e.code != "no_config_check":
+                raise
+    _show_change(shown.res, shown.lines, report)
+    if shown.idle:
+        shown.res.action = "current"
+        report("nothing to take out")
+        if dry_run or not _stale(shown):
+            return shown.res
+    elif not _may_change(shown.res, confirm, dry_run, report):
+        return shown.res
+
+    with herdr_config.turn():
+        plan = _plan_remove(h, recent)
+        res, found = plan.res, plan.found
+        if plan.idle:
+            _forget_parts(plan, report)
+            res.action = "current"
+            if not shown.idle:
+                report("nothing left to take out: another corral did it meanwhile")
+            return res
+        if shown.idle:
+            return shown.res  # an install meanwhile; its record is not stale
+        if not plan.within(shown):
+            return _changed_meanwhile(res, report)
+        if plan.edit and found:
+            try:
+                res.backup = _put_herdr_config(h, found, plan.new)
+            except EditError as e:
+                return _failed(res, e, report)
+        _forget_parts(plan, report)
+        try:
+            if plan.linked:
+                h.drop_plugin(sidebar.PLUGIN_ID)
+            if plan.clear:
+                _clear_sidebar(h)
+            if res.plugin == "removed":
+                _delete_herdr_plugin(plan.target)
+        except (HerdrError, CrewError, ConfigError) as e:
+            if plan.edit:
+                e = f"herdr's config is done, but the rest isn't: {e}"
+            return _failed(
+                res, f"{e}\nrun `corral herdr remove` again", report, config_done=plan.edit
+            )
     res.action = "removed"
     report("disconnected" + (f"; the old config is in {res.backup}" if res.backup else ""))
     return res
 
 
-def _forget_parts(
-    found: herdr_config.Found,
-    record: herdr_config.Record | None,
-    states: Mapping[str, str],
-    report: Report,
-) -> None:
+def _stale(plan: _RemovePlan) -> bool:
+    """Whether the record has parts that aren't in the config any more."""
+    return plan.record is not None and any(
+        plan.states[p.name] != "edited" for p in plan.record.parts
+    )
+
+
+def _forget_parts(plan: _RemovePlan, report: Report) -> None:
     """Keep on record only the parts still in the config, edited: with the
-    others there, one the user puts back later would pass for corral's."""
-    if record is None:
+    others there, one the user puts back later would pass for corral's. Only
+    in corral's turn, as an install puts its parts on record first."""
+    if plan.record is None or plan.found is None or not _stale(plan):
         return
-    kept = [p for p in record.parts if states[p.name] == "edited"]
-    if kept == record.parts:
-        return
+    kept = [p for p in plan.record.parts if plan.states[p.name] == "edited"]
     try:
-        herdr_config.save(found.path, replace(record, parts=kept))
+        herdr_config.save(plan.found.path, replace(plan.record, parts=kept))
     except EditError as e:
         report(str(e), error=True)
 

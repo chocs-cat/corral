@@ -300,28 +300,29 @@ def save(socket: str, crews: list[Crew]) -> None:
         raise CrewError(f"{path}: can't write the crew records: {e}") from e
 
 
-def _lock(path: Path, wait: float = LOCK_WAIT_S) -> IO[str]:
-    """Take the lock file `path`; closing it unlocks. Busy after `wait` seconds."""
+def lock(path: Path, wait: float = LOCK_WAIT_S, what: str = "the crew records") -> IO[str]:
+    """Take the lock file `path`, which guards `what`; closing it unlocks. Busy
+    after `wait` seconds."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        lock = path.open("w")
+        held = path.open("w")
     except OSError as e:
-        raise CrewError(f"{path}: can't write the crew records: {e}") from e
+        raise CrewError(f"{path}: can't write {what}: {e}") from e
     deadline = time.monotonic() + wait
     try:
         while True:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return lock
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return held
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise Busy(f"{path}: another corral is holding the crew records") from None
+                    raise Busy(f"{path}: another corral is holding {what}") from None
                 time.sleep(LOCK_POLL_S)
     except OSError as e:
-        lock.close()
-        raise CrewError(f"{path}: can't lock the crew records: {e}") from e
+        held.close()
+        raise CrewError(f"{path}: can't lock {what}: {e}") from e
     except BaseException:
-        lock.close()
+        held.close()
         raise
 
 
@@ -329,7 +330,7 @@ def _lock(path: Path, wait: float = LOCK_WAIT_S) -> IO[str]:
 def changing(socket: str) -> Generator[list[Crew]]:
     """The crews, locked, to change in place; written when the block ends
     without an exception, and only if something changed."""
-    with _lock(records_file(socket).with_suffix(".lock")):
+    with lock(records_file(socket).with_suffix(".lock")):
         crews = load(socket)
         before = [asdict(c) for c in crews]
         yield crews
@@ -349,7 +350,7 @@ def showing(socket: str, *, must: bool = False) -> Generator[bool]:
     Not the records' own lock, which nothing slow may hold."""
     records = records_file(socket)
     try:
-        queue = _lock(records.with_suffix(".next"), wait=LOCK_WAIT_S if must else 0)
+        queue = lock(records.with_suffix(".next"), wait=LOCK_WAIT_S if must else 0)
     except Busy:
         if must:
             raise
@@ -358,6 +359,6 @@ def showing(socket: str, *, must: bool = False) -> Generator[bool]:
         yield False
         return
     with queue:
-        turn = _lock(records.with_suffix(".turn"))
+        turn = lock(records.with_suffix(".turn"))
     with turn:  # only now may another wait: this one is about to read
         yield True

@@ -32,10 +32,11 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from corral.crew import state_home
+from corral.crew import CrewError, lock, state_home
 from corral.sidebar import Part
 
 VERSION = 1  # of the record's format
+TURN_WAIT_S = 30.0  # another corral's turn has a few calls to herdr in it
 
 
 class EditError(Exception):
@@ -327,6 +328,22 @@ def save(config: Path, record: Record | None) -> None:
         raise EditError(f"{path}: can't write what corral added to herdr's config: {e}") from e
 
 
+@contextmanager
+def turn() -> Generator[None]:
+    """One corral at a time connects to herdr or disconnects: the plugin, the
+    config and the record change together, and undoing one of them must not
+    undo another corral's. Read all three again inside. Not to be held while
+    the user is asked. EditError when it doesn't come."""
+    try:
+        held = lock(
+            state_home() / "corral" / "herdr-config.lock", TURN_WAIT_S, "its connection to herdr"
+        )
+    except CrewError as e:
+        raise EditError(str(e)) from e
+    with held:
+        yield
+
+
 # --- the file ----------------------------------------------------------------------
 
 
@@ -346,7 +363,7 @@ class Found:
             now = read(self.path)
         except EditError:
             return False
-        return (now.real, now.data) == (self.real, self.data)
+        return (now.real, now.data, now.mode) == (self.real, self.data, self.mode)
 
 
 def read(path: Path) -> Found:
@@ -442,12 +459,12 @@ def replace(found: Found, data: bytes | None) -> None:
 
 
 def put_back(found: Found, written: bytes | None) -> bool:
-    """Undo `replace(found, written)`; False when the file has changed since."""
+    """Undo `replace(found, written)`; False when the file has changed since.
+    Permissions it was given since stay."""
     try:
         now = read(found.path)
         if now.real != found.real or now.data != written:
             return False
-        now.mode = found.mode
         if now.data is None and found.data is not None:
             _write_new(found.real, found.data, found.mode)
         else:

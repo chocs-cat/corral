@@ -5,12 +5,14 @@ temporary files."""
 import io
 import os
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 
 from corral import cli, crew, ops, sidebar
 from corral import herdr_config as hc
+from corral.herdr import Herdr
 from tests.crew_helpers import hire, session
 from tests.herdr_stub import StubHerdr, change, tree
 
@@ -234,7 +236,8 @@ def test_without_a_config_it_makes_one(install, monkeypatch, stub, tmp_path):
 
 def test_a_plugin_that_doesnt_link_stops_it(install, stub, everything):
     def files() -> dict:
-        return {f: x for f, x in everything().items() if x[-1] is not None}
+        found = {f: x for f, x in everything().items() if x[-1] is not None}
+        return {f: x for f, x in found.items() if not f.endswith(".lock")}
 
     stub.set("link-fails")
     before = files()
@@ -276,6 +279,90 @@ def test_a_config_that_changed_while_asking_isnt_written(
     assert conf.read_bytes() == (b"mine = 2\n" if how == "edited" else MINE)
     assert list(conf.parent.iterdir()) == [conf]
     assert hc.load(conf) is None
+
+
+@pytest.mark.parametrize("command", ["install", "remove"])
+def test_permissions_changed_while_asking_are_kept(install, stub, conf, terminal, capsys, command):
+    if command == "remove":
+        install("--yes")
+    before, root = conf.read_bytes(), stub.root
+    files = sorted(conf.parent.iterdir())
+    terminal("y\n", lambda: conf.chmod(0o600))
+    assert cli.main(["herdr", command]) == 1
+    assert "changed meanwhile" in capsys.readouterr().err
+    assert (conf.read_bytes(), conf.stat().st_mode & 0o777) == (before, 0o600)
+    assert (sorted(conf.parent.iterdir()), stub.root) == (files, root)
+    assert cli.main(["herdr", command]) == 0  # as it is now
+    assert conf.read_bytes() != before
+    assert conf.stat().st_mode & 0o777 == 0o600
+
+
+def test_permissions_changed_before_it_is_put_back_are_kept(install, stub, conf):
+    stub.set("server", "0.9.5")
+    stub.set("reload", "corral_")
+    stub.set("on-reload", 'chmod 600 "$HERDR_CONFIG_PATH"')
+    assert install("--yes")[0] == 1
+    assert (conf.read_bytes(), conf.stat().st_mode & 0o777) == (MINE, 0o600)
+
+
+@pytest.mark.parametrize("second", ["install", "remove"])
+def test_two_at_once_take_turns(remove, stub, conf, tmp_path, monkeypatch, second):
+    """The second starts when the first has put its parts on record but not yet
+    in the config, and goes on until it has to wait, or is done."""
+    settings = tmp_path / "corral.toml"
+    results: dict[str, ops.HerdrChange] = {}
+    stopped = threading.Event()
+    real_lock, real_replace = crew.fcntl.flock, hc.replace
+
+    def run_second() -> None:
+        try:
+            if second == "install":
+                res = ops.herdr_install(Herdr(), settings, confirm=lambda: True)
+            else:
+                res = ops.herdr_remove(Herdr(), confirm=lambda: True)
+            results["second"] = res
+        finally:
+            stopped.set()
+
+    other = threading.Thread(target=run_second)
+
+    def flock(*args) -> None:
+        try:
+            real_lock(*args)
+        except BlockingIOError:
+            stopped.set()
+            raise
+
+    def replace(*args) -> None:
+        monkeypatch.setattr(hc, "replace", real_replace)
+        assert hc.load(conf)
+        other.start()
+        assert stopped.wait(20)
+        real_replace(*args)
+
+    monkeypatch.setattr(crew.fcntl, "flock", flock)
+    monkeypatch.setattr(hc, "replace", replace)
+    first = ops.herdr_install(Herdr(), settings, confirm=lambda: True)
+    other.join(20)
+    assert first.action == "installed"
+    assert results["second"].action == {"install": "current", "remove": "failed"}[second]
+    record = hc.load(conf)
+    assert record
+    assert [p.name for p in record.parts] == PARTS
+    assert conf.read_bytes() == hc.add(MINE, sidebar.layout())[0]
+    assert stub.root
+    assert remove("--yes")[1]["action"] == "removed"
+    assert (conf.read_bytes(), hc.load(conf), stub.root) == (MINE, None, "")
+
+
+def test_a_turn_that_doesnt_come_changes_nothing(install, stub, conf, monkeypatch):
+    monkeypatch.setattr(hc, "TURN_WAIT_S", 0)
+    before = tree(conf.parent)
+    with hc.turn():
+        code, out = install("--yes")
+    assert (code, out["action"]) == (1, "failed")
+    assert "another corral" in out["error"]
+    assert (tree(conf.parent), stub.root) == (before, "")
 
 
 def test_a_config_herdr_doesnt_take_is_put_back(install, stub, conf):
