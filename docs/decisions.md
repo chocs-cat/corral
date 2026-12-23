@@ -888,7 +888,12 @@ in herdr's config. Without the plugin corral reports nothing to herdr.
   interactive CLI commands, with install, not now, and don't ask again
   (`[herdr] offer = false`); never by `--json` or non-terminal runs. One yes
   covers the plugin, both lists and the tab bar entry. The settings screen has
-  the same: the state, install, remove, and the switch for the offer.
+  the same: the state, install, remove, and the switch for the offer. A start
+  or a command asks one question at most, and the agent plugin's goes first.
+- **Offered only to someone who hasn't connected.** With corral's plugin in
+  herdr, a missing part of the layout or a disabled plugin is taken as the
+  user's choice; `corral herdr` still names it. Offering whatever is missing was
+  turned down: it would ask people who place the layout by hand at every start.
 - **`corral herdr` is the command.** Bare, it says what is connected.
   `install` connects, with `--dry-run` to only show the change, `--yes` to
   skip the question, and `--plugin-only` to leave herdr's config alone;
@@ -924,10 +929,19 @@ in herdr's config. Without the plugin corral reports nothing to herdr.
   was turned down, as it would take out one the user placed. So were marker
   comments, which the user may have copied along with it.
 - **After an upgrade** corral refreshes its plugin without asking, where it
-  would otherwise offer, but asks again before changing the layout. Someone who
-  placed the printed layout by hand is told that it changed; corral doesn't
-  edit it. The printed layout holds no path of its own to the user's home, so
-  it can go in a shared dotfile repo; corral itself ignores dotfile managers
-  (DEC-7).
+  would otherwise offer: that rewrites only corral's own file. It asks again
+  before changing the layout, and changes only a part that is still as it added
+  it. Someone who placed the printed layout by hand is told that it changed;
+  corral doesn't edit it. With the offer off corral does none of this by itself,
+  as in DEC-33; `corral herdr install` does it at any time.
+- **Only the corral that the plugin runs keeps it up to date.** Another one, such
+  as a contributor's checkout or a run with another config file, neither
+  refreshes the plugin nor asks about the layout, unless the one it runs is
+  gone. `corral herdr install` points the plugin at the corral it is run from.
+  Letting any corral refresh it was turned down: trying a checkout once would
+  leave herdr running that checkout.
+- **The printed layout can be shared.** It holds no path of its own to the
+  user's home, so it can go in a dotfile repo; corral itself ignores dotfile
+  managers (DEC-7).
 - **herdr 0.9.5 or later.** corral still runs on older ones, without offering
   this. (#201)
