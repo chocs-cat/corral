@@ -9,14 +9,20 @@
 #   herdr     the installed one, on this server only
 #   herdr-up  start the server; after `herdr server stop`, that is a restart
 #   corral    this checkout's, from .venv (run `uv sync` first)
-#   claude    a stand-in that reports itself idle, with a session of its own;
+#   claude    a stand-in, idle at first, with a session of its own;
 #             `touch ~/no-session` first for a herdr without its integration
+#   agent-is  PANE working|blocked|idle [TOPIC]: put the stand-in in PANE in that
+#             state, optionally with TOPIC in its title, and wait until herdr
+#             shows it; fails if herdr doesn't
 # To run corral as a pane's session, set HERDR_PANE_ID=<pane id> for it.
 #
+# herdr reads a claude's state from its screen and title, so the stand-in draws
+# what herdr looks for; `herdr pane report-agent` can't change it. It is idle
+# again after a herdr restart.
+#
 # It checks nothing by itself: the command does, and its exit code is returned.
-# It exits 1 if the user's plugin list changed meanwhile. The stand-in never
-# works or asks anything, so use `herdr pane report-agent` for other states.
-# The server is stopped and its directory removed at the end.
+# It exits 1 if the user's plugin list changed meanwhile. The server is stopped
+# and its directory removed at the end.
 set -euo pipefail
 
 [ $# -gt 0 ] || { echo "usage: $0 COMMAND [ARG]..." >&2; exit 2; }
@@ -27,7 +33,7 @@ corral=$repo/.venv/bin/corral
 
 plugins=$(herdr plugin list 2>&1 || true)
 dir=$(mktemp -d /tmp/herdr.XXXXXX) # short: a socket path has room for about 100 bytes
-mkdir -p "$dir"/{home,config,state,data,run,bin,code}
+mkdir -p "$dir"/{home/stand-ins,config,state,data,run,bin,code}
 clean=(env -i HOME="$dir/home" XDG_CONFIG_HOME="$dir/config" XDG_STATE_HOME="$dir/state"
   XDG_DATA_HOME="$dir/data" XDG_RUNTIME_DIR="$dir/run" ROOT="$dir/code"
   PATH="$dir/bin:/usr/bin:/bin" SHELL=/bin/bash TERM=xterm-256color LANG=en_US.UTF-8)
@@ -59,8 +65,51 @@ session=(--agent-session-id "$id")
 [ -e "$HOME/no-session" ] && session=()
 herdr pane report-agent --source herdr:claude --agent claude --state idle \
   "${session[@]}" "$HERDR_PANE_ID"
-while :; do sleep 5; done
+# Its file is named after its terminal, which a pane keeps when it moves.
+wish=$HOME/stand-ins/$(herdr pane current --current | grep -o '"terminal_id": *"[^"]*"' | cut -d'"' -f4)
+echo idle >"$wish"
+shown=
+while :; do
+  now=$(cat "$wish")
+  if [ "$now" != "$shown" ]; then
+    state=${now%% *} topic=
+    [ "$now" = "$state" ] || topic=${now#* }
+    printf '\033[2J\033[H'
+    case $state in
+      working) printf '\033]0;⠋ %s\007Working…\n' "${topic:-Fixing}" ;;
+      blocked)
+        printf '\033]0;✳ %s\007' "${topic:-Fixing}"
+        printf '%s\n' ──────────────────────────────────────── 'Do you want to proceed?' \
+          '❯ 1. Yes' '  2. No' '' 'Enter to confirm · Esc to cancel'
+        ;;
+      *) printf '\033]0;✳ %s\007Ready.\n' "${topic:-Claude Code}" ;;
+    esac
+    shown=$now
+  fi
+  sleep 0.2
+done
 STUB
+cat >"$dir/bin/agent-is" <<'STATE'
+#!/bin/bash
+pane=${1:-} state=${2:-} topic=${3:-}
+case $state in working | blocked) shows=$state ;; idle) shows='idle\|done' ;; *) pane= ;; esac
+[ -n "$pane" ] || { echo "usage: agent-is PANE working|blocked|idle [TOPIC]" >&2; exit 2; }
+terminal=$(herdr pane get "$pane" | grep -o '"terminal_id": *"[^"]*"' | cut -d'"' -f4)
+wish=$HOME/stand-ins/$terminal
+for _ in $(seq 50); do # a stand-in just started may not be listening yet
+  [ -n "$terminal" ] && [ -e "$wish" ] && break
+  sleep 0.1
+done
+[ -n "$terminal" ] && [ -e "$wish" ] || { echo "no stand-in agent in $pane" >&2; exit 1; }
+echo "$state${topic:+ $topic}" >"$wish.new" && mv "$wish.new" "$wish"
+for _ in $(seq 100); do
+  herdr agent get "$pane" 2>/dev/null | grep -q "\"agent_status\": *\"\($shows\)\"" && exit 0
+  sleep 0.1
+done
+echo "herdr doesn't show $pane as $state:" >&2
+herdr agent get "$pane" >&2
+exit 1
+STATE
 chmod +x "$dir"/bin/*
 
 finish() {
