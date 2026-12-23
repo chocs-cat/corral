@@ -37,6 +37,7 @@ class Machine:
 
     def installer(self, path: Path, then: str = "", code: int = 0) -> None:
         log = f'echo "$(basename "$0") $*" >> "{self.top}/log"\necho "installer output"'
+        log += f'\npwd -P >> "{self.top}/folders"'
         self.script(path, f"{log}\n{then}\nexit {code}")
 
     def installed(self, path: Path) -> None:
@@ -55,6 +56,11 @@ class Machine:
     def runs(self) -> list[str]:
         log = self.top / "log"
         return log.read_text().splitlines() if log.exists() else []
+
+    @property
+    def folders(self) -> list[str]:
+        """Where each of the `runs` ran."""
+        return (self.top / "folders").read_text().splitlines()
 
 
 @pytest.fixture
@@ -166,17 +172,23 @@ def test_homebrew_doesnt_upgrade_when_the_refresh_fails(machine, brewed, capfd):
     assert machine.runs == [UPDATE]
 
 
-def test_pipx(machine, use, capfd):
+@pytest.fixture
+def pipx(machine, use) -> layouts.Layout:
     at = layouts.pipx(machine.top)
     machine.installed(at.prefix / "bin/corral")
     machine.installer(machine.bin / "pipx", machine.sets_new)
     use(at)
+    return at
+
+
+def test_pipx(machine, pipx, capfd):
     code, result, _ = upgrade_json(capfd)
     assert (code, result["action"], result["via"]) == (cli.EXIT_OK, "upgraded", "pipx")
     assert machine.runs == ["pipx upgrade corral-herdr"]
 
 
-def test_pip(machine, use, capfd):
+@pytest.fixture
+def pip(machine, use) -> layouts.Layout:
     """The environment's own Python does both: upgrading, and saying the version."""
     at = layouts.environment(machine.top / "venv", "pip")
     says = f'case "$*" in *--version) cat "{machine.top}/version"; exit;; esac'
@@ -184,11 +196,58 @@ def test_pip(machine, use, capfd):
     machine.installer(at.python, f"{says}\n{machine.sets_new}")
     at.python.write_text(at.python.read_text().replace('echo "installer output"', "", 1))
     use(at)
+    return at
+
+
+def test_pip(machine, pip, capfd):
     code, result, _ = upgrade_json(capfd)
     assert (code, result["action"], result["via"]) == (cli.EXIT_OK, "upgraded", "pip")
     assert result["commands"] == [
-        [str(at.python), "-P", "-m", "pip", "install", "--upgrade", "corral-herdr"]
+        [str(pip.python), "-P", "-m", "pip", "install", "--upgrade", "corral-herdr"]
     ]
+
+
+ROUTES = ["brewed", "uv", "pipx", "pip"]
+
+
+@pytest.fixture
+def project(machine, monkeypatch) -> Path:
+    """The user's folder, whose files no installer may see."""
+    folder = machine.top / "project"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    return folder
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_no_installer_runs_in_the_users_folder(machine, project, capfd, request, route):
+    """pip's stub also logs the question for the version."""
+    request.getfixturevalue(route)
+    assert upgrade_json(capfd)[1]["action"] == "upgraded"
+    assert len(machine.folders) == len(machine.runs) > 0
+    assert set(machine.folders) == {"/"}
+    assert Path.cwd() == project.resolve()
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("printed", ["the look fails", "dry run"])
+def test_the_printed_commands_leave_the_users_folder(
+    machine, project, use, capfd, request, route, printed
+):
+    at = request.getfixturevalue(route)
+    if printed == "dry run":
+        assert cli.main(["upgrade", "--dry-run"]) == cli.EXIT_OK
+        out = capfd.readouterr().out.splitlines()
+        lines = [line.split("would run", 1)[1].strip() for line in out if "would run" in line]
+    else:
+        use(at, None)
+        lines = [upgrade_json(capfd)[1]["error"].split("To upgrade anyway: ")[1]]
+    assert machine.runs == []
+    for line in lines:
+        subprocess.run(["/bin/sh", "-c", line], cwd=project, check=True)
+    assert (machine.top / "version").read_text().strip() == NEW
+    assert len(machine.runs) == len(at.detect().commands)
+    assert set(machine.folders) == {"/"}
 
 
 def real_python(at: layouts.Layout) -> None:
@@ -200,26 +259,28 @@ def real_python(at: layouts.Layout) -> None:
 
 
 @pytest.mark.parametrize("via", ["pip", "pipx"])
-def test_code_in_the_current_folder_isnt_run(machine, use, capfd, monkeypatch, via):
+def test_code_in_the_current_folder_isnt_run(machine, project, use, capfd, monkeypatch, via):
     """corral is used in cloned projects, and `python -m pip` would run a `pip`
-    there. pipx up to 1.8 runs just that, so its stub does."""
+    there. pipx up to 1.8 runs just that, and on Python 3.10 PYTHONSAFEPATH means
+    nothing: its stub does the one without the other."""
     if via == "pip":
         at = layouts.environment(machine.top / "venv", "pip", lib=LIB)
     else:
         at = layouts.pipx(machine.top, lib=LIB)
         machine.installed(at.prefix / "bin/corral")
-        machine.installer(machine.bin / "pipx", f'"{at.python}" -m pip install || exit 1')
+        machine.installer(
+            machine.bin / "pipx", f'unset PYTHONSAFEPATH\n"{at.python}" -m pip install || exit 1'
+        )
     real_python(at)
     machine.says(__version__)
     version = machine.top / "version"
     (at.package / "__main__.py").write_text(f"print(open({str(version)!r}).read())\n")
     (at.package.parent / "pip.py").write_text(f"open({str(version)!r}, 'w').write({NEW!r})\n")
-    project, trace = machine.top / "project", machine.top / "trace"
+    trace = machine.top / "trace"
     for planted in ("pip", "corral"):
         (project / planted).mkdir(parents=True)
         (project / planted / "__init__.py").write_text(f"open({str(trace)!r}, 'w')\n")
         (project / planted / "__main__.py").write_text("")
-    monkeypatch.chdir(project)
     monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
     use(at)
     code, result, _ = upgrade_json(capfd)

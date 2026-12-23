@@ -644,7 +644,7 @@ def cmd_upgrade(ctx: Ctx) -> int:
         ctx.report(f"  current  corral {res.after} is the latest")
     elif res.action == "planned":
         for argv in res.commands:
-            ctx.report(f"  would run  {selfupgrade.command_line(argv, install)}")
+            ctx.report(f"  would run  {selfupgrade.by_hand(install, argv)}")
         ctx.report(f"  corral {res.before} → {res.latest}")
     else:
         ctx.report(f"  FAILED {res.error}", error=True)

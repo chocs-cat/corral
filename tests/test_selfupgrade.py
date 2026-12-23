@@ -70,6 +70,7 @@ def test_pipx(tmp_path, monkeypatch):
     once = layouts.pipx(tmp_path, "0a1b2c", venvs="cache").detect()
     assert once.via is None
     assert "pipx run" in once.reason
+    assert "(cd / && pipx install corral-herdr)" in once.reason  # not in a project's folder
 
 
 def test_pip(tmp_path, monkeypatch):
@@ -95,7 +96,7 @@ def test_pip(tmp_path, monkeypatch):
         ("pip", {"url": "https://example.org/c.whl", "archive_info": {}}, "https://example.org"),
         ("uv", {"url": "https://example.org/c", "vcs_info": {"vcs": "git"}}, "from git"),
         ("pip", "not json", "can't be read"),
-        ("uv", None, "uv pip install"),  # and `uvx`
+        ("uv", None, "(cd / && uv pip install --python "),  # and `uvx`
         ("debian", None, "debian"),
         (None, None, "nothing says"),
     ],

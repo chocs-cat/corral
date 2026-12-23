@@ -13,8 +13,10 @@ imported up here, and the version afterwards comes from the installed corral,
 at a path the upgrade keeps.
 
 corral is used inside projects, cloned ones too, and `python -m` looks for its
-module in the current folder first. No Python started here may do that: `-P`, or
-PYTHONSAFEPATH for the ones an installer starts."""
+module in the current folder first. So everything started here runs in NEUTRAL,
+and so do the commands shown to run by hand. `-P` and PYTHONSAFEPATH come on top
+and aren't enough alone: Python before 3.11 knows neither, and an installer may
+run on one."""
 
 from __future__ import annotations
 
@@ -45,6 +47,7 @@ FORMULA_URL = f"https://raw.githubusercontent.com/chocs-cat/homebrew-tap/HEAD/Fo
 PYPI_URL = f"https://pypi.org/pypi/{PACKAGE}/json"
 LATEST_TIMEOUT_S = 5
 VERSION_TIMEOUT_S = 60  # the first run after an upgrade compiles everything
+NEUTRAL = "/"  # always there, and no project's folder
 
 
 # --- how it was installed ---------------------------------------------------------
@@ -105,10 +108,11 @@ def detect_in(prefix: Path, package: Path, python: Path) -> Install:
             ask=(str(python), "-P", "-m", "corral", "--version"),
         )
     if installer == "uv":
+        in_place = ("uv", "pip", "install", "--python", str(prefix), "--upgrade", PACKAGE)
         return _cannot(
             f"uv put it in {config.tilde(prefix)}, but not as a uv tool: use "
-            f"`uvx {PACKAGE}@latest` for a one-off run, or `uv pip install --upgrade "
-            f"{PACKAGE}` in that environment"
+            f"`uvx {PACKAGE}@latest` for a one-off run, or upgrade that environment with "
+            f"`{_from_neutral(shlex.join(in_place))}`"
         )
     by = f"{installer} installed it" if installer else "nothing says what installed it"
     return _cannot(f"{by}: upgrade it with what you installed it with")
@@ -183,9 +187,12 @@ def _pipx(prefix: Path, script: tuple[str, ...]) -> Install:
     if package != PACKAGE:
         return _cannot(f"it was injected into {package}'s pipx environment: upgrade it there")
     if prefix.parent.name != "venvs":
-        return _cannot(f"it is a one-off `pipx run`: use `pipx install {PACKAGE}` to keep it")
+        keep = _from_neutral(f"pipx install {PACKAGE}")
+        return _cannot(f"it is a one-off `pipx run`: use `{keep}` to keep it")
     home = prefix.parent.parent
-    # pipx up to 1.8 at least runs `python -m pip` in the current directory without this.
+    # pipx up to 1.8 at least runs `python -m pip`, which this keeps from importing
+    # the current folder's files on Python 3.11 and later. pipx may run on an older
+    # one, whatever corral runs on: only NEUTRAL covers that.
     safe = {"PYTHONSAFEPATH": "1"}
     # The folder's name, not the package's: `pipx install --suffix` adds to it.
     if home == Path(os.environ.get("PIPX_GLOBAL_HOME") or "/opt/pipx"):
@@ -342,14 +349,18 @@ class UpgradeResult:
         return self.action in ("upgraded", "current", "planned")
 
 
-def command_line(argv: Sequence[str], install: Install) -> str:
-    """One of `install`'s commands as a shell takes it, with the variables
-    corral sets for it: without them it could upgrade another install."""
-    return " ".join([*(f"{k}={shlex.quote(v)}" for k, v in install.env.items()), shlex.join(argv)])
+def by_hand(install: Install, *commands: Sequence[str]) -> str:
+    """`commands`, or all of `install`'s, as one line for a shell, which does
+    what `run` does: in NEUTRAL, and with the variables corral sets, without
+    which it could upgrade another install."""
+    env = [f"{k}={shlex.quote(v)}" for k, v in install.env.items()]
+    lines = (" ".join([*env, shlex.join(argv)]) for argv in commands or install.commands)
+    return _from_neutral(" && ".join(lines))
 
 
-def by_hand(install: Install) -> str:
-    return " && ".join(command_line(argv, install) for argv in install.commands)
+def _from_neutral(line: str) -> str:
+    """A subshell, so that the user's own shell stays where it is."""
+    return f"(cd {NEUTRAL} && {line})"
 
 
 def plan(install: Install) -> UpgradeResult:
@@ -385,8 +396,9 @@ def run(
     stdout: IO[str] | None = None,
     capture: bool = False,
 ) -> UpgradeResult:
-    """Do what `plan` planned for `install`. The commands run in the foreground
-    with the terminal's stdin, so sudo and confirmation prompts work; `stdout`
+    """Do what `plan` planned for `install`. The commands run in NEUTRAL, never in
+    the user's folder, whose files they could import. They have the foreground
+    and the terminal's stdin, so sudo and confirmation prompts work; `stdout`
     redirects their output (the CLI sends it to stderr in --json mode), and
     `capture` collects it instead, for a caller with no terminal to hand over.
 
@@ -395,7 +407,7 @@ def run(
     install (DEC-43)."""
     result = UpgradeResult("failed", planned.commands, planned.before, None, planned.latest)
     result.via = install.via
-    env = {**os.environ, **install.env}
+    env = {**os.environ, "PWD": NEUTRAL, **install.env}
     for argv in planned.commands:
         try:
             proc = subprocess.run(
@@ -405,6 +417,7 @@ def run(
                 text=True,
                 errors="replace",
                 env=env,
+                cwd=NEUTRAL,
                 check=False,
             )
         except OSError as e:
@@ -442,6 +455,7 @@ def _installed_version(ask: tuple[str, ...]) -> str | None:
             text=True,
             errors="replace",
             timeout=VERSION_TIMEOUT_S,
+            cwd=NEUTRAL,
             check=True,
             stdin=subprocess.DEVNULL,
         ).stdout
