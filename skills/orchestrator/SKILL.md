@@ -22,8 +22,9 @@ corral name-orchestrator --json
 It renames only the tab it runs in, to the name the user configured, and
 makes this session the head of a *crew*: corral records every agent you open
 from here on as yours. If it fails, say so in one line and carry on; never
-rename a tab any other way. If it exits `2`, this session isn't in a herdr
-pane and heads no crew: skip every `corral crew` command below.
+rename a tab any other way. If it exits `2`, or `HERDR_PANE_ID` isn't set
+(with no tab name configured it exits `0` there), this session isn't in a
+herdr pane and heads no crew: skip every `corral crew` command below.
 
 Then settle the mode and what happens to finished agents' tabs (both below),
 ask the user for the goal if they haven't given one, and record it (*Keep
@@ -90,7 +91,9 @@ your report. Give other work to another agent: a new
 prompt could read as a yes.
 
 **An agent waiting on the user doesn't end the run.** Carry on with the
-others, and finish when only work that waits on the user is left.
+others, and end the run when only work that waits on the user is left. An agent
+that heads a crew of its own waits on the user too once all its unfinished
+agents do.
 
 **Keep a log** of each choice you made, question you answered, approval you
 gave and trust prompt you accepted: which agent, what it asked, what you
@@ -327,7 +330,14 @@ the agent instead:
 - **blocked**, or **waiting on the user**: its question comes first. Leave the
   agent open for as long as the user hasn't settled it. If they have, and the
   question is still there, clear it (*Keep corral's record*).
-- **heads a crew with unfinished workers**: it is waiting for them. So do you.
+- **heads a crew with unfinished workers**: it is waiting for them. So do you,
+  unless all of those wait on the user: then it does too. Leave it open, list
+  it in your report with their questions, and let the run end.
+- **this session heads no crew**: corral couldn't record it at the start, which
+  `name-orchestrator` says only on stderr. Run `corral name-orchestrator --json`
+  once more, set the goal again, run `corral crew add <pane>` for each agent in
+  your own record (never from a listing), and finish this one again. Their tabs
+  then stay open. If it still fails, leave the agents open and list them.
 - **not in this session's crew**: its tab is gone already, or corral no longer
   recognises it: leave it. Only if the spawning command said it couldn't record
   that agent, run `corral crew add <pane>` and finish it: its tab then stays.

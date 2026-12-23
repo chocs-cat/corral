@@ -313,7 +313,8 @@ for 💎 chocs-cat/corral
   closed too. Zeros are left out.
 - The last line is the run's goal. Once the run is over it reads `✓ Release
   0.18`, until the last of its agents' tabs closes.
-- Two orchestrators in one space share its counts, and the goal set last shows.
+- Two orchestrators in one space share its counts. Of the runs still going there,
+  the goal set last shows; `✓` appears only once all of them are over.
 - An orchestrator whose tab closed, or that exited, marks no space.
 
 The right end of the tab bar has one total over all crews, such as `💎 1 blocked

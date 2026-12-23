@@ -242,8 +242,8 @@ def _total(crews: list[Crew], snap: Snapshot) -> str:
 
 def spaces(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, dict[str, str]]:
     """The values each workspace should have. An orchestrator's space counts
-    its workers in every project; two in one space share the counts, and the
-    goal set last shows. The total stays on the workspace that has it."""
+    its workers in every project; two in one space share the counts, and of
+    those still running the goal set last shows. The total stays on the workspace that has it."""
     crews = _present(crews, snap)
     mark = cfg.orchestrator_tab or ORCHESTRATOR
     out: dict[str, dict[str, str]] = {w.id: {} for w in snap.workspaces}
@@ -261,8 +261,9 @@ def spaces(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, dict[str
         values = out[ws_id]
         values[LEAD] = mark
         values |= _count([w for c in here for w in c.workers], snap)
-        # Without any goal, one still running rather than one that is over.
-        last = max(here, key=lambda c: (c.goal_no if c.goal else -1, not c.ended))
+        # One still running goes first, even without a goal: "✓" beside agents
+        # still at work would read as if all of it were over.
+        last = max(here, key=lambda c: (not c.ended, c.goal_no if c.goal else -1))
         if last.ended:
             values[GOAL_DONE] = f"{FINISHED} {last.goal or 'run over'}"
         else:
