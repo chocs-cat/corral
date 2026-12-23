@@ -8,7 +8,8 @@
 # and on PATH:
 #   herdr     the installed one, on this server only
 #   herdr-up  start the server; after `herdr server stop`, that is a restart
-#   corral    this checkout's, from .venv (run `uv sync` first)
+#   corral    this checkout's, from .venv (run `uv sync` first), or the one at
+#             $CORRAL_BIN
 #   claude    a stand-in, idle at first, with a session of its own;
 #             `touch ~/no-session` first for a herdr without its integration
 #   agent-is  PANE working|blocked|idle [TOPIC]: put the stand-in in PANE in that
@@ -28,14 +29,15 @@ set -euo pipefail
 [ $# -gt 0 ] || { echo "usage: $0 COMMAND [ARG]..." >&2; exit 2; }
 repo=$(cd "$(dirname "$0")/.." && pwd)
 real=$(command -v herdr) || { echo "herdr is not on PATH" >&2; exit 2; }
-corral=$repo/.venv/bin/corral
-[ -x "$corral" ] || { echo "$corral is missing; run uv sync" >&2; exit 2; }
+corral=${CORRAL_BIN:-$repo/.venv/bin/corral}
+[ -x "$corral" ] || { echo "$corral is missing; run uv sync, or fix CORRAL_BIN" >&2; exit 2; }
 
 plugins=$(herdr plugin list 2>&1 || true)
 dir=$(mktemp -d /tmp/herdr.XXXXXX) # short: a socket path has room for about 100 bytes
 mkdir -p "$dir"/{home/stand-ins,config,state,data,run,bin,code}
 clean=(env -i HOME="$dir/home" XDG_CONFIG_HOME="$dir/config" XDG_STATE_HOME="$dir/state"
   XDG_DATA_HOME="$dir/data" XDG_RUNTIME_DIR="$dir/run" ROOT="$dir/code"
+  CORRAL_CONFIG="$dir/config/corral/config.toml" HERDR_CONFIG_PATH="$dir/config/herdr/config.toml"
   PATH="$dir/bin:/usr/bin:/bin" SHELL=/bin/bash TERM=xterm-256color LANG=en_US.UTF-8)
 
 printf '#!/bin/sh\nexec "%s" --session isolated "$@"\n' "$real" >"$dir/bin/herdr"
