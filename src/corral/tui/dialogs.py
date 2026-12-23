@@ -14,6 +14,8 @@ it."""
 
 from __future__ import annotations
 
+import math
+import time
 from typing import TYPE_CHECKING, cast
 
 from textual import on
@@ -21,7 +23,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
-from textual.events import Click
+from textual.events import Click, Key
 from textual.screen import ModalScreen, ScreenResultType
 from textual.style import Style
 from textual.widgets import Button, Label, OptionList, SelectionList, Static
@@ -317,16 +319,46 @@ class Confirm(Question[bool]):
         self.dismiss(yes)
 
 
-class PluginOffer(Question[str]):
-    """DEC-33's question: install corral's plugin into the harnesses that
-    lack it? Returns "install", "later" (asked again at the next start) or
-    "never" (saves installing as off)."""
+OFFER_PAUSE = 1.0  # seconds without a key before a key can say yes to an offer
+
+
+class Offer(Question[str]):
+    """A question that opens by itself, maybe just as someone starts to type:
+    a key that changes something answers it only after a pause in the typing.
+    Goes by when a key was typed, as a busy app handles it later. A click
+    answers at once."""
 
     BINDINGS = [
         Binding("i,y", "answer('install')", "Install"),
         Binding("n,escape", "answer('later')", "Not now"),
         Binding("d", "answer('never')", "Don't ask again"),
     ]
+
+    quiet_since = math.inf  # the last key, or when the question was first shown
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self.now_shown)
+
+    def now_shown(self) -> None:
+        self.quiet_since = time.monotonic()
+
+    def on_key(self, event: Key) -> None:
+        early = event.time - self.quiet_since < OFFER_PAUSE
+        self.quiet_since = max(self.quiet_since, event.time)
+        if early and event.key in ("i", "y", "d"):
+            event.stop()  # before it reaches the bindings
+            self.query_one(
+                ".dialog"
+            ).border_subtitle = f"{event.key} didn't count: wait a second, then press it again"
+
+    def action_answer(self, answer: str) -> None:
+        self.dismiss(answer)
+
+
+class PluginOffer(Offer):
+    """DEC-33's question: install corral's plugin into the harnesses that
+    lack it? Returns "install", "later" (asked again at the next start) or
+    "never" (saves installing as off)."""
 
     def __init__(self, titles: list[str], version: str) -> None:
         super().__init__()
@@ -353,9 +385,6 @@ class PluginOffer(Question[str]):
                 gap="   ",
             )
 
-    def action_answer(self, answer: str) -> None:
-        self.dismiss(answer)
-
 
 HERDR_OFFER = (
     "Show crews in herdr's sidebar?",
@@ -371,12 +400,10 @@ HERDR_UPDATE = (
 )
 
 
-class HerdrOffer(Question[str]):
+class HerdrOffer(Offer):
     """DEC-42's question: make this change to connect herdr, or, for an
     `update`, to the layout there? Returns "install", "later" (asked again at
     the next start) or "never" (saves the offer as off)."""
-
-    BINDINGS = PluginOffer.BINDINGS
 
     def __init__(self, change: list[str], update: bool) -> None:
         super().__init__()
@@ -397,6 +424,3 @@ class HerdrOffer(Question[str]):
                 ("↑↓ scroll", ""),
                 gap="   ",
             )
-
-    def action_answer(self, answer: str) -> None:
-        self.dismiss(answer)

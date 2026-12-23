@@ -202,9 +202,11 @@ spaces list and tab bar. Until you connect it, it changes nothing in herdr.
 It offers to when the TUI starts, or a command runs at a terminal: it shows the
 exact change and asks. Install, not now (asked again next time), or don't ask
 again, which saves `offer = false` under `[herdr]`. Nothing is written without a
-yes, and a `--json` or piped run never asks. A command looks at most once a day
-and after an upgrade, and corral asks one thing at a time: if it has just offered
-its [agent plugin](#agent-skill), herdr's turn is the next start or command.
+yes, and a `--json` or piped run never asks. In the TUI, the keys for install
+and don't ask again count only after a second without typing, as the question
+opens by itself. A command looks at most once a day and after an upgrade, and
+corral asks one thing at a time: if it has just offered its [agent
+plugin](#agent-skill), herdr's turn is the next start or command.
 
 You can also connect it yourself, in two ways:
 

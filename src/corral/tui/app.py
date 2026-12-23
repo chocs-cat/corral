@@ -208,9 +208,11 @@ class CorralApp(App):
         *,
         config_path: Path | None = None,
         root_override: str | None = None,
+        look: bool = True,
     ) -> None:
         super().__init__()
         self.cfg = cfg
+        self.look = look  # whether to look_around at start
         self.herdr = herdr or Herdr()
         # Settings are written here; root_override (--root, $CORRAL_ROOT, or
         # `corral tui DIR`) beats the file's root for this session.
@@ -274,7 +276,8 @@ class CorralApp(App):
             self.action_settings()
         elif not self.cfg.path:
             self.notify("No settings file yet -- press , to set corral up", timeout=10)
-        self.look_around()
+        if self.look:
+            self.look_around()
         if self.cfg.utility.enabled and (gone := tools.missing(self.cfg)):
             names = " and ".join(f"{t.name} ({t.summary})" for t in gone)
             verb = "isn't" if len(gone) == 1 else "aren't"
@@ -1314,5 +1317,12 @@ def _git_dirty_count(path: Path) -> int:
     return sum(1 for ln in out.splitlines() if ln.strip())
 
 
-def run(cfg: Config, config_path: Path | None = None, root_override: str | None = None) -> None:
-    CorralApp(cfg, config_path=config_path, root_override=root_override).run()
+def run(
+    cfg: Config,
+    config_path: Path | None = None,
+    root_override: str | None = None,
+    *,
+    look: bool,
+) -> None:
+    """`look`: whether corral may offer things, and update what it installed, by itself."""
+    CorralApp(cfg, config_path=config_path, root_override=root_override, look=look).run()

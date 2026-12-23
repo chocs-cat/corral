@@ -10,7 +10,7 @@ import pytest
 
 from corral import cli, config, harnesses, ops, plugin, sidebar
 from corral.config import Config, Utility
-from corral.tui import settings
+from corral.tui import dialogs, settings
 from tests.crew_helpers import session, sit_in
 from tests.fake_herdr import FakeHerdr
 
@@ -136,6 +136,12 @@ def _no_scan_debounce(monkeypatch):
     """The settings screen scans the root as it opens, and `settle` waits for
     that, so its pause for typing would be waited out in every test."""
     monkeypatch.setattr(settings, "SCAN_DEBOUNCE", 0)
+
+
+@pytest.fixture(autouse=True)
+def _no_offer_pause(monkeypatch):
+    """An offer's keys count at once, but for the tests about the pause."""
+    monkeypatch.setattr(dialogs, "OFFER_PAUSE", 0)
 
 
 @dataclass

@@ -52,7 +52,7 @@ class KeysBar(Footer):
     `instead` gives any keys, the bar shows those and no others."""
 
     DEFAULT_CSS = """
-    KeysBar #keys-gap { width: 1fr; height: 1; }
+    KeysBar .keys-gap { width: 1fr; height: 1; }
     KeysBar.-compact FooterKey.-joined, KeysBar.-compact FooterKey.-end { margin-right: 0; }
     """
 
@@ -85,7 +85,7 @@ class KeysBar(Footer):
         for end in (left[-1], right[-1]):
             end.add_class("-end")  # the gap, at least a column, is its margin
         yield from left
-        yield Static(id="keys-gap")
+        yield Static(classes="keys-gap")
         yield from right
 
     def _keys(self, action: str) -> list[FooterKey]:

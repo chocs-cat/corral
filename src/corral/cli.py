@@ -38,7 +38,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from corral import __version__, config, harnesses, labels, ops, plugin, projects, sidebar, tools
 from corral.config import Config, ConfigError
@@ -666,12 +666,24 @@ def cmd_tui(ctx: Ctx) -> int:
             raise ConfigError(f"root is not a directory: {ctx.cfg.root}")
     # A bad root from the config file opens the TUI's settings instead.
     path = config.config_file(ctx.args.config)
-    run(ctx.cfg, path, override)
+    run(ctx.cfg, path, override, look=_may_offer(ctx))
     return EXIT_OK
 
 
+def _is_terminal(stream: TextIO | None) -> bool:
+    """Python sets a standard stream that was closed (`2>&-`) to None."""
+    return stream is not None and stream.isatty()
+
+
 def _on_terminal() -> bool:
-    return sys.stdin.isatty() and sys.stdout.isatty()
+    return _is_terminal(sys.stdin) and _is_terminal(sys.stdout)
+
+
+def _may_offer(ctx: Ctx) -> bool:
+    """Whether this run may offer to connect herdr, or keep a connection up to
+    date, by itself (DEC-42): someone at a terminal sees what it says, stderr
+    included, and can answer. The TUI offers the agent plugin by this rule too."""
+    return _on_terminal() and _is_terminal(sys.stderr) and not ctx.json
 
 
 PLUGIN_QUESTION = (
@@ -761,12 +773,9 @@ HERDR_UPDATE = (
 
 def _herdr_look_wanted(ctx: Ctx) -> bool:
     """Whether this run looks at the connection to herdr before its command
-    (DEC-42), as `_plugin_look_wanted` does for the plugin. The question goes to
-    stderr, so that must be a terminal too."""
+    (DEC-42), as `_plugin_look_wanted` does for the plugin."""
     return (
-        _on_terminal()
-        and sys.stderr.isatty()
-        and not ctx.json
+        _may_offer(ctx)
         and ctx.args.command not in ("herdr", "plugin")
         and ctx.args.func is not cmd_tui
         and ctx.cfg.herdr_offer

@@ -4,14 +4,17 @@ files."""
 
 import asyncio
 import io
+import math
 import sys
 from pathlib import Path
 
 import pytest
+from textual.events import Key
 from textual.widgets import Button, Switch
 
 from corral import config, herdr_config, ops, plugin, sidebar
 from corral.herdr import HerdrError
+from corral.tui import dialogs
 from corral.tui.app import Confirm, CorralApp, HerdrOffer, PluginOffer
 from corral.tui.settings import SettingsScreen
 from tests.harness_stub import make
@@ -69,9 +72,9 @@ class Stream(io.StringIO):
 def term(run, monkeypatch, settings, conf):
     """term(*argv, answer=…): a command at a terminal; its exit code, how many
     questions it asked, and what it said on stderr. `piped` names a stream that
-    isn't a terminal."""
+    isn't a terminal, `closed` one that isn't there."""
 
-    def _term(*argv: str, answer: str = "", piped: str = "", before=lambda: None):
+    def _term(*argv: str, answer: str = "", piped: str = "", closed: str = "", before=lambda: None):
         streams = {
             "stdin": Stream(answer, piped != "stdin", before),
             "stdout": Stream(tty=piped != "stdout"),
@@ -79,9 +82,9 @@ def term(run, monkeypatch, settings, conf):
         }
         with monkeypatch.context() as m:
             for name, stream in streams.items():
-                m.setattr(sys, name, stream)
+                m.setattr(sys, name, None if name == closed else stream)
             code = run(*(argv or ("config", "path")), "--config", str(settings))
-        assert str(settings) in streams["stdout"].getvalue() or argv
+        assert str(settings) in streams["stdout"].getvalue() or argv or closed == "stdout"
         return code, streams["stdin"].reads, streams["stderr"].getvalue()
 
     return _term
@@ -118,8 +121,16 @@ def test_a_bad_setting_is_a_config_error(tmp_path, text):
 
 
 ANSWERS = {"end of input": "", "empty line": "\n", "n": "n\n", "yep": "yep\n"}
-UNASKED = ["--json", "stdin", "stdout", "stderr"]
+STREAMS = ["stdin", "stdout", "stderr"]
+UNASKED = ["--json", *STREAMS, *(f"closed {name}" for name in STREAMS)]
 IN_TUI = ["tui: n", "tui: escape", "tui: closed", "tui: quit"]
+
+
+def unasked(how: str) -> tuple[list[str], dict[str, str]]:
+    """The arguments and the streams of a run that can't be asked."""
+    if how.startswith("closed "):
+        return [], {"closed": how.split()[1]}
+    return ["--json"] if how == "--json" else [], {"piped": how} if how in STREAMS else {}
 
 
 @pytest.mark.parametrize("how", [*UNASKED, *ANSWERS, *IN_TUI])
@@ -138,9 +149,9 @@ async def test_nothing_changes_without_a_yes(term, changed, herdr, settings, how
                 await done(pilot, app)
         assert changed() == before
         return
-    argv = ("config", "path", *(["--json"] if how == "--json" else []))
-    piped = how if how.startswith("std") else ""
-    code, asked, said = term(*argv, answer=ANSWERS.get(how, "y\n"), piped=piped)
+    args, streams = unasked(how)
+    argv = ("config", "path", *args) if args else ()
+    code, asked, said = term(*argv, answer=ANSWERS.get(how, "y\n"), **streams)
     assert (code, asked, "herdr" in said) == (0, how in ANSWERS, how in ANSWERS)
     assert looked() is (how in ANSWERS)
     assert changed() == before
@@ -290,6 +301,7 @@ def notes(monkeypatch) -> list[str]:
 
 async def asking(pilot, app) -> HerdrOffer:
     await wait_for(pilot, lambda: isinstance(app.screen, HerdrOffer))
+    await wait_for(pilot, lambda: app.screen.quiet_since < math.inf)  # shown
     return app.screen
 
 
@@ -393,6 +405,91 @@ async def test_no_offer_opens_while_the_filter_is_typed_in(
         await pilot.press("n")
         await wait_for(pilot, lambda: getattr(app, state) == "done")
     assert not herdr.linked
+
+
+@pytest.fixture
+def corral_tui(term, herdr, monkeypatch):
+    """corral_tui(*args, …): `corral tui` as `term` runs a command, its app
+    headless; returns the looks it made and the screens open once it started."""
+
+    def _tui(*args: str, **streams):
+        seen: list = []
+
+        async def headless(app) -> None:
+            app.herdr = herdr
+            async with app.run_test(size=(160, 50)) as pilot:
+                await wait_for(pilot, lambda: app.scanned)
+                if app.look:
+                    await wait_for(pilot, lambda: len(app.screen_stack) > 1)
+                seen.extend([app.plugin_look_state, app.herdr_look_state, len(app.screen_stack)])
+
+        monkeypatch.setattr(CorralApp, "run", lambda app: asyncio.run(headless(app)))
+        code, asked, _ = term("tui", *args, **streams)
+        assert (code, asked) == (0, 0)
+        return seen
+
+    return _tui
+
+
+@pytest.mark.parametrize("due", ["offer", "refresh"])
+@pytest.mark.parametrize("how", UNASKED)
+def test_the_tui_command_doesnt_look_when_it_cant_ask(
+    corral_tui, changed, settings, tmp_path, monkeypatch, request, how, due
+):
+    if due == "refresh":
+        request.getfixturevalue("upgraded")
+    settings.write_text(settings.read_text().replace("install = false", "install = true"))
+    stubs = make(tmp_path, monkeypatch)
+    stubs.install("claude")
+    before = changed()
+    args, streams = unasked(how)
+    assert corral_tui(*args, **streams) == ["", "", 1]
+    assert (changed(), stubs.calls("claude")) == (before, [])
+
+
+def test_the_tui_command_asks_at_a_terminal(corral_tui):
+    assert corral_tui() == ["", "asking", 2]
+
+
+@pytest.mark.parametrize("which", ["herdr", "plugin"])
+@pytest.mark.parametrize("last", ["i", "y", "d"])
+async def test_keys_typed_as_an_offer_opens_dont_answer_it(
+    tui, herdr, changed, settings, tmp_path, monkeypatch, which, last
+):
+    monkeypatch.setattr(dialogs, "OFFER_PAUSE", 1.0)
+    stubs = make(tmp_path, monkeypatch)
+    stubs.install("claude")
+    tui.cfg.plugin_install = which == "plugin"
+    before = changed()
+
+    async with tui.run_test(size=(160, 50)) as pilot:
+        await wait_for(pilot, lambda: isinstance(tui.screen, HerdrOffer | PluginOffer))
+        offer = tui.screen
+        await wait_for(pilot, lambda: offer.quiet_since < math.inf)
+        shown = offer.quiet_since
+
+        async def typed(key: str, at: float) -> None:
+            """A key typed `at` seconds after the question was shown."""
+            event = Key(key, None)
+            event.time = shown + at
+            tui.post_message(event)
+            await pilot.pause()
+
+        # The last three are each a second after the start, not after a key.
+        keys = [("i", -0.1), ("slash", 0.1), ("a", 0.2), ("p", 0.4), ("i", 0.6)]
+        for key, at in [*keys, ("d", 1.5), ("y", 2.4), (last, 3.3)]:
+            await typed(key, at)
+            assert tui.screen is offer
+            assert offer.quiet_since == shown + max(at, 0)
+        assert (changed(), stubs.changes("claude")) == (before, [])
+        await typed(last, 4.4)
+        await wait_for(pilot, lambda: getattr(tui, f"{which}_look_state") == "done")
+        await settle(pilot, tui)
+    saved = config.load_file(settings)
+    if last == "d":
+        assert not (saved.herdr_offer if which == "herdr" else saved.plugin_install)
+    else:
+        assert herdr.linked if which == "herdr" else plugin.status_of("claude").current
 
 
 async def test_the_tui_updates_a_connection(tui, upgraded, conf, notes):
