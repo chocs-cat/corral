@@ -409,14 +409,10 @@ class CorralApp(App):
                     severity="warning",
                     markup=False,
                 )
-            elif d.action == plugin.REPIN:
-                r = await asyncio.to_thread(plugin.repin, d)
+            elif d.action == plugin.REFRESH:
+                r = await asyncio.to_thread(plugin.refresh, d)
                 if r.ok:
-                    self.notify(
-                        f"Updated corral's plugin in {d.title} to {r.after}, "
-                        f"pinned to {plugin.tag()}",
-                        markup=False,
-                    )
+                    self.notify(f"Updated corral's plugin in {d.title} to {r.after}", markup=False)
                 else:
                     self.notify(
                         r.error.splitlines()[0] if r.error else r.action,

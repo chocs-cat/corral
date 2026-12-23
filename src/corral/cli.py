@@ -570,27 +570,26 @@ def _plugin_line(p: plugin.PluginStatus) -> str:
         return f"plugin not installed{where}"
     line = f"plugin {p.plugin_version or '?'}"
     if p.source:
-        line += f" from {p.source}"
-        line += f" at {p.ref}" if p.ref else (", unpinned" if p.pinned is False else "")
+        line += " from corral's folder" if p.ours else f" from {p.source}"
     if p.enabled is False:
         line += ", disabled"
-    return line + (
-        " · current" if p.current else f" · corral wants {__version__} at {plugin.tag()}"
-    )
+    return line + (" · current" if p.current else f" · not corral {__version__}'s")
 
 
 def cmd_plugin(ctx: Ctx) -> int:
     rows = plugin.status()
     if ctx.json:
-        out = [{**_plain(p), "current": p.current} for p in rows]
-        result = {"version": __version__, "ref": plugin.tag(), "harnesses": out}
+        out = [p.as_json() for p in rows]
+        result = {"version": __version__, "folder": str(plugin.folder()), "harnesses": out}
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return EXIT_OK
     for p in rows:
         print(f"{p.name} — {p.title}")
         print(f"  {_plugin_line(p)}")
+    if any(p.ours for p in rows) and plugin.folder_missing():
+        print(f"corral's folder, {config.tilde(plugin.folder())}, is missing.")
     if any(p.installed and not p.current for p in rows):
-        print(f"`corral plugin install` installs or updates it, pinned to {plugin.tag()}.")
+        print("`corral plugin install` installs or updates it.")
     return EXIT_OK
 
 
@@ -598,7 +597,7 @@ def cmd_plugin_install(ctx: Ctx) -> int:
     a = ctx.args
     for name in a.name or [h.name for h in harnesses.HARNESSES]:
         if harnesses.known(name):
-            ctx.report(f"{name}: corral plugin {__version__}, pinned to {plugin.tag()}")
+            ctx.report(f"{name}: corral plugin {__version__}")
     results = plugin.install_all(a.name, dry_run=a.dry_run)
     for r in results:
         if r.action in ("installed", "updated"):
@@ -606,12 +605,15 @@ def cmd_plugin_install(ctx: Ctx) -> int:
         elif r.action == "current":
             ctx.report(f"  current  {r.name} {r.after} is corral's")
         elif r.action == "planned":
+            ctx.report(f"  would bring {plugin.folder()} up to date")
             for argv in r.commands:
                 ctx.report(f"  would run  {shlex.join(argv)}")
         elif r.action == "skipped":
             ctx.report(f"  skipped  {r.error}")
         else:
             ctx.report(f"  FAILED {r.name} — {r.error}", error=True)
+        if r.note:
+            ctx.report(f"  {r.note}")
     ctx.emit(results)
     if any(r.action == "unknown" for r in results):
         return EXIT_USAGE
@@ -723,14 +725,10 @@ def _plugin_look(ctx: Ctx) -> bool:
     for d in decisions:
         if d.action == plugin.UNREADABLE:
             print(f"corral: couldn't read {d.title}'s plugins: {d.status.error}", file=say)
-        elif d.action == plugin.REPIN:
-            r = plugin.repin(d)
+        elif d.action == plugin.REFRESH:
+            r = plugin.refresh(d)
             if r.ok:
-                print(
-                    f"corral: updated its plugin in {d.title} to {r.after}, "
-                    f"pinned to {plugin.tag()}",
-                    file=say,
-                )
+                print(f"corral: updated its plugin in {d.title} to {r.after}", file=say)
             else:
                 why = r.error.splitlines()[0] if r.error else r.action
                 print(f"corral: couldn't update its plugin in {d.title}: {why}", file=say)
@@ -1309,8 +1307,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="corral's agent plugin in Claude Code and Codex",
         description="Show, for Claude Code (claude) and Codex (codex), whether corral's "
         "agent plugin is installed, at which version, and the marketplace it comes from. "
-        "corral wants it from the chocs-cat/corral marketplace, pinned to its own release "
-        "tag, so the skills describe the commands you have. When the TUI starts, or a "
+        "corral ships the plugin and installs it from a folder of its own, so the skills "
+        "describe the commands you have. This changes nothing. When the TUI starts, or a "
         "command runs at a terminal (at most daily), corral offers it where it is "
         "missing and re-pins a stale one; `[plugin] install = false` in the config "
         "turns that off.",
@@ -1322,10 +1320,10 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="install or update corral's plugin in claude and/or codex",
         description="Install corral's plugin at user level through each harness's own "
-        "plugin commands: add the chocs-cat/corral marketplace pinned to this corral's "
-        "release tag, then install the plugin. A marketplace from elsewhere or at another "
-        "tag (a local checkout too) is removed and added again, and the plugin updated. "
-        "One already at corral's version is left alone. With no names, does both, "
+        "plugin commands, from the files this corral ships; nothing is downloaded. A corral "
+        "marketplace from elsewhere (a local checkout too) is replaced, and the plugin updated. "
+        "Claude Code keeps a disabled plugin disabled; Codex turns it on. "
+        "One that already has this corral's files is left alone. With no names, does both, "
         "skipping one not installed. It works whatever the config's [plugin] install.",
     )
     pi.add_argument("name", nargs="*", help="claude, codex (default: the installed ones)")

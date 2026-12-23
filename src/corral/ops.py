@@ -1043,14 +1043,10 @@ def _show_crews(h: Herdr, cfg: Config, report: Report) -> None:
 def _herdr_plugin(config_file: Path) -> tuple[Path, str]:
     """The file corral's herdr plugin is in, under the XDG data directory, and
     what it should say for this corral, its state directory and `config_file`."""
-    base = os.environ.get("XDG_DATA_HOME") or "~/.local/share"
-    data = expand_user(base)
-    if data is None:
-        raise ConfigError(f"$XDG_DATA_HOME: {base}: no such user")
     text = sidebar.manifest(
         sidebar.own_command(sys.argv[0]), crew.state_home().absolute(), config_file.absolute()
     )
-    return data.absolute() / "corral" / "herdr-plugin" / sidebar.MANIFEST, text
+    return config.data_dir() / "herdr-plugin" / sidebar.MANIFEST, text
 
 
 def write_herdr_plugin(config_file: Path) -> Path:

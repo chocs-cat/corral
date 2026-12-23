@@ -126,7 +126,7 @@ corral ls                               # projects, workspaces, agents
 corral favorite shop/api                # mark a favorite; `corral ls --favorites` lists them
 corral models                           # the models and their effort levels
 corral harnesses upgrade                # upgrade Claude Code and Codex
-corral plugin install                   # corral's agent plugin in both, pinned to this release
+corral plugin install                   # corral's agent plugin in both
 ```
 
 Every command takes `--json`: the result goes to stdout as JSON, progress to
@@ -665,9 +665,10 @@ The `corral` plugin gives coding agents two skills:
 corral installs the plugin for you. When the TUI starts, or a command runs at a
 terminal, corral offers it to each of Claude Code and Codex that lacks it:
 install, not now (asked again next time), or don't ask again. It is
-installed at user level with the harness's own plugin commands, from the
-marketplace pinned to the tag of your corral's release, so the skills
-describe the commands you have. After you upgrade corral, or if you
+installed at user level with the harness's own plugin commands. The plugin
+ships with corral, which installs it from its own copy in
+`~/.local/share/corral/agent-plugin` (under `$XDG_DATA_HOME` if set), so the
+skills describe the commands you have and nothing is downloaded. After you upgrade corral, or if you
 installed the plugin by hand, corral re-pins and updates it without asking.
 A marketplace added from a local checkout is left alone. A command looks at
 most once a day (and after an upgrade), keeping the time of its last look in
@@ -679,9 +680,9 @@ file; the settings screen's Harnesses tab turns it back on. With it off,
 corral neither offers, installs nor updates the plugin.
 
 `corral plugin install` installs or updates it now, whatever the setting, in
-both (or only the one you name); it also replaces a local checkout's
-marketplace. `corral plugin` shows, for each, whether the plugin is
-installed, at which version and from which marketplace.
+both (or only the one you name), and replaces a `corral` marketplace from
+anywhere else. `corral plugin` shows, for each, whether the plugin is
+installed, at which version and where from.
 
 ## Develop
 

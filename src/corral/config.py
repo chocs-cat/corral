@@ -984,6 +984,16 @@ def expand_user(path: str | Path) -> Path | None:
         return None
 
 
+def data_dir() -> Path:
+    """corral's directory under the XDG data directory. ConfigError when that
+    can't be told."""
+    base = os.environ.get("XDG_DATA_HOME") or "~/.local/share"
+    data = expand_user(base)
+    if data is None:
+        raise ConfigError(f"$XDG_DATA_HOME: {base}: no such user")
+    return data.absolute() / "corral"
+
+
 def _expand(path: str, what: str) -> Path:
     """expand_user for a setting: an unknown ~user is a ConfigError that names
     `what`."""

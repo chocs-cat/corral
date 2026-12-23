@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from corral import __version__, cli, config, plugin
-from tests.harness_stub import make
+from tests.harness_stub import checkout, make
 
 TAG = f"v{__version__}"
 REPO = "chocs-cat/corral"
@@ -105,32 +105,25 @@ def test_a_plugin_removed_by_hand_is_offered_again(stubs):
 
 
 def test_current_is_left_alone(stubs):
-    stubs.install("claude", source=REPO, ref=TAG, plugin=__version__)
-    stubs.install("codex", source=REPO, ref=TAG, plugin=__version__)
+    missing_both(stubs)
+    assert all(r.ok for r in plugin.install_all())
     assert decisions() == {"claude": plugin.CURRENT, "codex": plugin.CURRENT}
 
 
 def test_an_older_tag_is_re_pinned(stubs):
     stubs.install("claude", source=REPO, ref="v0.1.0", plugin="0.1.0")
     stubs.install("codex", source=REPO, ref="v0.1.0", plugin="0.1.0")
-    assert decisions() == {"claude": plugin.REPIN, "codex": plugin.REPIN}
-
-
-def test_an_unpinned_install_at_corrals_version_is_re_pinned_in_claude_code(stubs):
-    # Codex doesn't report a ref, so its install is current by version.
-    stubs.install("claude", source=REPO, plugin=__version__)
-    stubs.install("codex", source=REPO, plugin=__version__)
-    assert decisions() == {"claude": plugin.REPIN, "codex": plugin.CURRENT}
+    assert decisions() == {"claude": plugin.REFRESH, "codex": plugin.REFRESH}
 
 
 @pytest.mark.parametrize("installed", [None, "0.1.0"], ids=["no-plugin", "plugin"])
 def test_a_local_path_marketplace_is_left_alone(stubs, tmp_path, installed):
-    checkout = str(tmp_path / "corral")
-    stubs.install("claude", source=checkout, plugin=installed)
-    stubs.install("codex", source=checkout, plugin=installed)
+    source = str(checkout(tmp_path))
+    stubs.install("claude", source=source, plugin=installed)
+    stubs.install("codex", source=source, plugin=installed)
     assert decisions() == {"claude": plugin.LOCAL, "codex": plugin.LOCAL}
     st = plugin.status_of("claude")
-    assert (st.local, st.source) == (True, checkout)
+    assert (st.local, st.source) == (True, source)
     assert stubs.changes("claude") == stubs.changes("codex") == []
 
 
@@ -144,7 +137,7 @@ def test_unreadable_plugin_state_is_said(stubs):
 def test_re_pinning_brings_it_to_corrals_tag(stubs):
     stubs.install("claude", source=REPO, ref="v0.1.0", plugin="0.1.0")
     (d,) = [d for d in plugin.decide() if d.name == "claude"]
-    res = plugin.repin(d)
+    res = plugin.refresh(d)
     assert (res.action, res.before, res.after) == ("updated", "0.1.0", __version__)
     assert plugin.status_of("claude").current
 
