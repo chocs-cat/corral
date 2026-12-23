@@ -479,12 +479,17 @@ The `corral` plugin gives coding agents two skills:
   before it answers an agent's question. Start it with
   `/corral:orchestrator unattended <goal>` to leave it running: it answers
   what the goal clearly covers, accepts the folder-trust prompt only for
-  project folders you named, stops its finished agents, leaves workspaces
-  open, and reports what it decided and what still waits for you. Its tab is
-  named `💎` so you can find it, also when you start it in a session that is
-  already open: the skill runs `corral name-orchestrator`, which only ever
-  renames the tab it runs in. `orchestrator_tab` in the config (settings
-  screen: Agents) changes the name; `""` turns it off.
+  project folders you named, leaves workspaces open, and reports what it
+  decided and what still waits for you. In both modes it keeps
+  [its crew's record](#an-orchestrators-crew) up to date, and closes a finished
+  agent's tab once it has the result, unless `[crew] finished` is `"keep"`. The
+  word `keep` or `close` before the goal overrides that for one run
+  (`/corral:orchestrator unattended keep <goal>`). An agent waiting on you is
+  never closed. The orchestrator's tab is named `💎` so you can find it, also
+  when you start it in a session that is already open: the skill runs
+  `corral name-orchestrator`, which only ever renames the tab it runs in.
+  `orchestrator_tab` in the config (settings screen: Agents) changes the name;
+  `""` turns it off.
 
 The repo is a plugin marketplace for both Claude Code and Codex, and corral
 installs the plugin for you. When the TUI starts, or a command runs at a
