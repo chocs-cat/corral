@@ -202,7 +202,8 @@ lists the panes still open at `end`.
   the user opened since, and herdr knows that only with its integration for that
   agent. When the close fails, `action` is still `finished`, `error` says why
   and the exit code is `1`. Running it again tries again. With `closed` true, an
-  `error` means only that the records weren't updated after the close. A worker left open and given more work is unfinished again.
+  `error` means only that the records weren't updated after the close. A worker
+  left open and given more work is unfinished again.
 - After `end`, workers whose tabs are open stay listed until they close.
   Opening another agent before then resumes the run. After that, or for a new
   goal, `corral name-orchestrator` starts the next one.
