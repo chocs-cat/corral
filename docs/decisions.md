@@ -122,6 +122,12 @@ marketplace, and holds every corral skill (`corral`, and `orchestrator`,
 DEC-34), because corral now installs it into both harnesses (DEC-33). A
 second plugin was turned down: its skills couldn't be `/corral:…`.
 
+Changed 2026-12: the repo is no longer a marketplace. The plugin is still
+written here, but it ships in corral's package and corral installs it from
+there (DEC-33), because it is of little use without corral. Keeping the
+marketplace files at the root, undocumented, was turned down: an install from
+them could still describe commands not yet released. (#223)
+
 ## DEC-15: MIT license (2026-09)
 
 ## DEC-16: docs: changes don't release on their own (2026-09)
@@ -225,6 +231,9 @@ command, the upgrades screen, the Harnesses tab), never upgrades on its own.
 Upgrading has its own screen, opened from the project list, rather than
 buttons in the settings: the settings screen's Harnesses tab only sets the
 upgrade commands, and the upgrades screen uses the saved ones.
+
+Changed 2026-12: the upgrades screen lists corral too, which has rules of its
+own (DEC-43), because corral now offers its own releases. (#224)
 
 ## DEC-23: Changes arrive in relay chunks (2026-10)
 
@@ -558,14 +567,15 @@ them. `corral config show --json` prints `favorites` whole, in order. (#97)
 
 corral installs its own plugin (DEC-14) at user level into each harness
 (DEC-22) that is installed and lacks it, using the harness's own plugin
-commands: add the `chocs-cat/corral` marketplace, then install `corral`.
-Writing the harnesses' settings files directly was not considered: their
-formats are theirs.
+commands: add corral's own folder as the `corral` marketplace, then install
+`corral` from it. Writing the harnesses' settings files directly was not
+considered: their formats are theirs.
 
 **Asked, by default.** Installing is on by default, but corral asks first:
 when the TUI starts, and when a CLI command runs interactively (a terminal on
-stdin and stdout, no `--json`). The question offers install, not now (asked
-again next time), and don't ask again. A `--json` or non-terminal run never
+stdin, stdout and stderr, where the question goes; no `--json`). The question
+offers install, not now (asked again next time), and don't ask again. A
+`--json` or non-terminal run never
 asks and never installs, so an agent or a script driving corral changes no
 harness setup. Installing silently on first run was turned down as too
 surprising for a change to another program's settings; asking only in the TUI
@@ -581,15 +591,22 @@ installs nor updates the plugin, and leaves an installed one alone.
 installed it: if the user removes it, corral offers it again, unless
 installing is off.
 
-**Pinned to the release.** The marketplace is pinned to the tag of the
-running corral's version (`vX.Y.Z`), so the skills always describe the CLI
-the user has. When the installed plugin's version differs from corral's,
-corral re-pins and updates it where it would otherwise offer to install,
-without asking again: the user agreed to the plugin, and a stale one
-describes commands that have changed. Bundling the plugin in the Python
-package was turned down (a second marketplace beside the GitHub one, at a
-path that moves on every upgrade); tracking `master` was turned down because
-it describes commands not yet released.
+**Shipped with corral.** The package carries the plugin's files. corral writes
+them to a fixed folder under its XDG data directory, as it does for its herdr
+plugin (DEC-42), and that folder is the marketplace. So the skills always come
+from the same build as the CLI, and nothing is downloaded. When the folder or
+the installed plugin isn't this corral's, corral refreshes it where it would
+otherwise offer to install, without asking again: the user agreed to the
+plugin, and a stale one describes commands that have changed. The files are
+compared, not only the version, since a checkout's change without it. Claude
+Code reads the folder in place; Codex keeps a copy, which corral has it take
+again. A refresh that failed in a harness is tried again at the next look.
+
+**One corral keeps it up to date.** As in DEC-42, that is the one that installed
+the plugin. Another, such as a checkout tried once, leaves it alone, unless the
+first is gone; `corral plugin install` hands it to the corral it is run from.
+Letting whichever corral runs refresh it was turned down: two would keep
+replacing each other's skills.
 
 **The CLI.** `corral plugin` reports, per harness, whether it is installed,
 whether the plugin is installed and at which version; `corral plugin install
@@ -603,19 +620,21 @@ interactive CLI command), with installing on, it looks at each installed
 harness:
 
 - The plugin is missing (never installed, or removed by hand): it offers.
-- The plugin is installed from a source that isn't a local path but isn't
-  current (a version other than corral's, or, in Claude Code, a marketplace
-  not pinned to corral's tag, such as a hand install tracking the default
-  branch): it re-pins and updates without asking.
-- The `corral` marketplace's source is a local path (a contributor's
-  checkout): it leaves that harness alone, neither offering nor re-pinning.
+- The plugin is installed from corral's folder but isn't current: the corral
+  that keeps it up to date refreshes it without asking.
+- The plugin is installed from GitHub, as corral did before it shipped the
+  plugin, or by hand: the first corral to look moves it to its own folder
+  without asking, says so in one line, and keeps it up to date from then on.
+  Asking first was turned down: the plugin would grow stale until the answer.
+- The `corral` marketplace's source is any other local path (a contributor's
+  checkout): it leaves that harness alone, neither offering nor refreshing.
   Only `corral plugin install` replaces it.
-- A re-pin fails, or the plugin state can't be read: one line says so (a
-  notification in the TUI), and the command runs on with its exit code
+- The plugin is disabled: it stays disabled, whatever corral does to it. Where
+  a harness's commands can't update it without turning it on, as in Codex, the
+  automatic path leaves it alone until the user turns it on.
+- A refresh or a move fails, or the plugin state can't be read: one line says
+  so (a notification in the TUI), and the command runs on with its exit code
   unchanged.
-
-Re-pinning only on a version mismatch was turned down: an unpinned install
-at corral's version can describe commands not yet released.
 
 **How often the CLI looks.** Reading both harnesses' plugin state takes over
 a second, so an interactive CLI command looks at most once every 24 hours,
@@ -629,6 +648,13 @@ turned down for the delay; looking only in `up`, `tab` and `--fresh` was
 turned down because users of the other commands would never be offered it.
 A `--json` or non-terminal run, `corral plugin` and `corral plugin install`,
 and an off setting never look.
+
+Changed 2026-12: the plugin ships with corral instead of coming from the
+`chocs-cat/corral` marketplace on GitHub, pinned to the release tag, because
+corral should be the only way to get it. Bundling had been turned down for
+being a second marketplace, at a path that moves on every upgrade; the GitHub
+one is gone (DEC-14) and the folder is fixed. With nothing pinned any more,
+`corral plugin --json` drops `ref` and `pinned`. (#223)
 
 ## DEC-34: The orchestrator skill spawns, watches and stops only its own agents (2026-12)
 
@@ -907,8 +933,8 @@ in herdr's config. Without the plugin corral reports nothing to herdr.
 - **The plugin is corral's own files, linked locally.** corral writes them
   under its XDG data directory and runs `herdr plugin link`; they only call the
   installed corral. So nothing is downloaded, and it always matches corral.
-  Installing it from GitHub pinned to the release tag, as DEC-33 does for the
-  harnesses, was turned down: it needs a download at every upgrade, and
+  Installing it from GitHub pinned to the release tag, as DEC-33 then did for
+  the harnesses, was turned down: it needs a download at every upgrade, and
   herdr's server may not have corral on its PATH, whereas files corral writes
   can say where it is.
 - **Writing herdr's config is careful.** corral shows the exact change and
@@ -949,3 +975,48 @@ in herdr's config. Without the plugin corral reports nothing to herdr.
   managers (DEC-7).
 - **herdr 0.9.5 or later.** corral still runs on older ones, without offering
   this. (#201)
+
+## DEC-43: corral notices its own new releases and upgrades itself when asked (2026-12)
+
+corral looks for a newer release of itself, says so, and upgrades only when
+the user asks. (#224)
+
+- **A notice, not a question.** The TUI shows a notification at start and a
+  lasting mark on the main screen; the upgrades screen (`U`) lists corral first,
+  with its Upgrade button. A question at every start, and one for each release,
+  were turned down: corral releases often, and two other offers already open by
+  themselves (DEC-33, DEC-42).
+- **The command line says it in one line,** on stderr, at most once a day and
+  only in an interactive run as DEC-33 defines it; it never asks. A `--json` or
+  non-terminal run neither looks nor says anything. Leaving it to the TUI was
+  turned down, as CLI-only users would never know.
+- **`corral upgrade` does it,** at once, like `corral harnesses upgrade`, with
+  `--dry-run` to only show the command and `--json` for the result. It is
+  `current` when nothing newer is out, and exits 1 when the upgrade fails, can't
+  be done for this install, or leaves the old version in place.
+- **Upgraded the way it was installed, checked where that gets it.** Homebrew
+  goes by the formula in corral's tap; uv, pipx and pip by PyPI, leaving out a
+  release that was yanked or needs a newer Python than the install has. So
+  corral never names a version the upgrade can't get yet. The Homebrew upgrade
+  refreshes the tap first: `brew upgrade` alone may not know the release for a
+  day.
+- **Only for an install corral recognizes.** An editable or source install, or
+  one corral can't tell, gets no notice; the upgrades screen and
+  `corral upgrade` say why they can't upgrade it.
+- **At most once a day,** by the TUI (at start and while it stays open, as
+  Control Center's does) and the command line together, in the background,
+  without delaying the project list or a command. What the look found is kept
+  in the XDG state directory, so a later start shows it without looking again.
+  The upgrades screen and `corral upgrade` always look. A look that fails says
+  nothing, except in those two.
+- **The off switch** is `[upgrade] check = false`, also in the settings screen.
+  Then corral never looks by itself; the upgrades screen and `corral upgrade`
+  still work.
+- **The TUI restarts itself** after its upgrade, as the new version, in the same
+  terminal and with the same options; Homebrew may already have deleted the old
+  version's files. Asking first, and quitting with a message, were turned down:
+  one leaves a TUI that may fail, the other a bare shell in Control Center. The
+  upgrade doesn't start while the TUI is still working on something else, and
+  in "Upgrade all" corral goes last. A failed upgrade doesn't restart it.
+- **The plugins follow by themselves.** The new corral refreshes its agent
+  plugin and its herdr plugin as after any upgrade (DEC-33, DEC-42).
