@@ -2,6 +2,7 @@
 harnesses of tests/harness_stub.py. Each test waits on the look reaching a
 state, never on a dialog not having appeared yet."""
 
+import math
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,7 @@ def app_for(herdr, tmp_path, root, extra: str = "") -> tuple[CorralApp, Path]:
 async def asking(pilot, app) -> PluginOffer:
     await wait_for(pilot, lambda: app.plugin_look_state in ("asking", "done"))
     await wait_for(pilot, lambda: isinstance(app.screen, PluginOffer))
+    await wait_for(pilot, lambda: app.screen.quiet_since < math.inf)  # shown
     return app.screen
 
 

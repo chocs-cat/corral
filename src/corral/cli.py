@@ -38,7 +38,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from corral import __version__, config, harnesses, labels, ops, plugin, projects, sidebar, tools
 from corral.config import Config, ConfigError
@@ -221,21 +221,7 @@ def cmd_herdr(ctx: Ctx) -> int:
     ctx.emit(res)
     if ctx.json:
         return EXIT_OK
-    old = "" if res.supported or not res.herdr else f" (crews need {sidebar.MIN_HERDR} or later)"
-    print(f"herdr        {res.herdr or 'unknown'}{old}")
-    print(f"plugin       {res.plugin}")
-    print(f"config       {config.tilde(Path(res.config)) if res.config else 'unknown'}")
-    for part, p in zip(sidebar.layout(), res.parts, strict=True):
-        print(f"{part.title:<12} {p.state}")
-    if res.error:
-        print(f"couldn't read everything: {res.error}")
-    if not res.connected:
-        print("Not connected: corral reports nothing to herdr. `corral herdr install` connects it.")
-    elif any(p.state != "current" for p in res.parts):
-        print("Connected, but a part that isn't current may not show crews. `corral herdr install`")
-        print("adds what is missing; `corral herdr print` outputs every part.")
-    else:
-        print("Connected.")
+    print("\n".join(ops.herdr_summary(res)))
     return EXIT_OK
 
 
@@ -663,6 +649,7 @@ def cmd_config(ctx: Ctx) -> int:
             "hide_models": sorted(cfg.hide_models),
             "favorites": list(cfg.favorites),
             "plugin": {"install": cfg.plugin_install},
+            "herdr": {"offer": cfg.herdr_offer},
             "crew": config.crew_data(cfg),
         }
         print(json.dumps(shown, indent=2, ensure_ascii=False))
@@ -679,12 +666,24 @@ def cmd_tui(ctx: Ctx) -> int:
             raise ConfigError(f"root is not a directory: {ctx.cfg.root}")
     # A bad root from the config file opens the TUI's settings instead.
     path = config.config_file(ctx.args.config)
-    run(ctx.cfg, path, override)
+    run(ctx.cfg, path, override, look=_may_offer(ctx))
     return EXIT_OK
 
 
+def _is_terminal(stream: TextIO | None) -> bool:
+    """Python sets a standard stream that was closed (`2>&-`) to None."""
+    return stream is not None and stream.isatty()
+
+
 def _on_terminal() -> bool:
-    return sys.stdin.isatty() and sys.stdout.isatty()
+    return _is_terminal(sys.stdin) and _is_terminal(sys.stdout)
+
+
+def _may_offer(ctx: Ctx) -> bool:
+    """Whether this run may offer to connect herdr, or keep a connection up to
+    date, by itself (DEC-42): someone at a terminal sees what it says, stderr
+    included, and can answer. The TUI offers the agent plugin by this rule too."""
+    return _on_terminal() and _is_terminal(sys.stderr) and not ctx.json
 
 
 PLUGIN_QUESTION = (
@@ -713,10 +712,10 @@ def _plugin_look_wanted(ctx: Ctx) -> bool:
     )
 
 
-def _plugin_look(ctx: Ctx) -> None:
+def _plugin_look(ctx: Ctx) -> bool:
     """DEC-33's automatic path on the CLI: re-pin a stale plugin without
     asking, offer a missing one once, and say in one line what failed. It
-    never changes the command's exit code."""
+    never changes the command's exit code. Returns whether it asked."""
     say = sys.stderr
     decisions = plugin.decide()
     plugin.record_look()
@@ -736,7 +735,7 @@ def _plugin_look(ctx: Ctx) -> None:
                 print(f"corral: couldn't update its plugin in {d.title}: {why}", file=say)
     offered = [d for d in decisions if d.action == plugin.OFFER]
     if not offered:
-        return
+        return False
     names = " and ".join(d.title for d in offered)
     print(PLUGIN_QUESTION.format(names=names, version=__version__), end="", file=say, flush=True)
     answer = sys.stdin.readline().strip().lower()
@@ -759,6 +758,89 @@ def _plugin_look(ctx: Ctx) -> None:
                 f"corral: won't offer it again ([plugin] install = false in {config.tilde(path)})",
                 file=say,
             )
+    return True
+
+
+HERDR_OFFER = (
+    "corral can show orchestrators' crews in herdr's sidebar and tab bar. To connect it, "
+    "corral would do this:"
+)
+HERDR_UPDATE = (
+    "This corral has a new layout for the crews in herdr's sidebar and tab bar. To update "
+    "herdr's config, corral would do this:"
+)
+
+
+def _herdr_look_wanted(ctx: Ctx) -> bool:
+    """Whether this run looks at the connection to herdr before its command
+    (DEC-42), as `_plugin_look_wanted` does for the plugin."""
+    return (
+        _may_offer(ctx)
+        and ctx.args.command not in ("herdr", "plugin")
+        and ctx.args.func is not cmd_tui
+        and ctx.cfg.herdr_offer
+        and plugin.look_due(what="herdr")
+    )
+
+
+def _herdr_look(ctx: Ctx) -> None:
+    """DEC-42's offer on the CLI, and what corral keeps up to date by itself.
+    What fails is one line, and the command's exit code stays its own."""
+
+    def say(line: object) -> None:
+        print(f"corral: {' '.join(str(line).split())}", file=sys.stderr)
+
+    path = _config_file(ctx)
+    look = ops.herdr_look(ctx.herdr, path)
+    plugin.record_look(what="herdr")
+    if look.error:
+        say(f"couldn't look at its connection to herdr: {look.error}")
+    if look.refresh:
+        try:
+            if ops.herdr_refresh(ctx.herdr, path):
+                say(f"updated its herdr plugin to {__version__}")
+        except (HerdrError, EditError, ConfigError, OSError) as e:
+            say(f"couldn't update its herdr plugin: {e}")
+    if look.offer or look.update:
+        _herdr_ask(ctx, path, look.update, say)
+    elif look.outdated:
+        say(ops.outdated_note(look))
+
+
+def _herdr_ask(ctx: Ctx, path: Path, update: bool, say: Callable[[object], None]) -> None:
+    shown: list[str] = []
+    answer: str | None = None
+
+    def report(line: str, error: bool = False) -> None:
+        if answer is None:
+            shown.append(line)
+        elif answer in ("y", "yes"):
+            say(line)
+
+    def confirm() -> bool:
+        nonlocal answer
+        lines = [HERDR_UPDATE if update else HERDR_OFFER, "", *shown, ""]
+        print("\n".join(lines), file=sys.stderr)
+        question = "Update it?" if update else "Connect it?"
+        print(
+            f"{question} [y]es, [n]ot now, [d]on't ask again: ", end="", file=sys.stderr, flush=True
+        )
+        answer = sys.stdin.readline().strip().lower()
+        return answer in ("y", "yes")
+
+    try:
+        ops.herdr_install(
+            ctx.herdr, path, confirm=confirm, offered=True, update=update, report=report
+        )
+    except (HerdrError, EditError, ConfigError, CrewError) as e:
+        say(f"couldn't {'update the layout in' if update else 'connect to'} herdr: {e}")
+    if answer in ("d", "don't", "dont", "never"):
+        try:
+            ops.stop_offering_herdr(path)
+        except ConfigError as e:
+            say(f"couldn't save the setting: {e}")
+        else:
+            say(f"won't ask again ([herdr] offer = false in {config.tilde(path)})")
 
 
 def _tui_command(ctx: Ctx) -> str:
@@ -1030,7 +1112,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Show orchestrators' crews in herdr's sidebar and tab bar (herdr 0.9.5 or "
         "later). Nothing is reported to herdr unless corral's herdr plugin is linked and enabled. "
         "Bare, `corral herdr` says whether it is, and which parts of corral's layout herdr's "
-        "config has. It changes nothing and needs no running herdr.",
+        "config has. It changes nothing and needs no running herdr. corral offers to connect "
+        "herdr when the TUI starts or a command runs at a terminal; `[herdr] offer = false` in "
+        "the config turns that off.",
     )
     hd.set_defaults(func=cmd_herdr, load=config.load_sidebar)
     hd_sub = hd.add_subparsers(dest="herdr_command", metavar="COMMAND")
@@ -1043,8 +1127,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="link the plugin and add the layout to herdr's config",
         description="Connect corral to herdr: link corral's own herdr plugin, and add to herdr's "
         "config the parts of the layout it is missing (the agents list, the spaces list, the tab "
-        "bar's total). It shows the exact change and asks first; without a terminal, or with "
-        "--json, it needs --yes. It only adds text, and leaves a part you have customized alone. "
+        "bar's total), and replace the ones an earlier corral added. It shows the exact change and "
+        "asks first; without a terminal, or with --json, it needs --yes. It changes no text of "
+        "yours, and leaves a part you have customized alone. "
         "herdr checks the result before it is written, the old file is kept beside it as "
         "config.toml.bak-corral-<time>, and herdr then reads its config again. "
         "`corral herdr remove` undoes it.",
@@ -1273,11 +1358,19 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_OK
     try:
         ctx = Ctx(args)
+        asked = False
         if _plugin_look_wanted(ctx):
             try:
-                _plugin_look(ctx)
+                asked = _plugin_look(ctx)
             except Exception as e:  # the command runs on whatever happens here
+                asked = True  # it may have been asked
                 print(f"corral: couldn't look at its plugin: {e}", file=sys.stderr)
+        # One question at most: herdr's then waits for the next command.
+        if not asked and _herdr_look_wanted(ctx):
+            try:
+                _herdr_look(ctx)
+            except Exception as e:
+                print(f"corral: couldn't look at its connection to herdr: {e}", file=sys.stderr)
         return args.func(ctx)
     except ConfigError as e:
         print(f"corral: {e}", file=sys.stderr)

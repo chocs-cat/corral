@@ -35,6 +35,9 @@ in order (DEC-37); corral.ops turns one into what an agent is sent.
 [plugin] `install` is the off switch for offering, installing and re-pinning
 corral's agent plugin (DEC-33); corral.plugin does the rest.
 
+[herdr] `offer` is the off switch for offering to connect herdr and for keeping
+that connection up to date (DEC-42); corral.ops does the rest.
+
 [crew] `finished` says whether finishing a worker closes its tab (DEC-40), and
 `group` whether herdr's agents list keeps crews together, and `pr_toasts`
 whether herdr announces a worker's new pull request (DEC-41); corral.ops and
@@ -531,6 +534,7 @@ class Config:
     hide_models: frozenset[str] = frozenset()  # built-ins not offered
     favorites: tuple[str, ...] = ()  # absolute or ~ paths, as written (DEC-32)
     plugin_install: bool = True  # offer and re-pin corral's plugin (DEC-33)
+    herdr_offer: bool = True  # offer to connect herdr, and keep that up to date (DEC-42)
     crew_finished: str = "close"  # a finished worker's tab: "close" or "keep" (DEC-40)
     crew_group: bool = True  # herdr's agents list keeps crews together (DEC-41)
     crew_pr_toasts: bool = False  # a toast for each new pull request (DEC-41)
@@ -888,6 +892,13 @@ def from_dict(data: dict) -> Config:
             raise ConfigError(f"plugin: unknown key(s): {', '.join(unknown)}")
         if "install" in table:
             cfg.plugin_install = _expect(table, "install", bool, "plugin.")
+    if "herdr" in data:
+        table = _expect(data, "herdr", dict)
+        unknown = sorted(set(table) - {"offer"})
+        if unknown:
+            raise ConfigError(f"herdr: unknown key(s): {', '.join(unknown)}")
+        if "offer" in table:
+            cfg.herdr_offer = _expect(table, "offer", bool, "herdr.")
     _crew(data, cfg)
     return cfg
 
@@ -1016,6 +1027,7 @@ def to_data(cfg: Config) -> dict:
         "control_center": cfg.control_center.data(),
         "favorites": list(cfg.favorites),
         "plugin": {"install": cfg.plugin_install},
+        "herdr": {"offer": cfg.herdr_offer},
         "crew": crew_data(cfg),
     }
     if cfg.prune != DEFAULT_PRUNE:
@@ -1681,6 +1693,14 @@ git_only = true
 # `corral plugin install` still works.
 # [plugin]
 # install = false
+
+# Orchestrators' crews in herdr's sidebar and tab bar (`corral herdr`). When the
+# TUI starts, or a command runs at a terminal, corral offers to connect herdr,
+# and after an upgrade it brings an existing connection up to date.
+# `offer = false` turns both off (the "don't ask again" answer sets it);
+# `corral herdr install` still works.
+# [herdr]
+# offer = false
 
 # An orchestrator's crew, the agents it opens (`corral crew`): whether
 # recording a worker's result with `corral crew finish` closes its tab

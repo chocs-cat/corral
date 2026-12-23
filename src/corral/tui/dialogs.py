@@ -14,6 +14,8 @@ it."""
 
 from __future__ import annotations
 
+import math
+import time
 from typing import TYPE_CHECKING, cast
 
 from textual import on
@@ -21,7 +23,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
-from textual.events import Click
+from textual.events import Click, Key
 from textual.screen import ModalScreen, ScreenResultType
 from textual.style import Style
 from textual.widgets import Button, Label, OptionList, SelectionList, Static
@@ -296,13 +298,14 @@ class Confirm(Question[bool]):
         Binding("n,escape", "answer(False)", "No"),
     ]
 
-    def __init__(self, title: str | Content, body: str) -> None:
+    def __init__(self, title: str | Content, body: str, *, wide: bool = False) -> None:
         super().__init__()
+        self.wide = wide
         self.title_text = as_written(title)
         self.body = body
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog"):
+        with Vertical(classes="dialog wide" if self.wide else "dialog"):
             with DialogBody():
                 yield Label(self.title_text, classes="title")
                 yield Static(Content(self.body))
@@ -316,16 +319,46 @@ class Confirm(Question[bool]):
         self.dismiss(yes)
 
 
-class PluginOffer(Question[str]):
-    """DEC-33's question: install corral's plugin into the harnesses that
-    lack it? Returns "install", "later" (asked again at the next start) or
-    "never" (saves installing as off)."""
+OFFER_PAUSE = 1.0  # seconds without a key before a key can say yes to an offer
+
+
+class Offer(Question[str]):
+    """A question that opens by itself, maybe just as someone starts to type:
+    a key that changes something answers it only after a pause in the typing.
+    Goes by when a key was typed, as a busy app handles it later. A click
+    answers at once."""
 
     BINDINGS = [
         Binding("i,y", "answer('install')", "Install"),
         Binding("n,escape", "answer('later')", "Not now"),
         Binding("d", "answer('never')", "Don't ask again"),
     ]
+
+    quiet_since = math.inf  # the last key, or when the question was first shown
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self.now_shown)
+
+    def now_shown(self) -> None:
+        self.quiet_since = time.monotonic()
+
+    def on_key(self, event: Key) -> None:
+        early = event.time - self.quiet_since < OFFER_PAUSE
+        self.quiet_since = max(self.quiet_since, event.time)
+        if early and event.key in ("i", "y", "d"):
+            event.stop()  # before it reaches the bindings
+            self.query_one(
+                ".dialog"
+            ).border_subtitle = f"{event.key} didn't count: wait a second, then press it again"
+
+    def action_answer(self, answer: str) -> None:
+        self.dismiss(answer)
+
+
+class PluginOffer(Offer):
+    """DEC-33's question: install corral's plugin into the harnesses that
+    lack it? Returns "install", "later" (asked again at the next start) or
+    "never" (saves installing as off)."""
 
     def __init__(self, titles: list[str], version: str) -> None:
         super().__init__()
@@ -352,5 +385,42 @@ class PluginOffer(Question[str]):
                 gap="   ",
             )
 
-    def action_answer(self, answer: str) -> None:
-        self.dismiss(answer)
+
+HERDR_OFFER = (
+    "Show crews in herdr's sidebar?",
+    "corral can show each orchestrator's agents under it in herdr's sidebar, with what "
+    "they work on, and a total in the tab bar. herdr checks the new config before it is "
+    "used, and the old file is kept beside it. `corral herdr remove`, or Settings (Agents), "
+    "takes it out again. corral would do this:",
+)
+HERDR_UPDATE = (
+    "Update corral's layout in herdr's config?",
+    "This corral shows crews in herdr's sidebar and tab bar with a new layout. It would "
+    "replace only what an earlier corral added, and keep the old file beside it:",
+)
+
+
+class HerdrOffer(Offer):
+    """DEC-42's question: make this change to connect herdr, or, for an
+    `update`, to the layout there? Returns "install", "later" (asked again at
+    the next start) or "never" (saves the offer as off)."""
+
+    def __init__(self, change: list[str], update: bool) -> None:
+        super().__init__()
+        self.change = change
+        self.update_only = update
+
+    def compose(self) -> ComposeResult:
+        title, body = HERDR_UPDATE if self.update_only else HERDR_OFFER
+        with Vertical(classes="dialog wide"):
+            with DialogBody():
+                yield Label(title, classes="title")
+                yield Static(Content(f"{body}\n"))
+                yield Static(Content("\n".join(self.change)))
+            yield KeyHints(
+                (f"[b]i[/b] {'update' if self.update_only else 'install'}", "answer('install')"),
+                ("[b]n[/b] not now", "answer('later')"),
+                ("[b]d[/b] don't ask again", "answer('never')"),
+                ("↑↓ scroll", ""),
+                gap="   ",
+            )

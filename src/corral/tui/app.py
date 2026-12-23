@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import subprocess
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
@@ -37,11 +37,14 @@ from corral import __version__, config, labels, ops, plugin, projects, tools
 from corral.config import CONTROL_CENTER, Config, ConfigError
 from corral.crew import CrewError
 from corral.herdr import Herdr, HerdrError, Workspace
+from corral.herdr_config import EditError
 from corral.projects import AgentTab, Project, Tree
+from corral.tui.connect import change_herdr
 from corral.tui.dialogs import (
     AgentPicker,
     CommandPicker,
     Confirm,
+    HerdrOffer,
     PluginOffer,
     Question,
     StopPicker,
@@ -55,6 +58,7 @@ __all__ = [
     "CommandPicker",
     "Confirm",
     "CorralApp",
+    "HerdrOffer",
     "PluginOffer",
     "StopPicker",
     "run",
@@ -140,6 +144,7 @@ class CorralApp(App):
         width: 76; height: auto; max-height: 90%;
         border: thick $accent; background: $surface; padding: 1 2;
     }
+    .dialog.wide { width: 90%; max-width: 120; }
     .dialog .title { width: 100%; margin-bottom: 1; }  /* the width wraps it */
     .dialog > .title { dock: top; }
     /* On a dialog, messages go to the top: its keys and buttons are at its foot. */
@@ -203,9 +208,11 @@ class CorralApp(App):
         *,
         config_path: Path | None = None,
         root_override: str | None = None,
+        look: bool = True,
     ) -> None:
         super().__init__()
         self.cfg = cfg
+        self.look = look  # whether to look_around at start
         self.herdr = herdr or Herdr()
         # Settings are written here; root_override (--root, $CORRAL_ROOT, or
         # `corral tui DIR`) beats the file's root for this session.
@@ -227,6 +234,7 @@ class CorralApp(App):
         # The plugin look at start (DEC-33): "" until it starts, then
         # looking, waiting (to ask, behind another screen), asking, done.
         self.plugin_look_state = ""
+        self.herdr_look_state = ""  # the same for the connection to herdr (DEC-42)
 
     # layout
 
@@ -268,8 +276,8 @@ class CorralApp(App):
             self.action_settings()
         elif not self.cfg.path:
             self.notify("No settings file yet -- press , to set corral up", timeout=10)
-        if self.cfg.plugin_install:
-            self.plugin_look()
+        if self.look:
+            self.look_around()
         if self.cfg.utility.enabled and (gone := tools.missing(self.cfg)):
             names = " and ".join(f"{t.name} ({t.summary})" for t in gone)
             verb = "isn't" if len(gone) == 1 else "aren't"
@@ -350,21 +358,48 @@ class CorralApp(App):
     def action_keys(self) -> None:
         self.push_screen(KeysPanel(self.main_keys()))
 
-    # corral's plugin (DEC-33 "What the automatic path does")
+    # what corral offers at every start, in the background: one question at most
 
-    @work(exclusive=True, group="plugin")
-    async def plugin_look(self) -> None:
-        """At every start with installing on, in the background: re-pin a
-        stale plugin with a notification, say what couldn't be read, and
-        offer the plugin to the harnesses that lack it, once no other screen
-        (the settings a missing root opens) is on top."""
-        self.plugin_look_state = "looking"
-        try:
-            await self._plugin_look()
-        finally:
-            self.plugin_look_state = "done"
+    @work(exclusive=True, group="looks")
+    async def look_around(self) -> None:
+        """Look at corral's plugin in the harnesses, then, unless that asked
+        something, at the connection to herdr; each unless it is turned off."""
+        asked = False
+        if self.cfg.plugin_install:
+            self.plugin_look_state = "looking"
+            try:
+                asked = await self._plugin_look()
+            finally:
+                self.plugin_look_state = "done"
+        if self.cfg.herdr_offer and not asked:
+            self.herdr_look_state = "looking"
+            try:
+                await self._herdr_look()
+            finally:
+                self.herdr_look_state = "done"
 
-    async def _plugin_look(self) -> None:
+    def typing(self) -> bool:
+        """Whether the filter has the focus: a key meant for it would answer a
+        question that opens."""
+        with contextlib.suppress(NoMatches):
+            box = self.query_one("#filter", FilterBox)
+            return box.screen.focused is box
+        return False
+
+    async def may_ask(self, wanted: Callable[[], bool]) -> bool:
+        """Wait until a question can open by itself: nothing else is on top
+        (the settings a missing root opens) and nobody types. False when it
+        isn't `wanted` any more, turned off in the settings meanwhile."""
+        while wanted():
+            if len(self.screen_stack) == 1 and not self.asking and not self.typing():
+                return True
+            await asyncio.sleep(0.1)
+        return False
+
+    async def _plugin_look(self) -> bool:
+        """Re-pin a stale plugin with a notification, say what couldn't be
+        read, and offer the plugin to the harnesses that lack it (DEC-33 "What
+        the automatic path does"). Returns whether it asked."""
         decisions = await asyncio.to_thread(plugin.decide)
         for d in decisions:
             if d.action == plugin.UNREADABLE:
@@ -391,12 +426,10 @@ class CorralApp(App):
                     )
         offered = [d for d in decisions if d.action == plugin.OFFER]
         if not offered:
-            return
+            return False
         self.plugin_look_state = "waiting"
-        while len(self.screen_stack) > 1 or not self.cfg.plugin_install:
-            if not self.cfg.plugin_install:  # turned off in settings meanwhile
-                return
-            await asyncio.sleep(0.1)
+        if not await self.may_ask(lambda: self.cfg.plugin_install):
+            return False
         self.plugin_look_state = "asking"
         answer = await self.push_screen_wait(PluginOffer([d.title for d in offered], __version__))
         if answer == "install":
@@ -416,10 +449,72 @@ class CorralApp(App):
                 await asyncio.to_thread(plugin.stop_offering, self.config_path)
             except ConfigError as e:
                 self.notify(str(e), title="Not saved", severity="error", markup=False)
-                return
+                return True
             self.cfg.plugin_install = False
             self.notify(
                 "corral won't offer its plugin again; turn it back on in Settings (Harnesses)",
+                markup=False,
+            )
+        return True
+
+    async def _herdr_look(self) -> None:
+        """Offer to connect herdr, and keep a connection up to date (DEC-42)."""
+
+        def failed(title: str, error: object) -> None:
+            self.notify(str(error), title=title, severity="error", markup=False)
+
+        look = await asyncio.to_thread(ops.herdr_look, self.herdr, self.config_path)
+        if look.error:
+            failed("Couldn't look at the connection to herdr", look.error)
+        if look.refresh:
+            try:
+                if await asyncio.to_thread(ops.herdr_refresh, self.herdr, self.config_path):
+                    self.notify(f"Updated corral's herdr plugin to {__version__}", markup=False)
+            except (HerdrError, EditError, ConfigError, OSError) as e:
+                failed("Couldn't update corral's herdr plugin", e)
+        if not (look.offer or look.update):
+            if look.outdated:
+                self.notify(
+                    f"corral: {ops.outdated_note(look)}",
+                    severity="warning",
+                    timeout=12,
+                    markup=False,
+                )
+            return
+        answer = "later"
+
+        async def ask(change: list[str]) -> bool:
+            nonlocal answer
+            self.herdr_look_state = "waiting"
+            if await self.may_ask(lambda: self.cfg.herdr_offer):
+                self.herdr_look_state = "asking"
+                answer = await self.push_screen_wait(HerdrOffer(change, look.update))
+            return answer == "install"
+
+        def install(confirm: ops.Confirm, report: ops.Report) -> ops.HerdrChange:
+            return ops.herdr_install(
+                self.herdr,
+                self.config_path,
+                confirm=confirm,
+                offered=True,
+                update=look.update,
+                report=report,
+            )
+
+        # Waited for first, so that the change shown is of the file as it then is.
+        self.herdr_look_state = "waiting"
+        if not await self.may_ask(lambda: self.cfg.herdr_offer):
+            return
+        await change_herdr(self, install, ask)
+        if answer == "never":
+            try:
+                await asyncio.to_thread(ops.stop_offering_herdr, self.config_path)
+            except ConfigError as e:
+                failed("Not saved", e)
+                return
+            self.cfg.herdr_offer = False
+            self.notify(
+                "corral won't ask about herdr again; turn it back on in Settings (Agents)",
                 markup=False,
             )
 
@@ -1222,5 +1317,12 @@ def _git_dirty_count(path: Path) -> int:
     return sum(1 for ln in out.splitlines() if ln.strip())
 
 
-def run(cfg: Config, config_path: Path | None = None, root_override: str | None = None) -> None:
-    CorralApp(cfg, config_path=config_path, root_override=root_override).run()
+def run(
+    cfg: Config,
+    config_path: Path | None = None,
+    root_override: str | None = None,
+    *,
+    look: bool,
+) -> None:
+    """`look`: whether corral may offer things, and update what it installed, by itself."""
+    CorralApp(cfg, config_path=config_path, root_override=root_override, look=look).run()
