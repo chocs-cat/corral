@@ -6,7 +6,8 @@ through `CLAUDE.md`'s `@AGENTS.md` import). Humans: see CONTRIBUTING.md.
 corral builds [herdr](https://herdr.dev) workspaces for the projects under a
 root directory, from a Textual TUI and an argparse CLI with `--json` on every
 command. README.md covers what it does, CONTRIBUTING.md the module layout and
-the release process, and `skills/corral/SKILL.md` how agents *use* it.
+the release process, and
+`src/corral/agent-plugin/skills/corral/SKILL.md` how agents *use* it.
 
 ## Before you start
 
@@ -58,7 +59,8 @@ The roadmap is the issue list on `chocs-cat/corral`. Keep it current:
   `[repokit.ci]` in `.agents/repokit.toml`: change it there first, and keep
   it small. `master` only merges once **CI passed** is green; don't bypass
   it (no `gh pr merge --admin`).
-- Keep README.md, CONTRIBUTING.md, `skills/corral/SKILL.md` and the TUI's
+- Keep README.md, CONTRIBUTING.md,
+  `src/corral/agent-plugin/skills/corral/SKILL.md` and the TUI's
   help text in step with any behaviour change, in the same PR. To write, check
   or update README.md, use repokit's readme skill (`repokit:readme`).
 - Put behaviour in `ops.py`; the CLI and the TUI both call it.
@@ -225,9 +227,9 @@ the code site and in the doc that carries the rule.
   A `relay:quick` that touches one goes to `relay:review` instead of merging
   itself.
 - **Authority:** `README.md` (what corral does), then
-  `skills/corral/SKILL.md` (the CLI and its `--json` output, as agents use
-  them), then `CONTRIBUTING.md` (module layout, release process), then the
-  TUI's help text and the code's own documentation.
+  `src/corral/agent-plugin/skills/corral/SKILL.md` (the CLI and its `--json`
+  output, as agents use them), then `CONTRIBUTING.md` (module layout, release
+  process), then the TUI's help text and the code's own documentation.
 - **Status:** `.relay/status.md` (local)
 - **Chunks:** `.relay/chunks/<ID>.md` (local)
 - **Decision log:** `docs/decisions.md`, entries cited as `(DEC-n)`
@@ -238,7 +240,8 @@ the code site and in the doc that carries the rule.
 - **Tools:** `tools/`, review aids run by hand, outside the gate and the build
 - **Review extras:**
   - Behaviour lives in `ops.py`, and the CLI and the TUI both call it.
-  - README.md, CONTRIBUTING.md, `skills/corral/SKILL.md` and the TUI's help
+  - README.md, CONTRIBUTING.md,
+    `src/corral/agent-plugin/skills/corral/SKILL.md` and the TUI's help
     text match the change, in the same pull request.
   - No test or script touches the real herdr: tests use FakeHerdr or the stub
     executable, and nothing takes a target from a listing (*Live herdr:

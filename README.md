@@ -638,10 +638,10 @@ kinds separately.
 
 The `corral` plugin gives coding agents two skills:
 
-- `corral` (`skills/corral/SKILL.md`) teaches them to drive corral through
+- [`corral`](src/corral/agent-plugin/skills/corral/SKILL.md) teaches them to drive corral through
   its `--json` CLI. The agent uses it whenever you ask for workspaces, agent
   tabs and the like.
-- `orchestrator` (`skills/orchestrator/SKILL.md`) turns a session into an
+- [`orchestrator`](src/corral/agent-plugin/skills/orchestrator/SKILL.md) turns a session into an
   orchestrator: it spawns agent sessions through corral with a task each,
   watches them, reads what they produced and decides what comes next. It
   stops and closes only the workspaces and agents it created. It runs only
@@ -662,8 +662,7 @@ The `corral` plugin gives coding agents two skills:
   `orchestrator_tab` in the config (settings screen: Agents) changes the name;
   `""` turns it off.
 
-The repo is a plugin marketplace for both Claude Code and Codex, and corral
-installs the plugin for you. When the TUI starts, or a command runs at a
+corral installs the plugin for you. When the TUI starts, or a command runs at a
 terminal, corral offers it to each of Claude Code and Codex that lacks it:
 install, not now (asked again next time), or don't ask again. It is
 installed at user level with the harness's own plugin commands, from the
@@ -683,25 +682,6 @@ corral neither offers, installs nor updates the plugin.
 both (or only the one you name); it also replaces a local checkout's
 marketplace. `corral plugin` shows, for each, whether the plugin is
 installed, at which version and from which marketplace.
-
-By hand, the marketplace follows the repo's default branch, which can
-describe commands not yet released. In Claude Code:
-
-```
-/plugin marketplace add chocs-cat/corral
-/plugin install corral@corral
-```
-
-In Codex:
-
-```sh
-codex plugin marketplace add chocs-cat/corral
-codex plugin add corral@corral
-```
-
-You can instead copy `skills/corral` into your agent's skills directory, but
-not both: a plain copy beside the plugin shows up as a second `corral`
-skill.
 
 ## Develop
 

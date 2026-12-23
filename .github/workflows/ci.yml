@@ -28,7 +28,7 @@ jobs:
           # or push that touches only these skips lint, test and package.
           # README.md stays out: a test loads its config example. Never list
           # this workflow; a change to it must run.
-          SKIP: '^(docs/|\.claude-plugin/|(AGENTS|CHANGELOG|CLAUDE|CONTRIBUTING)\.md$|LICENSE$|\.agents/(relay|repokit)\.toml$|\.github/dependabot\.yml$|\.github/workflows/(formula|release)\.yml$|release-please-config\.json$|\.release-please-manifest\.json$)'
+          SKIP: '^(docs/|(AGENTS|CHANGELOG|CLAUDE|CONTRIBUTING)\.md$|LICENSE$|\.agents/(relay|repokit)\.toml$|\.github/dependabot\.yml$|\.github/workflows/(formula|release)\.yml$|release-please-config\.json$|\.release-please-manifest\.json$)'
         run: |
           # Both sides of a rename count, so moving code into docs/ still runs.
           if [ -n "$PR" ]; then
@@ -124,6 +124,9 @@ jobs:
             "$env/bin/corral" models > /dev/null
             "$env/bin/corral" ls --json --root "$RUNNER_TEMP/Code" | grep -q '"project": "demo"'
             "$env/bin/python" -c "import corral.tui.app, corral.tui.settings"
+            # The agent plugin corral installs from its own package (DEC-14).
+            installed=$("$env/bin/python" -c "import corral; print(corral.__path__[0])")
+            diff -r src/corral/agent-plugin "$installed/agent-plugin"
           done
 
   ok:

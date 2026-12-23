@@ -36,10 +36,10 @@ The code is laid out in layers, each depending only on the ones above it:
 | `tui/settings.py` | the settings screen (`,`) over `ops.save_settings` |
 | `tui/upgrades.py` | the upgrades screen (`U`): harness versions and upgrading them |
 
-The agent plugin lives beside the package: `.claude-plugin/` holds the
-marketplace and the one `corral` plugin's manifest, which Claude Code and
-Codex both read, and `skills/` its skills (`corral`, `orchestrator`), which
-both discover there. A skill only the user may invoke says so to each
+The agent plugin ships in the package, in `src/corral/agent-plugin/`:
+`.claude-plugin/` holds the marketplace and the one `corral` plugin's manifest,
+which Claude Code and Codex both read, and `skills/` its skills (`corral`,
+`orchestrator`), which both discover there. A skill only the user may invoke says so to each
 harness: `disable-model-invocation: true` in its `SKILL.md` for Claude Code,
 `agents/openai.yaml` with `allow_implicit_invocation: false` for Codex.
 
@@ -96,8 +96,8 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 1. Merge conventional commits to `master`.
 2. release-please opens or updates a **release PR** that bumps the version
    (in `pyproject.toml`, `uv.lock`, `src/corral/__init__.py` and
-   `.claude-plugin/plugin.json`, the plugin's version in both harnesses) and
-   adds a section to `CHANGELOG.md`. A plugin or marketplace manifest that
+   `src/corral/agent-plugin/.claude-plugin/plugin.json`, the plugin's version
+   in both harnesses) and adds a section to `CHANGELOG.md`. A plugin or marketplace manifest that
    carries a version must be in `release-please-config.json`'s `extra-files`;
    `tests/test_plugin.py` fails otherwise.
 3. Merging that PR tags `vX.Y.Z` and creates the GitHub release. The

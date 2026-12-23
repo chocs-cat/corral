@@ -29,6 +29,7 @@ REPO = "chocs-cat/corral"  # the marketplace's GitHub repo
 MARKETPLACE = "corral"  # its name, from .claude-plugin/marketplace.json
 PLUGIN = "corral"
 PLUGIN_ID = f"{PLUGIN}@{MARKETPLACE}"
+SHIPPED = Path(__file__).parent / "agent-plugin"  # its files, in the package
 LIST_TIMEOUT_S = 30
 
 
