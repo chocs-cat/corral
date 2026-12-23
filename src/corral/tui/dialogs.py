@@ -296,13 +296,14 @@ class Confirm(Question[bool]):
         Binding("n,escape", "answer(False)", "No"),
     ]
 
-    def __init__(self, title: str | Content, body: str) -> None:
+    def __init__(self, title: str | Content, body: str, *, wide: bool = False) -> None:
         super().__init__()
+        self.wide = wide
         self.title_text = as_written(title)
         self.body = body
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog"):
+        with Vertical(classes="dialog wide" if self.wide else "dialog"):
             with DialogBody():
                 yield Label(self.title_text, classes="title")
                 yield Static(Content(self.body))

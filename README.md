@@ -208,7 +208,8 @@ its [agent plugin](#agent-skill), herdr's turn is the next start or command.
 
 You can also connect it yourself, in two ways:
 
-- **`corral herdr install`** does it all. It links corral's own small herdr
+- **`corral herdr install`**, or Install in the settings screen (Agents), does it
+  all. It links corral's own small herdr
   plugin, which keeps the values up to date, and adds the layout that shows them
   to herdr's config. It shows the exact change and asks first (`--dry-run` only
   shows it, `--yes` doesn't ask).
@@ -242,7 +243,8 @@ it shows the change and asks. If you put the layout in place yourself, it says t
 of this, not, say, a checkout you try once, and none of it happens with `offer =
 false`; `corral herdr install` does it at any time.
 
-**`corral herdr remove`** takes out what `install` added and clears what corral
+**`corral herdr remove`**, or Remove in the settings screen, takes out what
+`install` added and clears what corral
 showed in herdr, with the same questions, checks and backup. corral keeps a
 record of the text it added and removes only that: a part you have edited since,
 or a layout you put there yourself, stays, and `remove` names it. The records of

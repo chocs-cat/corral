@@ -17,9 +17,9 @@ Change = Callable[[ops.Confirm, ops.Report], ops.HerdrChange]
 
 async def change_herdr(
     app: App, change: Change, ask: Callable[[list[str]], Awaitable[bool]]
-) -> None:
+) -> ops.HerdrChange:
     """Run `change`, which asks through `ask` with the lines that say what it
-    would do, and notify what came of it. An app that closes meanwhile has
+    would do, and notify what came of it, unless nothing did. An app that closes meanwhile has
     answered no: the thread would keep it from exiting."""
     loop = asyncio.get_running_loop()
     asked: asyncio.Future[None] = loop.create_future()
@@ -57,8 +57,11 @@ async def change_herdr(
         )
     elif res.action in ("installed", "removed"):
         said = "Connected corral to herdr" if res.action == "installed" else "Disconnected herdr"
+        if any(p.action == "updated" for p in res.parts):
+            said = "Updated corral's layout in herdr's config"
         backup = f"; the old config is in {res.backup}" if res.backup else ""
         app.notify(f"{said}{backup}", timeout=10, markup=False)
         for line, error in lines[shown:]:
             if error:
                 app.notify(line, severity="warning", markup=False)
+    return res

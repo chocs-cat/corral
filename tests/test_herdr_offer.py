@@ -8,9 +8,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from textual.widgets import Button, Switch
 
 from corral import config, herdr_config, ops, plugin, sidebar
-from corral.tui.app import CorralApp, HerdrOffer, PluginOffer
+from corral.herdr import HerdrError
+from corral.tui.app import Confirm, CorralApp, HerdrOffer, PluginOffer
+from corral.tui.settings import SettingsScreen
 from tests.harness_stub import make
 from tests.herdr_stub import newer, tree
 from tests.tui_helpers import settle, wait_for
@@ -129,7 +132,7 @@ async def test_nothing_changes_without_a_yes(term, changed, herdr, settings, how
             await wait_for(pilot, lambda: app.scanned)
             await pilot.pause()  # the keys bar is laid out
             if how == "tui: quit":
-                await pilot.press("ctrl+q")
+                app.exit()
             elif how != "tui: closed":
                 await pilot.press(how.split()[1])
                 await done(pilot, app)
@@ -402,3 +405,106 @@ async def test_the_tui_updates_a_connection(tui, upgraded, conf, notes):
     assert "tab.other" not in upgraded.read_text()
     assert layout_states(conf) == ["current"] * 3
     assert any(n.startswith("Updated corral's herdr plugin") for n in notes)
+    assert any(n.startswith("Updated corral's layout") for n in notes)
+
+
+# --- the settings screen -------------------------------------------------------------------
+
+
+@pytest.fixture
+def quiet(tui, settings) -> CorralApp:
+    """The TUI with the offer off, so only the settings screen asks."""
+    tui.cfg.herdr_offer = False
+    ops.stop_offering_herdr(settings)
+    return tui
+
+
+async def open_settings(pilot, app) -> SettingsScreen:
+    await pilot.press("comma")
+    await wait_for(pilot, lambda: isinstance(app.screen, SettingsScreen))
+    screen = app.screen
+    await wait_for(pilot, lambda: "checking" not in status(screen))
+    return screen
+
+
+def status(screen) -> str:
+    return str(screen.query_one("#herdr-status").render())
+
+
+async def press(pilot, app, screen, name: str) -> Confirm:
+    screen.query_one(f"#herdr-{name}", Button).press()
+    await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+    return app.screen
+
+
+async def test_settings_connect_and_disconnect(quiet, conf, herdr, notes, changed):
+    async with quiet.run_test(size=(160, 60)) as pilot:
+        s = await open_settings(pilot, quiet)
+        assert "Not connected" in status(s)
+        before = changed()
+        asked = await press(pilot, quiet, s, "install")
+        assert "+[ui.sidebar.agents]" in asked.body
+        await pilot.press("n")
+        await settle(pilot, quiet)
+        assert (changed(), quiet.screen) == (before, s)
+
+        await press(pilot, quiet, s, "install")
+        await pilot.press("y")
+        await wait_for(pilot, lambda: "Connected." in status(s))
+        assert herdr.linked
+        assert any(n.startswith("Connected") and ".bak-corral-" in n for n in notes)
+        s.query_one("#herdr-install", Button).press()
+        await wait_for(pilot, lambda: "Nothing to change in herdr" in notes)
+
+        await settle(pilot, quiet)
+        asked = await press(pilot, quiet, s, "remove")
+        assert "-[ui.sidebar.agents]" in asked.body
+        await pilot.press("y")
+        await wait_for(pilot, lambda: "Not connected" in status(s))
+    assert (conf.read_bytes(), herdr.linked) == (MINE, {})
+
+
+async def test_settings_say_an_older_layout_and_update_it(upgraded, quiet, conf):
+    async with quiet.run_test(size=(160, 60)) as pilot:
+        s = await open_settings(pilot, quiet)
+        assert "outdated" in status(s)
+        await press(pilot, quiet, s, "install")
+        await pilot.press("y")
+        await wait_for(pilot, lambda: "outdated" not in status(s))
+    assert layout_states(conf) == ["current"] * 3
+
+
+async def test_settings_show_a_failure(quiet, conf, herdr, notes, monkeypatch):
+    monkeypatch.setattr(herdr, "check_config", lambda path: "[no] thanks")
+    async with quiet.run_test(size=(160, 60)) as pilot:
+        s = await open_settings(pilot, quiet)
+        s.query_one("#herdr-install", Button).press()
+        await wait_for(pilot, lambda: any("[no] thanks" in n for n in notes))
+        await settle(pilot, quiet)
+        assert quiet.screen is s
+        assert not s.query_one("#herdr-install", Button).disabled
+    assert (conf.read_bytes(), herdr.linked) == (MINE, {})
+
+
+async def test_settings_without_herdr(quiet, herdr, monkeypatch):
+    def missing() -> str:
+        raise HerdrError("herdr_missing", "herdr is not on PATH")
+
+    monkeypatch.setattr(herdr, "version", missing)
+    async with quiet.run_test(size=(160, 60)) as pilot:
+        s = await open_settings(pilot, quiet)
+        assert "herdr is not on PATH" in status(s)
+        assert s.query_one("#herdr-install", Button).disabled
+        assert s.query_one("#herdr-remove", Button).disabled
+
+
+async def test_the_offers_switch_saves_alone(quiet, settings, herdr):
+    async with quiet.run_test(size=(160, 60)) as pilot:
+        s = await open_settings(pilot, quiet)
+        s.query_one("#herdr-offer", Switch).value = True
+        await pilot.press("ctrl+s")
+        await settle(pilot, quiet)
+        assert quiet.cfg.herdr_offer is True
+    assert config.load_file(settings).herdr_offer is True
+    assert "install = false # by hand" in settings.read_text()
+    assert not herdr.linked

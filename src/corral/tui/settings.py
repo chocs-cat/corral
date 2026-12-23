@@ -11,6 +11,7 @@ import shlex
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from rich.text import Text, TextType
 from textual import on, work
@@ -55,9 +56,13 @@ from corral.config import (
     preset_of,
     reshape,
 )
-from corral.herdr import AGENT_KINDS
+from corral.herdr import AGENT_KINDS, Herdr
+from corral.tui.connect import Change, change_herdr
 from corral.tui.dialogs import AgentPicker, Confirm, DialogBody, EditorFoot, KeyHints
 from corral.tui.upgrades import harness_status
+
+if TYPE_CHECKING:
+    from corral.tui.app import CorralApp
 
 PRESET = {p.key: p for p in PRESETS}
 SCAN_DEBOUNCE = 0.3  # seconds of no typing before the root is scanned again
@@ -892,6 +897,39 @@ class SettingsScreen(Screen[Config | None]):
                     "off: it stays open",
                     classes="hint",
                 )
+                yield Static("Favorite commands", classes="section")
+                yield Static(
+                    "What you can send a new agent as its first prompt, in order: "
+                    "the last step of a in the project list, or c to pick the "
+                    "command first. Enter or a double click edits one.",
+                    classes="note",
+                )
+                yield CommandList(id="favorite-commands")
+                with Horizontal(classes="buttons"):
+                    yield Button("Add…", id="command-add")
+                    yield Button("Edit…", id="command-edit")
+                    yield Button("Remove", id="command-remove")
+                    yield Button("Move up", id="command-up")
+                    yield Button("Move down", id="command-down")
+                yield Static("Crews in herdr's sidebar", classes="section")
+                yield Static(
+                    "Each orchestrator's agents under it in herdr's agents list, their "
+                    "number in its spaces list and tab bar. Install and Remove show the "
+                    "change to herdr's config and ask, then make it at once.",
+                    classes="note",
+                )
+                yield Static("checking…", id="herdr-status", markup=False)
+                with Horizontal(classes="buttons"):
+                    yield Button("Install…", id="herdr-install", disabled=True)
+                    yield Button("Remove…", id="herdr-remove", disabled=True)
+                with Horizontal(classes="row"):
+                    yield SwitchLabel("Offer and update", classes="field")
+                    yield Switch(c.herdr_offer, id="herdr-offer")
+                yield Static(
+                    "when corral starts, offer to connect herdr if it isn't, and keep a "
+                    "connection up to date; Install works either way",
+                    classes="hint",
+                )
                 with Horizontal(classes="row"):
                     yield SwitchLabel("Group crews", classes="field")
                     yield Switch(c.crew_group, id="crew-group")
@@ -908,20 +946,6 @@ class SettingsScreen(Screen[Config | None]):
                     "orchestrator's agent reports a new pull request",
                     classes="hint",
                 )
-                yield Static("Favorite commands", classes="section")
-                yield Static(
-                    "What you can send a new agent as its first prompt, in order: "
-                    "the last step of a in the project list, or c to pick the "
-                    "command first. Enter or a double click edits one.",
-                    classes="note",
-                )
-                yield CommandList(id="favorite-commands")
-                with Horizontal(classes="buttons"):
-                    yield Button("Add…", id="command-add")
-                    yield Button("Edit…", id="command-edit")
-                    yield Button("Remove", id="command-remove")
-                    yield Button("Move up", id="command-up")
-                    yield Button("Move down", id="command-down")
             with TabPane("Utility tab", id="tab-utility"):
                 yield Static(self.util_note(), classes="note", id="util-note")
                 with Horizontal(classes="row"):
@@ -1074,6 +1098,7 @@ class SettingsScreen(Screen[Config | None]):
         self.render_control(0)
         self.update_tools()
         self.check_harnesses()
+        self.check_herdr()
         self.util_toggled()
         self.scan_root()
         # What the widgets say before any edit: they can word a value
@@ -1483,6 +1508,60 @@ class SettingsScreen(Screen[Config | None]):
         except SuspendNotSupported:
             return await asyncio.to_thread(tools.install, name, capture=True)
 
+    # the connection to herdr (DEC-42)
+
+    @work(exclusive=True, group="settings-herdr")
+    async def check_herdr(self) -> None:
+        with contextlib.suppress(NoMatches):  # the screen closed meanwhile
+            await self._check_herdr()
+
+    async def _check_herdr(self) -> None:
+        """Show what is connected, as `corral herdr` says it."""
+        st = await asyncio.to_thread(ops.herdr_status, self.herdr)
+        self.query_one("#herdr-status", Static).update(Text("\n".join(ops.herdr_summary(st))))
+        self.query_one("#herdr-install", Button).disabled = not st.supported
+        self.query_one("#herdr-remove", Button).disabled = st.herdr is None
+
+    @property
+    def herdr(self) -> Herdr:
+        return cast("CorralApp", self.app).herdr
+
+    @on(Button.Pressed, "#herdr-install")
+    def herdr_install(self) -> None:
+        herdr, path = self.herdr, self.path
+
+        def install(confirm: ops.Confirm, report: ops.Report) -> ops.HerdrChange:
+            return ops.herdr_install(herdr, path, confirm=confirm, report=report)
+
+        self.start_herdr_change("Connect corral to herdr this way?", install)
+
+    @on(Button.Pressed, "#herdr-remove")
+    def herdr_remove(self) -> None:
+        herdr = self.herdr
+
+        def remove(confirm: ops.Confirm, report: ops.Report) -> ops.HerdrChange:
+            return ops.herdr_remove(herdr, confirm=confirm, report=report)
+
+        self.start_herdr_change("Disconnect corral from herdr this way?", remove)
+
+    def start_herdr_change(self, question: str, change: Change) -> None:
+        for name in ("install", "remove"):  # until the state is shown again
+            self.query_one(f"#herdr-{name}", Button).disabled = True
+        # The app's, as its outcome has to be said even if the screen closes.
+        self.app.run_worker(self.change_herdr(question, change), group="herdr-change")
+
+    async def change_herdr(self, question: str, change: Change) -> None:
+        async def ask(lines: list[str]) -> bool:
+            return bool(
+                await self.app.push_screen_wait(Confirm(question, "\n".join(lines), wide=True))
+            )
+
+        res = await change_herdr(self.app, change, ask)
+        if res.action == "current":
+            self.app.notify("Nothing to change in herdr")
+        with contextlib.suppress(NoMatches):
+            await self._check_herdr()
+
     # control center (DEC-31)
 
     def render_control(self, highlight: int | None = None) -> None:
@@ -1875,6 +1954,7 @@ class SettingsScreen(Screen[Config | None]):
             custom_models=tuple(self.custom),
             hide_models=frozenset(self.hidden),
             plugin_install=self.query_one("#plugin-install", Switch).value,
+            herdr_offer=self.query_one("#herdr-offer", Switch).value,
             crew_finished="close" if self.query_one("#crew-close", Switch).value else "keep",
             crew_group=self.query_one("#crew-group", Switch).value,
             crew_pr_toasts=self.query_one("#crew-pr-toasts", Switch).value,
