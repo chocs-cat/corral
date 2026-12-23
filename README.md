@@ -117,6 +117,8 @@ corral tab opus/high --prompt "fix the failing tests"   # and give its agent a f
 corral name-orchestrator                # make this session an orchestrator; name its tab 💎
 corral crew                             # orchestrators, their agents and what each is on
 corral herdr                            # whether herdr's sidebar shows them
+corral herdr install                    # make it: shows the change and asks first
+corral herdr remove                     # take that out again
 corral stop "Opus•high"                 # by tab label, agent name or pane id
 corral close courses --dry-run          # what closing would take with it
 corral reveal shop/api                  # open its folder in Finder (xdg-open on Linux)
@@ -195,15 +197,42 @@ orchestrator.
 ### Crews in herdr's sidebar
 
 With herdr 0.9.5 or later, corral can show its crews in herdr's agents list,
-spaces list and tab bar. It reports nothing to herdr until its herdr plugin is
-linked there and enabled, and no corral command links it yet
-([#201](https://github.com/chocs-cat/corral/issues/201)). Once it is, corral
-gives agents and spaces their values, and herdr's config says where they go:
-`corral herdr print` outputs that layout. Put it in herdr's `config.toml`, in
-place of any `[ui.sidebar.agents]` and `[ui.sidebar.spaces]` there, and run
-`herdr server reload-config`. If the file has a `[ui]` table already, add only
-the printed entry to its `tab_bar_right`: herdr ignores a whole file that has
-two. A crew then looks like this in the agents list:
+spaces list and tab bar. Until you connect it, it changes nothing in herdr.
+There are two ways:
+
+- **`corral herdr install`** does it all. It links corral's own small herdr
+  plugin, which keeps the values up to date, and adds the layout that shows them
+  to herdr's config. It shows the exact change and asks first (`--dry-run` only
+  shows it, `--yes` doesn't ask).
+- **By hand**, if you manage herdr's config yourself: `corral herdr install
+  --plugin-only` links the plugin and leaves the config alone, and `corral herdr
+  print` outputs the layout. Put it in herdr's `config.toml`, in place of any
+  `[ui.sidebar.agents]` and `[ui.sidebar.spaces]` there, and run `herdr server
+  reload-config`. If the file has a `[ui]` table already, add only the printed
+  entry to its `tab_bar_right`: herdr ignores a whole file that has two.
+
+`install` is careful with your config, which it finds as herdr does, by
+`$HERDR_CONFIG_PATH` or else the default path, through a symlink too:
+
+- It only adds text. A list or tab bar you have set yourself stays as it is, and
+  so does a file with no place for a part, such as one with an inline `ui = {…}`.
+  It says so, and `corral herdr print` has that part.
+- `herdr config check` has to accept the result before it is written, so a
+  problem already in the file stops it too.
+- The file as it was is kept beside it, as `config.toml.bak-corral-<time>`. If
+  herdr doesn't take the new one, the old one is put back.
+- If the file, its permissions or corral's plugin change while it asks, it
+  changes nothing and says so. Two corrals never do this at the same time: the
+  second waits for the first.
+
+**`corral herdr remove`** takes out what `install` added and clears what corral
+showed in herdr, with the same questions, checks and backup. corral keeps a
+record of the text it added and removes only that: a part you have edited since,
+or a layout you put there yourself, stays, and `remove` names it. The records of
+your crews stay too. It clears the lists of the herdr session it reaches; any
+other loses the values when it restarts.
+
+A crew then looks like this in the agents list:
 
 ```
 ● 💎 · chocs-cat/corral

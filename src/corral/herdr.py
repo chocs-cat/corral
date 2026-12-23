@@ -204,6 +204,12 @@ class Herdr:
         `server.running`: `herdr status` exits 0 either way (#62)."""
         return self._server_status().get("running") is True
 
+    def server_version(self) -> str | None:
+        """The running server's own version, which an upgrade of herdr leaves
+        behind until it restarts; "" when it doesn't say, None without one."""
+        server = self._server_status()
+        return str(server.get("version") or "") if server.get("running") is True else None
+
     def socket(self) -> str:
         """The socket of the server these commands reach: what tells one herdr
         session from another, inside its panes and outside."""
@@ -339,6 +345,32 @@ class Herdr:
         found = self.call("plugin", "list", "--json").get("plugins") or []
         return {p["plugin_id"]: p.get("enabled") is True for p in found if "plugin_id" in p}
 
+    def plugin_root(self, plugin: str) -> str | None:
+        """The folder a plugin is linked from, None when it isn't there."""
+        found = self.call("plugin", "list", "--json").get("plugins") or []
+        roots = [p.get("plugin_root") or "" for p in found if p.get("plugin_id") == plugin]
+        return roots[0] if roots else None
+
+    def check_config(self, path: str | os.PathLike[str]) -> str:
+        """What herdr finds wrong with a config file, "" for nothing. Needs no
+        server and changes nothing. HerdrError "no_config_check" from a herdr
+        too old to have the command."""
+        try:
+            r = subprocess.run(
+                [self.binary, "config", "check"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                stdin=subprocess.DEVNULL,
+                env={**os.environ, "HERDR_CONFIG_PATH": str(path)},
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise HerdrError("", f"{self.binary} config check: {e}") from e
+        said = (r.stdout + r.stderr).strip()
+        if r.returncode == 2:  # what herdr exits with for a command it doesn't know
+            raise HerdrError("no_config_check", said)
+        return "" if r.returncode == 0 else said or f"exit {r.returncode}"
+
     def agent_view(self) -> tuple[str, str]:
         """Who set the agents list's active view, and its label; empty for
         none. herdr has no way to ask, but answers with the active one when
@@ -387,6 +419,31 @@ class Herdr:
     def clear_agent_view(self, source: str) -> None:
         """Go back to herdr's own order, if the active view is `source`'s."""
         self.request("agent.view.clear", {"source": source})
+
+    def link_plugin(self, folder: str) -> None:
+        """Link the plugin in `folder`, enabled, in place of any other with its
+        id. Works without a server."""
+        self.call("plugin", "link", folder)
+
+    def drop_plugin(self, plugin: str) -> None:
+        """Take a plugin out of herdr, leaving its files. herdr has one command
+        for this that needs a server and one that doesn't."""
+        if self.available():
+            self.call("plugin", "unlink", plugin)
+            return
+        try:
+            self.call("plugin", "uninstall", plugin)
+        except HerdrError as e:
+            if "not installed" not in e.message:
+                raise
+
+    def reload_config(self) -> str:
+        """Have the server read its config again: what is wrong with it, "" when
+        herdr took all of it. It answers without an error either way."""
+        r = self.call("server", "reload-config")
+        if r.get("status") == "applied":
+            return ""
+        return "; ".join(r.get("diagnostics") or []) or f"status {r.get('status')}"
 
     def create_workspace(self, cwd: str, label: str) -> tuple[str, str, str]:
         r = self.call("workspace", "create", "--cwd", cwd, "--label", label, "--no-focus")

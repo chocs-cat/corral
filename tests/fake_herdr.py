@@ -10,7 +10,9 @@ import itertools
 import json
 import os
 import re
+import tomllib
 from collections.abc import Mapping
+from pathlib import Path
 
 from corral.herdr import Agent, HerdrError, Pane, Snapshot, Tab, Workspace, parse_response
 
@@ -52,6 +54,7 @@ class FakeHerdr:
         self.given: set[str] = set()  # every workspace, tab and pane id so far
         self.free: list[str] = []  # those a restart made free again
         self.linked: dict[str, bool] = {}  # herdr plugins, and whether each is enabled
+        self.roots: dict[str, str] = {}  # the folder each is linked from
         self.plugins_fail = False
         self.toasts: list[tuple[str, str]] = []  # (title, body)
         self.toasts_fail = False
@@ -133,6 +136,31 @@ class FakeHerdr:
         if self.plugins_fail:
             raise fail("", "unrecognized subcommand 'list'")
         return dict(self.linked)
+
+    def version(self) -> str:
+        return "0.9.5"
+
+    def server_version(self) -> str | None:
+        return None if self.unavailable else "0.9.5"
+
+    def plugin_root(self, plugin: str) -> str | None:
+        self.plugins()
+        return self.roots.get(plugin, "/elsewhere") if plugin in self.linked else None
+
+    def link_plugin(self, folder: str) -> None:
+        plugin = tomllib.loads(Path(folder, "herdr-plugin.toml").read_text())["id"]
+        self.linked[plugin], self.roots[plugin] = True, folder
+
+    def drop_plugin(self, plugin: str) -> None:
+        self.calls.append(("drop_plugin", plugin))
+        if self.linked.pop(plugin, None) and self.view.get("source") == f"plugin:{plugin}":
+            self.view = {}
+
+    def check_config(self, path: str | os.PathLike[str]) -> str:
+        return ""
+
+    def reload_config(self) -> str:
+        return ""
 
     def agent_view(self) -> tuple[str, str]:
         return self.view.get("source", ""), self.view.get("label", "")

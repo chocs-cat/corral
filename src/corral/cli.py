@@ -6,8 +6,9 @@
     corral tab SPEC... ...      open agent tab(s)
     corral name-orchestrator    make this session an orchestrator, and name its tab
     corral crew [goal|add|report|finish|end]  an orchestrator's crew: show or update it
-    corral herdr [print|sync]   crews in herdr's sidebar: what is connected; the
-                                layout for herdr's config; report them again
+    corral herdr [install|remove|print|sync]  crews in herdr's sidebar: what is
+                                connected; connect; disconnect; the layout for
+                                herdr's config; report them again
     corral stop TARGET... ...   stop agents
     corral close WS... ...      close whole workspaces
     corral reveal [TARGET]      open a folder in the file manager
@@ -43,6 +44,7 @@ from corral import __version__, config, harnesses, labels, ops, plugin, projects
 from corral.config import Config, ConfigError
 from corral.crew import CrewError
 from corral.herdr import Herdr, HerdrError
+from corral.herdr_config import EditError
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_HERDR = 0, 1, 2, 3
 
@@ -213,9 +215,6 @@ def cmd_crew_end(ctx: Ctx) -> int:
     return _crew_change(ctx, ops.crew_end)
 
 
-HERDR_PARTS = {"agents": "agents list", "spaces": "spaces list", "tab_bar": "tab bar"}
-
-
 def cmd_herdr(ctx: Ctx) -> int:
     # No need_herdr: it says what is there, whether or not a server runs.
     res = ops.herdr_status(ctx.herdr)
@@ -226,15 +225,15 @@ def cmd_herdr(ctx: Ctx) -> int:
     print(f"herdr        {res.herdr or 'unknown'}{old}")
     print(f"plugin       {res.plugin}")
     print(f"config       {config.tilde(Path(res.config)) if res.config else 'unknown'}")
-    for p in res.parts:
-        print(f"{HERDR_PARTS[p.name]:<12} {p.state}")
+    for part, p in zip(sidebar.layout(), res.parts, strict=True):
+        print(f"{part.title:<12} {p.state}")
     if res.error:
         print(f"couldn't read everything: {res.error}")
     if not res.connected:
-        print("Not connected: corral reports nothing to herdr.")
+        print("Not connected: corral reports nothing to herdr. `corral herdr install` connects it.")
     elif any(p.state != "current" for p in res.parts):
-        print("Connected, but a part that isn't current may not show crews: `corral herdr print`")
-        print("outputs them all.")
+        print("Connected, but a part that isn't current may not show crews. `corral herdr install`")
+        print("adds what is missing; `corral herdr print` outputs every part.")
     else:
         print("Connected.")
     return EXIT_OK
@@ -249,6 +248,43 @@ def cmd_herdr_print(ctx: Ctx) -> int:
         print("# entry to its tab_bar_right: herdr ignores a whole file that has two.")
         print("\n".join(p.toml for p in parts), end="")
     return EXIT_OK
+
+
+def _herdr_change(
+    ctx: Ctx, question: str, change: Callable[..., ops.HerdrChange], *args, **kw
+) -> int:
+    def ask() -> bool:
+        print(f"{question} [y/N] ", end="", file=sys.stderr, flush=True)
+        return sys.stdin.readline().strip().lower() in ("y", "yes")
+
+    a = ctx.args
+    # The change is shown on stdout, so that has to be a terminal too.
+    confirm = (lambda: True) if a.yes else ask if _on_terminal() and not ctx.json else None
+    code = EXIT_FAILED
+    try:
+        res = change(ctx.herdr, *args, **kw, confirm=confirm, dry_run=a.dry_run, report=ctx.report)
+        code = EXIT_OK if res.ok else EXIT_FAILED
+    except (CrewError, ConfigError, EditError, HerdrError) as e:
+        if isinstance(e, HerdrError) and e.code == "herdr_missing":
+            code = EXIT_HERDR
+        res = ops.HerdrChange("failed", error=str(e))
+        ctx.report(f"FAILED, nothing changed: {e}", error=True)
+    ctx.emit(res)
+    return code
+
+
+def cmd_herdr_install(ctx: Ctx) -> int:
+    return _herdr_change(
+        ctx,
+        "Connect corral to herdr this way?",
+        ops.herdr_install,
+        _config_file(ctx),
+        plugin_only=ctx.args.plugin_only,
+    )
+
+
+def cmd_herdr_remove(ctx: Ctx) -> int:
+    return _herdr_change(ctx, "Disconnect corral from herdr this way?", ops.herdr_remove)
 
 
 def cmd_herdr_sync(ctx: Ctx) -> int:
@@ -998,13 +1034,46 @@ def build_parser() -> argparse.ArgumentParser:
     )
     hd.set_defaults(func=cmd_herdr, load=config.load_sidebar)
     hd_sub = hd.add_subparsers(dest="herdr_command", metavar="COMMAND")
+    changes = argparse.ArgumentParser(add_help=False)
+    changes.add_argument("-n", "--dry-run", action="store_true", help="show the change only")
+    changes.add_argument("-y", "--yes", action="store_true", help="don't ask")
+    hi = hd_sub.add_parser(
+        "install",
+        parents=[common, changes],
+        help="link the plugin and add the layout to herdr's config",
+        description="Connect corral to herdr: link corral's own herdr plugin, and add to herdr's "
+        "config the parts of the layout it is missing (the agents list, the spaces list, the tab "
+        "bar's total). It shows the exact change and asks first; without a terminal, or with "
+        "--json, it needs --yes. It only adds text, and leaves a part you have customized alone. "
+        "herdr checks the result before it is written, the old file is kept beside it as "
+        "config.toml.bak-corral-<time>, and herdr then reads its config again. "
+        "`corral herdr remove` undoes it.",
+    )
+    hi.add_argument(
+        "--plugin-only",
+        action="store_true",
+        help="leave herdr's config alone, for a layout you put there yourself",
+    )
+    hi.set_defaults(func=cmd_herdr_install, load=config.load_sidebar)
+    hr = hd_sub.add_parser(
+        "remove",
+        parents=[common, changes],
+        help="take out what install added",
+        description="Disconnect corral from herdr: take corral's text out of herdr's config, by "
+        "its record of what `corral herdr install` added, then take out its herdr plugin and "
+        "clear what it showed in herdr's lists. It shows the exact change, asks, has herdr check "
+        "the result and keeps the old file, as install does. A part you have edited since, or "
+        "put there yourself, is left alone and named. The crew records stay.",
+    )
+    hr.set_defaults(func=cmd_herdr_remove, load=config.load_sidebar)
     pr = hd_sub.add_parser(
         "print",
         parents=[common],
         help="the layout to put in herdr's config",
         description="Print the parts of herdr's config.toml that show crews: the agents and "
         "spaces lists, for herdr's default sidebar width of 26 columns, and the tab bar's "
-        "total. Put them there yourself, in place of any [ui.sidebar.agents] and "
+        "total. `corral herdr install` adds them for you; to do it yourself, put them in place "
+        "of any [ui.sidebar.agents] and "
         "[ui.sidebar.spaces] you have; with a [ui] table already there, add only the entry to "
         "its tab_bar_right, as herdr ignores a whole file that has two. Then "
         "run `herdr server reload-config`. "
