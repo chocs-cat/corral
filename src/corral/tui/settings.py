@@ -892,6 +892,14 @@ class SettingsScreen(Screen[Config | None]):
                     "off: it stays open",
                     classes="hint",
                 )
+                with Horizontal(classes="row"):
+                    yield SwitchLabel("Group crews", classes="field")
+                    yield Switch(c.crew_group, id="crew-group")
+                yield Static(
+                    "in herdr's agents list, once corral is connected to herdr: each "
+                    "orchestrator with its agents under it; off: herdr's own order",
+                    classes="hint",
+                )
                 yield Static("Favorite commands", classes="section")
                 yield Static(
                     "What you can send a new agent as its first prompt, in order: "
@@ -1860,6 +1868,7 @@ class SettingsScreen(Screen[Config | None]):
             hide_models=frozenset(self.hidden),
             plugin_install=self.query_one("#plugin-install", Switch).value,
             crew_finished="close" if self.query_one("#crew-close", Switch).value else "keep",
+            crew_group=self.query_one("#crew-group", Switch).value,
         )
 
     def dirty(self) -> bool:

@@ -10,7 +10,9 @@ wants, whichever version of it reported them.
 
 from __future__ import annotations
 
+import os
 import sys
+import tomllib
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,7 +20,7 @@ from pathlib import Path
 import tomlkit
 
 from corral import __version__, labels
-from corral.config import Config
+from corral.config import Config, expand_user
 from corral.crew import Crew, Worker
 from corral.herdr import Agent, Pane, Snapshot
 
@@ -44,8 +46,11 @@ ORPHAN = "corral_orphan"  # above the first worker of a crew without an orchestr
 REFS = "corral_refs"  # "#149 · PR #168"
 REFS_DONE = "corral_refs_done"  # the same for a finished worker, which is dim
 ALERT = "corral_alert"  # who waits on someone, in red
-# And one it doesn't: the name corral gave the agent. herdr has one name for a
-# pane, which others can report too, so this tells corral's from theirs.
+FOR = "corral_for"  # whose worker it is, when crews aren't kept together
+# And two it doesn't: a place in the list, and the name corral gave the agent.
+# herdr has one name for a pane, which others can report too, so this tells
+# corral's from theirs.
+ORDER = "corral_order"
 NAME = "corral_name"
 PREFIX = "corral_"
 
@@ -93,8 +98,34 @@ def _names(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, str]:
     return names
 
 
-def _worker(w: Worker, agent: Agent, name: str) -> Shown:
-    parts = [BRANCH, FINISHED if w.finished else "", name or agent.kind]
+def order(crews: list[Crew]) -> list[str]:
+    """The panes of every crew as the list shows them: each orchestrator, then
+    its workers as they were opened. An orchestrator opened by another comes
+    after its opener's other workers, with its own right after it: the list
+    is flat, so each worker belongs to the nearest orchestrator above it."""
+    headed = {c.head.pane: c for c in crews if c.head}
+    out: list[str] = []
+
+    def place(c: Crew) -> None:
+        if c.head:
+            out.append(c.head.pane)
+        workers = [w.pane for w in c.workers if w.open]
+        out.extend(p for p in workers if p not in headed)
+        for p in workers:
+            if p in headed and p not in out:
+                place(headed[p])
+
+    opened = {w.pane for c in crews for w in c.workers if w.open}
+    for c in sorted(crews, key=lambda c: c.head is not None and c.head.pane in opened):
+        if not c.head or c.head.pane not in out:
+            place(c)
+    return out
+
+
+def _worker(w: Worker, agent: Agent, name: str, group: bool) -> Shown:
+    parts = [BRANCH if group else "", FINISHED if w.finished else "", name]
+    if not name and any(parts):
+        parts.append(agent.kind)
     refs = [f"#{w.issue}" if w.issue else "", f"PR #{w.pr}" if w.pr else ""]
     alert = "BLOCKED" if agent.status == "blocked" else ""
     if w.question:
@@ -108,20 +139,32 @@ def _worker(w: Worker, agent: Agent, name: str) -> Shown:
     )
 
 
+def _whose(c: Crew, snap: Snapshot, names: dict[str, str]) -> str:
+    if not c.head:
+        return NO_ORCHESTRATOR
+    agent, ws = snap.agent_in(c.head.pane), snap.workspace(c.head.workspace)
+    name = names.get(c.head.pane) or (agent.kind if agent else "orchestrator")
+    return f"for {name} {ws.label if ws else ''}"
+
+
 def agents(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, Shown]:
     """What each pane with an agent should show."""
     names = _names(crews, snap, cfg)
     out = {pane: Shown(name) for pane, name in names.items()}
+    places = [pane for pane in order(crews) if pane in out]
     for c in crews:
-        orphans = c.head is None
-        for w in c.workers:
-            agent = snap.agent_in(w.pane) if w.open else None
-            if agent is None:
-                continue
-            out[w.pane] = shown = _worker(w, agent, names[w.pane])
-            if orphans:
-                shown.values[ORPHAN] = NO_ORCHESTRATOR
-                orphans = False
+        workers = {w.pane: w for w in c.workers if w.open and w.pane in out}
+        for pane, w in workers.items():
+            agent = snap.agent_in(pane)
+            if agent:
+                out[pane] = _worker(w, agent, names[pane], cfg.crew_group)
+            if not cfg.crew_group:
+                out[pane].values[FOR] = _whose(c, snap, names)
+        if cfg.crew_group and not c.head and workers:
+            out[min(workers, key=places.index)].values[ORPHAN] = NO_ORCHESTRATOR
+    if cfg.crew_group:
+        for i, pane in enumerate(places):
+            out[pane].values[ORDER] = f"{i:04}"  # herdr compares them as text
     for shown in out.values():
         shown.name = fit(shown.name)
         shown.values[NAME] = shown.name
@@ -137,6 +180,38 @@ def patch(pane: Pane, want: Shown) -> tuple[str | None, dict[str, str | None]]:
     values |= {k: None for k in has if k not in want.values}
     name = want.name if NAME in values or (want.name and not pane.display) else None
     return name, values
+
+
+# --- the list's order ------------------------------------------------------------
+
+
+def user_sort() -> str:
+    """How the user has herdr sort its agents list: "spaces" or "priority"."""
+    given = os.environ.get("HERDR_CONFIG_PATH")
+    base = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
+    path = expand_user(given or f"{base}/herdr/config.toml")
+    try:
+        ui = tomllib.loads(path.read_text(encoding="utf-8")).get("ui") if path else None
+    except (OSError, ValueError):
+        ui = None
+    found = ui.get("agent_panel_sort") if isinstance(ui, dict) else None
+    return "priority" if found == "priority" else "spaces"
+
+
+VIEW_SOURCE = f"plugin:{PLUGIN_ID}"  # herdr drops the view with the plugin
+
+
+def view(sort: str) -> tuple[str, list[dict]]:
+    """The agents list's view while there is a crew: crews first, then the
+    other agents by the user's `sort`. The label, which herdr shows above the
+    list, tells one from the other: it is all herdr says of the active view."""
+    crews = {"field": {"token": ORDER}, "order": "asc"}
+    if sort == "priority":
+        rest = [("attention", "desc"), ("state_change_seq", "desc")]
+    else:
+        rest = [("workspace_order", "asc"), ("tab_order", "asc"), ("pane_order", "asc")]
+    label = "crews, priority" if sort == "priority" else "crews"
+    return label, [crews, *({"field": f, "order": o} for f, o in rest)]
 
 
 # --- the plugin's files -----------------------------------------------------------

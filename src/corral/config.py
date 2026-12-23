@@ -35,8 +35,9 @@ in order (DEC-37); corral.ops turns one into what an agent is sent.
 [plugin] `install` is the off switch for offering, installing and re-pinning
 corral's agent plugin (DEC-33); corral.plugin does the rest.
 
-[crew] `finished` says whether finishing a worker closes its tab (DEC-40);
-corral.ops applies it.
+[crew] `finished` says whether finishing a worker closes its tab (DEC-40), and
+`group` whether herdr's agents list keeps crews together (DEC-41); corral.ops
+and corral.sidebar apply them.
 """
 
 from __future__ import annotations
@@ -530,6 +531,7 @@ class Config:
     favorites: tuple[str, ...] = ()  # absolute or ~ paths, as written (DEC-32)
     plugin_install: bool = True  # offer and re-pin corral's plugin (DEC-33)
     crew_finished: str = "close"  # a finished worker's tab: "close" or "keep" (DEC-40)
+    crew_group: bool = True  # herdr's agents list keeps crews together (DEC-41)
     path: Path | None = None  # file it was loaded from, if any
 
     @property
@@ -904,7 +906,7 @@ def _crew(data: dict, cfg: Config) -> None:
     if "crew" not in data:
         return
     table = _expect(data, "crew", dict)
-    unknown = sorted(set(table) - {"finished"})
+    unknown = sorted(set(table) - {"finished", "group"})
     if unknown:
         raise ConfigError(f"crew: unknown key(s): {', '.join(unknown)}")
     if table.get("finished", "close") not in CREW_FINISHED:
@@ -913,6 +915,8 @@ def _crew(data: dict, cfg: Config) -> None:
             f"got {table['finished']!r}"
         )
     cfg.crew_finished = table.get("finished", "close")
+    if "group" in table:
+        cfg.crew_group = _expect(table, "group", bool, "crew.")
 
 
 def check_command(command: object) -> None:
@@ -999,7 +1003,7 @@ def to_data(cfg: Config) -> dict:
         "control_center": cfg.control_center.data(),
         "favorites": list(cfg.favorites),
         "plugin": {"install": cfg.plugin_install},
-        "crew": {"finished": cfg.crew_finished},
+        "crew": {"finished": cfg.crew_finished, "group": cfg.crew_group},
     }
     if cfg.prune != DEFAULT_PRUNE:
         if cfg.prune > DEFAULT_PRUNE:
@@ -1027,11 +1031,13 @@ def _plain(item):
 
 
 def _new_table(value: dict, default: dict) -> dict:
-    """A table for a file that lacks it: its sub-tables ([harnesses.claude])
-    hold only the keys that differ from the default, and are left out when
+    """A table for a file that lacks it, with only the keys that differ from
+    the default. Its sub-tables ([harnesses.claude]) likewise, left out when
     none do."""
     out = {}
     for k, v in value.items():
+        if k in default and v == default[k]:
+            continue
         if isinstance(v, dict):
             v = {kk: vv for kk, vv in v.items() if vv != default.get(k, {}).get(kk)}
             if not v:
@@ -1666,8 +1672,11 @@ git_only = true
 # An orchestrator's crew, the agents it opens (`corral crew`): whether
 # recording a worker's result with `corral crew finish` closes its tab
 # ("close") or leaves it open ("keep"). `--keep` and `--close` override it.
+# With corral connected to herdr, its agents list shows each orchestrator with
+# its agents under it; `group = false` keeps herdr's own order instead.
 # [crew]
 # finished = "keep"
+# group = false
 
 # Custom models, added to the built-ins; one with a built-in's key replaces
 # it. `tool` is the herdr agent kind (claude, codex, gemini, opencode, ...).

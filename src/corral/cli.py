@@ -217,7 +217,7 @@ def cmd_herdr_sync(ctx: Ctx) -> int:
     ctx.herdr.binary = os.environ.get("HERDR_BIN_PATH") or ctx.herdr.binary
     code = EXIT_OK
     try:
-        res = ops.herdr_sync(ctx.herdr, ctx.cfg)
+        res = ops.herdr_sync(ctx.herdr, _config_file(ctx))
     except (CrewError, HerdrError) as e:
         res = ops.SyncResult("failed", error=str(e))
         code = EXIT_HERDR if isinstance(e, HerdrError) else EXIT_FAILED
@@ -229,7 +229,8 @@ def cmd_herdr_sync(ctx: Ctx) -> int:
     elif res.action == "waiting":
         ctx.report("another sync is about to do this")
     else:
-        ctx.report(f"synced; {len(res.changed)} changed")
+        order = f", list order {res.view}" if res.view else ""
+        ctx.report(f"synced; {len(res.changed)} changed{order}")
     return code
 
 
@@ -587,7 +588,7 @@ def cmd_config(ctx: Ctx) -> int:
             "hide_models": sorted(cfg.hide_models),
             "favorites": list(cfg.favorites),
             "plugin": {"install": cfg.plugin_install},
-            "crew": {"finished": cfg.crew_finished},
+            "crew": {"finished": cfg.crew_finished, "group": cfg.crew_group},
         }
         print(json.dumps(shown, indent=2, ensure_ascii=False))
     return EXIT_OK

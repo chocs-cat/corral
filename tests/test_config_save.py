@@ -896,6 +896,11 @@ def test_the_crew_setting_is_written_once_changed(tmp_path, crew):
     for value in ("keep", "close"):
         c.crew_finished = value
         config.save(c, f)
+        assert "group" not in f.read_text()
         assert config.to_data(config.load_file(f)) == config.to_data(c)
     if crew:
         assert f.read_text() == text
+    for value in (False, True):
+        c.crew_group = value
+        config.save(c, f)
+        assert config.to_data(config.load_file(f)) == config.to_data(c)

@@ -212,10 +212,11 @@ lists the panes still open at `end`.
 
 When corral's herdr plugin is linked, these commands also update herdr's agents
 list, and the plugin runs `corral herdr sync` for the rest, so you don't need
-to. `corral herdr sync --json` gives `{action, changed, error}`: `action` is
+to. `corral herdr sync --json` gives `{action, changed, view, error}`: `action` is
 `synced`, `waiting` (another sync is about to do it), `not-connected` (no
 plugin: nothing is reported, exit `0`) or `failed`, and `changed` lists the
-panes whose line changed. When the list can't be updated after one of the
+panes whose line changed. `view` is `set` or `cleared` when it changed the
+list's order, which keeps crews together unless `[crew] group` is `false`. When the list can't be updated after one of the
 commands above, stderr says so and the command's result and exit code stay as
 they are.
 
@@ -333,7 +334,8 @@ too) lists the first prompts the TUI offers for a new agent (`a` and `c`
 there), in order, `["/corral:orchestrator"]` without the setting and `[]` for
 none; each is one line of text, and anything else exits 2. The CLI doesn't use
 it: pass `--prompt`. `[crew] finished` (`"close"`, or `"keep"`) says whether
-`corral crew finish` closes the worker's tab. People can also change every setting
+`corral crew finish` closes the worker's tab, and `group` whether herdr's agents
+list keeps crews together. People can also change every setting
 from the TUI's settings screen (press `,`), so point a user there rather than
 hand-editing the file for them unless they ask.
 

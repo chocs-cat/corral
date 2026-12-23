@@ -35,6 +35,7 @@ from textual.widgets import (
 
 from corral import __version__, config, labels, ops, plugin, projects, tools
 from corral.config import CONTROL_CENTER, Config, ConfigError
+from corral.crew import CrewError
 from corral.herdr import Herdr, HerdrError, Workspace
 from corral.projects import AgentTab, Project, Tree
 from corral.tui.dialogs import (
@@ -494,7 +495,21 @@ class CorralApp(App):
         self.refresh_timer = self.set_interval(saved.refresh_seconds, self.action_refresh)
         self.render_table()
         self.action_rescan()
+        self.sync_herdr()
         self.notify(f"Saved to {config.tilde(self.config_path)}", markup=False)
+
+    @work(group="herdr")
+    async def sync_herdr(self) -> None:
+        """Show the saved settings in herdr's sidebar too, if corral is
+        connected to it (DEC-42)."""
+        try:
+            await asyncio.to_thread(ops.herdr_sync, self.herdr, self.config_path)
+        except (HerdrError, CrewError, ConfigError) as e:
+            if isinstance(e, HerdrError) and e.code == "herdr_missing":
+                return
+            self.notify(
+                str(e), title="Couldn't update herdr's sidebar", severity="warning", markup=False
+            )
 
     # data
 

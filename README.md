@@ -208,6 +208,15 @@ gives each agent a name and values for herdr to display:
 - `✓` marks one whose result is recorded.
 - `no orchestrator` is on the first agent of a crew whose orchestrator is gone.
 
+While there is a crew, the list shows crews first: each orchestrator, then its
+agents in the order it opened them, whatever project they are in. An
+orchestrator opened by another comes last among that one's agents, as `└ 💎`,
+with its own agents right after it. The other agents follow in the order herdr's
+`agent_panel_sort` gives. herdr allows one such order at a time, so this replaces
+another plugin's until the crew is gone. `group = false` under `[crew]` (settings
+screen: Agents) leaves the order alone; an agent then says whose it is, `for 💎
+chocs-cat/corral`, instead of `└`.
+
 The commands that change a crew report at once. The plugin runs `corral herdr
 sync` when an agent's state changes, a tab is renamed or closes, and after a
 herdr restart, which forgets the values. You can run it too: it reports only
@@ -404,6 +413,7 @@ install = false                     # don't offer or update corral's agent plugi
 
 [crew]
 finished = "keep"                   # leave a finished worker's tab open; default "close"
+group = false                       # keep herdr's own order in its agents list; default true
 ```
 
 ### The utility tab's layout

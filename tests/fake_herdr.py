@@ -53,6 +53,7 @@ class FakeHerdr:
         self.free: list[str] = []  # those a restart made free again
         self.linked: dict[str, bool] = {}  # herdr plugins, and whether each is enabled
         self.plugins_fail = False
+        self.view: dict = {}  # the agents list's active view: source, label, sort
 
     def _id(self, prefix: str) -> str:
         again = next((i for i in self.free if i.removeprefix(prefix).isdigit()), None)
@@ -125,6 +126,9 @@ class FakeHerdr:
             raise fail("", "unrecognized subcommand 'list'")
         return dict(self.linked)
 
+    def agent_view(self) -> tuple[str, str]:
+        return self.view.get("source", ""), self.view.get("label", "")
+
     def own_pane(self) -> Pane:
         if self.unavailable:
             raise fail("herdr_unavailable", "herdr is not running")
@@ -165,6 +169,7 @@ class FakeHerdr:
         in their sessions without their names. The ids of what had closed are
         free to be given out again, lowest first."""
         self.moved.clear()
+        self.view = {}
         gone = self.given - {*self.ws, *self.tabs, *self.panes}
         self.free = sorted(gone, key=lambda i: int(re.split(r"\D+", i)[-1]))
         for p in self.panes.values():
@@ -226,6 +231,35 @@ class FakeHerdr:
             p["name"] = name
         merged = {**p["tokens"], **values}
         p["tokens"] = {k: v for k, v in merged.items() if v is not None}
+
+    def set_agent_view(self, source: str, label: str, sort: list[dict]) -> None:
+        self.calls.append(("set_agent_view", source))
+        if not self.linked.get(source.removeprefix("plugin:")):
+            raise fail("plugin_not_found", "plugin not found")
+        self.view = {"source": source, "label": label, "sort": sort}
+
+    def clear_agent_view(self, source: str) -> None:
+        self.calls.append(("clear_agent_view", source))
+        if self.view.get("source") == source:
+            self.view = {}
+
+    def listed(self) -> list[str]:
+        """The panes with an agent, as the agents list orders them."""
+
+        def key(pane: str) -> list:
+            out = []
+            for s in self.view.get("sort", []):
+                f, p = s["field"], self.panes[pane]
+                if isinstance(f, dict):
+                    v = p["tokens"].get(f["token"])
+                    out.append((v is None, v or ""))
+                elif f == "attention":
+                    out.append((False, self.agents[pane]["status"] != "blocked"))
+                elif f == "workspace_order":
+                    out.append((False, list(self.ws).index(p["ws"])))
+            return out
+
+        return sorted((p for p in self.panes if p in self.agents), key=key)
 
     def pane_run(self, pane: str, command: str) -> None:
         p = self._need("pane", self.panes, pane)

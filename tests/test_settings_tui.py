@@ -20,7 +20,7 @@ from textual.widgets import (
     TabbedContent,
 )
 
-from corral import config, harnesses, ops, tools
+from corral import config, harnesses, ops, sidebar, tools
 from corral.config import PRESETS, Utility, reshape
 from corral.tui.app import AgentPicker, Confirm, CorralApp
 from corral.tui.settings import (
@@ -1016,6 +1016,24 @@ async def test_the_finished_workers_switch_saves_and_reloads(app, cfg_path):
         assert s.query_one("#crew-close", Switch).value is False
     assert saved(cfg_path)["crew"] == {"finished": "keep"}
     assert cfg_path.read_text().startswith("# mine\n")
+
+
+async def test_the_group_crews_switch_applies_when_saved(app, cfg_path, herdr, boss, monkeypatch):
+    herdr.linked[sidebar.PLUGIN_ID] = True
+    monkeypatch.delenv("HERDR_PANE_ID")
+    ops.herdr_sync(herdr, cfg_path)
+    assert herdr.view
+    async with app.run_test(size=(160, 60)) as pilot:
+        for grouped in (False, True):
+            s = await open_settings(pilot, app)
+            switch = s.query_one("#crew-group", Switch)
+            assert switch.value is not grouped
+            switch.value = grouped
+            await pilot.press("ctrl+s")
+            await settle(pilot, app)
+            assert app.cfg.crew_group is grouped
+            assert bool(herdr.view) is grouped
+            assert saved(cfg_path).get("crew", {}).get("group", True) is grouped
 
 
 async def test_an_unknown_user_in_the_root_is_refused_not_a_crash(app, cfg_path):

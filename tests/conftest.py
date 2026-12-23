@@ -161,14 +161,10 @@ def mac(monkeypatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _no_self_ws(monkeypatch):
-    monkeypatch.delenv("HERDR_WORKSPACE_ID", raising=False)
-    monkeypatch.delenv("HERDR_ENV", raising=False)
-    monkeypatch.delenv("HERDR_PANE_ID", raising=False)
-    # `corral herdr sync` runs this one: in a pane, the real herdr.
-    monkeypatch.delenv("HERDR_BIN_PATH", raising=False)
-    # Which herdr session the crew records are for.
-    monkeypatch.delenv("HERDR_SOCKET_PATH", raising=False)
-    monkeypatch.delenv("HERDR_SESSION", raising=False)
+    """In a pane these name the real herdr, its config and its session, and
+    HERDR_BIN_PATH is what `corral herdr sync` runs."""
+    for name in [n for n in os.environ if n.startswith("HERDR_")]:
+        monkeypatch.delenv(name)
 
 
 @pytest.fixture(autouse=True)

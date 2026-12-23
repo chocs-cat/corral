@@ -6,8 +6,12 @@ parsing path that FakeHerdr skips."""
 
 import json
 import os
+import shutil
+import socket
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -389,3 +393,66 @@ def test_what_a_pane_displays_is_read_and_reported(stub):
         [*start, "--clear-display-agent"],
         [*start, "--token", "a=1"],
     ]
+
+
+@pytest.fixture
+def server(stub, monkeypatch):
+    """server(*answers) listens where `herdr status` says and gives each request
+    the next answer; returns the list of requests."""
+    folder = Path(tempfile.mkdtemp(prefix="corral", dir="/tmp"))  # a socket path is short
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(str(folder / "s"))
+    listener.listen()
+    asked: list[dict] = []
+
+    def serve(*answers: str) -> list[dict]:
+        def run() -> None:
+            for answer in answers:
+                conn, _ = listener.accept()
+                with conn, conn.makefile("rw", encoding="utf-8") as f:
+                    asked.append(json.loads(f.readline()))
+                    f.write(answer)
+
+        stub({"stdout": json.dumps({"server": {"running": True, "socket": str(folder / "s")}})})
+        threading.Thread(target=run, daemon=True).start()
+        return asked
+
+    yield serve
+    listener.close()
+    shutil.rmtree(folder)
+
+
+def test_the_agent_view_goes_through_the_socket(server):
+    active = {"type": "agent_view", "active": True, "source": "plugin:x", "label": "crews"}
+    asked = server(
+        ok({"type": "agent_view", "active": False}),
+        ok(active),
+        ok(active),
+        err("plugin_not_found"),
+        "",
+    )
+    h = Herdr()
+    assert h.agent_view() == ("", "")
+    assert h.agent_view() == ("plugin:x", "crews")
+    sort = [{"field": {"token": "t"}, "order": "asc"}]
+    h.set_agent_view("plugin:x", "crews", sort)
+    with pytest.raises(HerdrError) as e:
+        h.clear_agent_view("plugin:x")
+    assert e.value.code == "plugin_not_found"
+    with pytest.raises(HerdrError):  # closed without an answer
+        h.agent_view()
+    assert [a["method"].removeprefix("agent.view.") for a in asked[:4]] == [
+        "clear",
+        "clear",
+        "set",
+        "clear",
+    ]
+    assert asked[2]["params"] == {"source": "plugin:x", "label": "crews", "sort": sort}
+
+
+def test_a_socket_nobody_answers_on_is_a_herdr_error(stub, tmp_path):
+    where = {"running": True, "socket": str(tmp_path / "none")}
+    stub({"stdout": json.dumps({"server": where})})
+    with pytest.raises(HerdrError) as e:
+        Herdr().agent_view()
+    assert e.value.code == "herdr_unavailable"

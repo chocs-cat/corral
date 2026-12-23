@@ -28,15 +28,17 @@ def sync(run):
 
 
 def shown(herdr, pane) -> dict:
-    """The name and values herdr has for a pane, corral's own note aside."""
+    """The name and values herdr has for a pane, but not corral's own notes."""
     p = herdr.panes[pane]
     values = {k.removeprefix("corral_"): v for k, v in p["tokens"].items()}
     assert values.pop("name", "") == p["name"]
+    values.pop("order", None)
     return {"agent": p["name"], **values}
 
 
-def reports(herdr) -> list[str]:
-    return [c[1] for c in herdr.calls if c[0] == "report_pane"]
+def reports(herdr) -> list[tuple]:
+    kinds = ("report_pane", "set_agent_view", "clear_agent_view")
+    return [c for c in herdr.calls if c[0] in kinds]
 
 
 # --- what each agent shows ---------------------------------------------------------
@@ -155,6 +157,112 @@ def test_it_follows_a_moved_pane_and_a_restart(herdr, cfg, root, boss, sync):
     assert (shown(herdr, moved), shown(herdr, boss)) == (want, {"agent": "💎"})
 
 
+# --- the list's order ------------------------------------------------------------
+
+
+@pytest.fixture
+def two_crews(herdr, cfg, root, boss, monkeypatch):
+    """Two orchestrators, the first with one of its own among its workers, and
+    two agents in no crew. Returns the panes by name; the first orchestrator's
+    session is the current one."""
+    p = {"boss": boss, "lone": session(herdr, root)}
+    p["lead"] = hire(herdr, cfg, root)
+    sit_in(monkeypatch, herdr, p["lead"])
+    ops.name_orchestrator(herdr, cfg)
+    p["deep"] = hire(herdr, cfg, root, "shop/api")
+    p["boss2"] = session(herdr, root)
+    sit_in(monkeypatch, herdr, p["boss2"])
+    ops.name_orchestrator(herdr, cfg)
+    p["b"] = hire(herdr, cfg, root)
+    sit_in(monkeypatch, herdr, boss)
+    p["a"] = hire(herdr, cfg, root)  # opened last, but listed before the lead
+    p["asks"] = session(herdr, root)
+    herdr.turn(p["asks"], "working", "blocked")
+    return p
+
+
+CREWS = ["boss", "a", "lead", "deep", "boss2", "b"]
+
+
+@pytest.mark.usefixtures("connected")
+@pytest.mark.parametrize(
+    ("sort", "others"), [("spaces", ["lone", "asks"]), ("priority", ["asks", "lone"])]
+)
+def test_crews_come_first_then_the_users_order(herdr, two_crews, sync, home, sort, others):
+    file = home / ".config" / "herdr" / "config.toml"
+    file.parent.mkdir(parents=True)
+    file.write_text(f'[ui]\nagent_panel_sort = "{sort}"\n')
+    sync()
+    names = {pane: name for name, pane in two_crews.items()}
+    assert [names[p] for p in herdr.listed()] == CREWS + others
+    marks = [shown(herdr, two_crews[n])["agent"] for n in CREWS]
+    assert marks == ["💎", "└ Sonnet•med", "└ 💎", "└ Sonnet•med", "💎", "└ Sonnet•med"]
+    herdr.calls.clear()
+    sync()
+    assert not reports(herdr)
+
+
+@pytest.mark.usefixtures("connected")
+def test_a_crew_without_an_orchestrator_keeps_together(herdr, two_crews, sync):
+    herdr.close_pane(two_crews["boss"])
+    sync()
+    names = {pane: name for name, pane in two_crews.items()}
+    assert [names[p] for p in herdr.listed()][:3] == ["a", "lead", "deep"]
+    orphans = [n for n in CREWS[1:] if "orphan" in shown(herdr, two_crews[n])]
+    assert orphans == ["a"]  # the first as listed, not as opened
+
+
+@pytest.mark.usefixtures("connected")
+def test_grouping_off_and_on_again(herdr, two_crews, sync, tmp_path, monkeypatch):
+    file = tmp_path / "c.toml"
+    monkeypatch.setenv("CORRAL_CONFIG", str(file))
+    grouped = {n: shown(herdr, p) for n, p in two_crews.items() if n != "asks"}
+    file.write_text("[crew]\ngroup = false\n")
+    sync()
+    assert herdr.view == {}
+    assert not any("corral_order" in p["tokens"] for p in herdr.panes.values())
+    assert shown(herdr, two_crews["a"]) == {"agent": "Sonnet•med", "for": "for 💎 courses"}
+    assert shown(herdr, two_crews["lead"]) == {"agent": "💎", "for": "for 💎 courses"}
+    assert shown(herdr, two_crews["deep"]) == {"agent": "Sonnet•med", "for": "for 💎 shop"}
+    herdr.close_pane(two_crews["boss2"])
+    sync()
+    assert shown(herdr, two_crews["b"])["for"] == "no orchestrator"
+    file.write_text("")
+    sync()
+    del grouped["boss2"]
+    grouped["b"]["orphan"] = "no orchestrator"
+    assert {n: shown(herdr, two_crews[n]) for n in grouped} == grouped
+    assert herdr.view["source"] == f"plugin:{sidebar.PLUGIN_ID}"
+
+
+@pytest.mark.usefixtures("connected")
+def test_another_plugins_view_is_replaced_only_by_a_crew(herdr, cfg, root, run, sync, monkeypatch):
+    theirs = {"source": "plugin:theirs", "label": "x", "sort": []}
+    herdr.view = theirs
+    pane = session(herdr, root)
+    sync()
+    assert herdr.view == theirs
+    sit_in(monkeypatch, herdr, pane)
+    run("name-orchestrator")
+    assert herdr.view["source"] == f"plugin:{sidebar.PLUGIN_ID}"
+    run("crew", "end")
+    assert herdr.view == {}
+
+
+def test_herdrs_sort_is_read_from_its_own_config(home, monkeypatch, tmp_path):
+    assert sidebar.user_sort() == "spaces"  # no file
+    mine = tmp_path / "mine.toml"
+    monkeypatch.setenv("HERDR_CONFIG_PATH", str(mine))
+    for text, sort in [
+        ('ui.agent_panel_sort = "priority"', "priority"),
+        ('[ui]\nagent_panel_sort = "workspaces"', "spaces"),
+        ("ui = 1", "spaces"),
+        ("[ui", "spaces"),
+    ]:
+        mine.write_text(text)
+        assert sidebar.user_sort() == sort
+
+
 # --- sync ------------------------------------------------------------------------
 
 
@@ -166,7 +274,7 @@ def test_a_second_sync_reports_nothing(herdr, cfg, root, boss, run, sync, capsys
     capsys.readouterr()
     assert run("herdr", "sync", "--json") == 0
     out = json.loads(capsys.readouterr().out)
-    assert out == {"action": "synced", "changed": [], "error": ""}
+    assert out == {"action": "synced", "changed": [], "view": "", "error": ""}
     assert not reports(herdr)
 
 
@@ -265,7 +373,9 @@ def test_syncs_at_once_end_with_the_newest_records(herdr, cfg, root, boss, monke
     monkeypatch.setattr(crew, "time", Clock)
     done: list[str] = []
     syncs = [
-        threading.Thread(target=lambda: done.append(ops.herdr_sync(herdr, cfg).action))
+        threading.Thread(
+            target=lambda: done.append(ops.herdr_sync(herdr, config.config_path()).action)
+        )
         for _ in range(2)
     ]
     syncs[0].start()
@@ -275,7 +385,7 @@ def test_syncs_at_once_end_with_the_newest_records(herdr, cfg, root, boss, monke
     assert not queued.is_set()
     syncs[1].start()
     assert queued.wait(10)
-    assert ops.herdr_sync(herdr, cfg).action == "waiting"
+    assert ops.herdr_sync(herdr, config.config_path()).action == "waiting"
     go_on.set()
     for t in syncs:
         t.join(10)

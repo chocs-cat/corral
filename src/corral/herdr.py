@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import time
 from collections.abc import Mapping
@@ -24,6 +25,9 @@ AGENT_KINDS = (
     "agy", "cline", "omp", "mastracode", "kimi", "kiro", "droid", "grok", "hermes",
     "kilo", "qodercli", "maki",
 )  # fmt: skip
+
+
+SOCKET_TIMEOUT_S = 5.0
 
 
 class HerdrError(Exception):
@@ -249,6 +253,22 @@ class Herdr:
             raise HerdrError("herdr_missing", f"{self.binary} is not on PATH") from e
         return parse_response(proc.returncode, proc.stdout, proc.stderr)
 
+    def request(self, method: str, params: dict) -> dict:
+        """Call the socket API, for the methods no command wraps."""
+        line = json.dumps({"id": "corral", "method": method, "params": params}) + "\n"
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(SOCKET_TIMEOUT_S)
+                s.connect(self.socket())
+                s.sendall(line.encode())
+                with s.makefile(encoding="utf-8") as f:
+                    answer = f.readline()
+        except (OSError, UnicodeDecodeError) as e:
+            raise HerdrError("herdr_unavailable", f"{method}: {e}") from e
+        if not _json_doc(answer):
+            raise HerdrError("herdr_unavailable", f"{method}: no answer")
+        return parse_response(0, answer, "")
+
     # reads
 
     def workspaces(self) -> list[Workspace]:
@@ -291,6 +311,13 @@ class Herdr:
         found = self.call("plugin", "list", "--json").get("plugins") or []
         return {p["plugin_id"]: p.get("enabled") is True for p in found if "plugin_id" in p}
 
+    def agent_view(self) -> tuple[str, str]:
+        """Who set the agents list's active view, and its label; empty for
+        none. herdr has no way to ask, but answers with the active one when
+        told to clear a view of someone who set none."""
+        r = self.request("agent.view.clear", {"source": "corral:look"})
+        return (r.get("source") or "", r.get("label") or "") if r.get("active") else ("", "")
+
     def own_pane(self) -> Pane:
         """The pane this process runs in. herdr resolves the caller itself, so
         it is right after the pane moved and $HERDR_PANE_ID is out of date.
@@ -315,6 +342,16 @@ class Herdr:
         for key, value in values.items():
             argv += ["--clear-token", key] if value is None else ["--token", f"{key}={value}"]
         self.call(*argv)
+
+    def set_agent_view(self, source: str, label: str, sort: list[dict]) -> None:
+        """Order the agents list, in place of any other view. herdr shows
+        `label` above it, and refuses a "plugin:<id>" source whose plugin
+        isn't enabled."""
+        self.request("agent.view.set", {"source": source, "label": label, "sort": sort})
+
+    def clear_agent_view(self, source: str) -> None:
+        """Go back to herdr's own order, if the active view is `source`'s."""
+        self.request("agent.view.clear", {"source": source})
 
     def create_workspace(self, cwd: str, label: str) -> tuple[str, str, str]:
         r = self.call("workspace", "create", "--cwd", cwd, "--label", label, "--no-focus")

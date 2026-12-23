@@ -775,6 +775,7 @@ class SyncResult:
 
     action: str  # synced | waiting (another sync is about to do it) | not-connected | failed
     changed: list[str] = field(default_factory=list)  # the panes reported
+    view: str = ""  # the agents list's order: set | cleared | "" (as it was)
     error: str = ""
 
 
@@ -790,16 +791,19 @@ def herdr_connected(h: Herdr) -> bool:
         return False
 
 
-def herdr_sync(h: Herdr, cfg: Config) -> SyncResult:
+def herdr_sync(h: Herdr, config_file: Path) -> SyncResult:
     """Bring what herdr shows to what the crew records and herdr's own state
     say, reporting only what differs. The one way corral reports anything to
     herdr's sidebar: nothing goes there unless corral is connected. Raises
-    CrewError or HerdrError, with nothing cleared, when either can't be read."""
+    CrewError, HerdrError or ConfigError, with nothing cleared, when the
+    records, herdr or the settings can't be read. The settings are read here,
+    like the records: a caller's may be older than what is on disk."""
     if not herdr_connected(h):
         return SyncResult("not-connected")
     with crew.showing(h.socket()) as mine:
         if not mine:
             return SyncResult("waiting")
+        cfg = config.load_sidebar(config_file)
         with _changing_crews(h) as (found, snap):
             pass  # reports are slow, so they wait until the records are unlocked
         want = sidebar.agents(found, snap, cfg)
@@ -815,14 +819,31 @@ def herdr_sync(h: Herdr, cfg: Config) -> SyncResult:
                     raise
             else:
                 res.changed.append(pane.id)
+        res.view = _order_agents(h, cfg.crew_group and bool(sidebar.order(found)))
         return res
+
+
+def _order_agents(h: Herdr, grouped: bool) -> str:
+    """Set corral's view of the agents list, or clear it, unless it is so
+    already. Another plugin's is replaced only by a crew, and never cleared."""
+    source, label = h.agent_view()
+    mine = source == sidebar.VIEW_SOURCE
+    if not grouped:
+        if mine:
+            h.clear_agent_view(sidebar.VIEW_SOURCE)
+        return "cleared" if mine else ""
+    want, sort = sidebar.view(sidebar.user_sort())
+    if mine and label == want:
+        return ""
+    h.set_agent_view(sidebar.VIEW_SOURCE, want, sort)
+    return "set"
 
 
 def _show_crews(h: Herdr, cfg: Config, report: Report) -> None:
     """Sync after a command changed a crew, which no herdr event tells the
     plugin. Whatever goes wrong here, the command itself worked."""
     try:
-        herdr_sync(h, cfg)
+        herdr_sync(h, cfg.path or config.config_path())
     except Exception as e:
         report(f"  couldn't update herdr's sidebar — {e}", error=True)
 
