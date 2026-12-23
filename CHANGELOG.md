@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.18.0](https://github.com/chocs-cat/corral/compare/v0.17.2...v0.18.0) (2026-12-23)
+
+
+### Features
+
+* connect and disconnect herdr with corral herdr install and remove ([#215](https://github.com/chocs-cat/corral/issues/215)) ([0da09a2](https://github.com/chocs-cat/corral/commit/0da09a2a43979f80603bccd4ee6fd2e955ea0ef5)), refs [#201](https://github.com/chocs-cat/corral/issues/201)
+* offer to connect herdr, from the TUI, the terminal and settings ([#217](https://github.com/chocs-cat/corral/issues/217)) ([64be07c](https://github.com/chocs-cat/corral/commit/64be07c65a1263db7e921f540e24457b48a158bc)), refs [#201](https://github.com/chocs-cat/corral/issues/201)
+* record an orchestrator's crew, and show and finish it with corral crew ([#206](https://github.com/chocs-cat/corral/issues/206)) ([0b19a47](https://github.com/chocs-cat/corral/commit/0b19a479f97b60150f0f8f6a806662b3bdba60c8))
+* show an orchestrator's crew in herdr's agents list ([#211](https://github.com/chocs-cat/corral/issues/211)) ([d639caa](https://github.com/chocs-cat/corral/commit/d639caa07245a8fd62ff03c140b05c32892af88a)), refs [#210](https://github.com/chocs-cat/corral/issues/210) [#201](https://github.com/chocs-cat/corral/issues/201)
+* show crews in herdr's spaces list, tab bar and toasts ([#213](https://github.com/chocs-cat/corral/issues/213)) ([5b177e9](https://github.com/chocs-cat/corral/commit/5b177e95d2c1bcb6b07fd99ad5dfabca656fdd44)), refs [#201](https://github.com/chocs-cat/corral/issues/201)
+* the orchestrator skill keeps its crew's record and closes finished agents ([#209](https://github.com/chocs-cat/corral/issues/209)) ([e129264](https://github.com/chocs-cat/corral/commit/e129264e1c75cca3f63ba1b4ba6091af9510efb1)), refs [#201](https://github.com/chocs-cat/corral/issues/201)
+
+
+### Bug Fixes
+
+* **cli:** say what to do with a [ui] table that has no tab_bar_right ([#221](https://github.com/chocs-cat/corral/issues/221)) ([d08ca91](https://github.com/chocs-cat/corral/commit/d08ca919c61f7bd1aa2569cfdba866fc95e38925))
+* show the goal of a run still going, and check crews in herdr from end to end ([#219](https://github.com/chocs-cat/corral/issues/219)) ([361f643](https://github.com/chocs-cat/corral/commit/361f643c8075d683c06417b8ddb77e5c4c70d6ff))
+
 ## [0.17.2](https://github.com/chocs-cat/corral/compare/v0.17.1...v0.17.2) (2026-12-22)
 
 
