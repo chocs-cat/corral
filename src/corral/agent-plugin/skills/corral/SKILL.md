@@ -1,6 +1,6 @@
 ---
 name: corral
-description: Drive herdr project workspaces with the `corral` CLI — build a workspace for a project (a utility tab plus model/effort agent tabs), open more agent tabs ("give me an Opus high tab", "another Sonnet in courses"), stop agents, close whole workspaces, open a project's folder in Finder or the Linux file manager, and list which projects have workspaces and what their agents are doing. Use this whenever the user wants to open, set up, launch or get started on a project in herdr, says "open X in herdr" or "set me up for Y", asks for a new agent tab or pane with a given model/effort, wants to stop an agent or close a workspace, asks what is running where, or wants a herdr agent prompted at a later time. Also covers upgrading Claude Code and Codex through corral, corral's config (~/.config/corral/config.toml) and the herdr workspace-trust prompt.
+description: Drive herdr project workspaces with the `corral` CLI — build a workspace for a project (a utility tab plus model/effort agent tabs), open more agent tabs ("give me an Opus high tab", "another Sonnet in courses"), stop agents, close whole workspaces, open a project's folder in Finder or the Linux file manager, and list which projects have workspaces and what their agents are doing. Use this whenever the user wants to open, set up, launch or get started on a project in herdr, says "open X in herdr" or "set me up for Y", asks for a new agent tab or pane with a given model/effort, wants to stop an agent or close a workspace, asks what is running where, or wants a herdr agent prompted at a later time. Also covers upgrading corral itself, or Claude Code and Codex through corral, corral's config (~/.config/corral/config.toml) and the herdr workspace-trust prompt.
 ---
 
 # corral
@@ -459,6 +459,26 @@ in `corral harnesses --json`; `latest` is null when it couldn't check). Run it
 with `--dry-run` first to show the commands and versions, and ask before
 upgrading: it changes software on the user's machine. Agents already running keep their
 version until restarted.
+
+`corral upgrade` upgrades corral itself to its newest release, with the tool
+that installed it: Homebrew, uv, pipx or pip. As with the harnesses, run it with
+`--dry-run` first to show the commands and versions, and ask before upgrading.
+`--json` gives one object, `{action, commands, before, after, latest, via, error}`:
+
+- `action`: `upgraded`, `current` (nothing newer is out; nothing was run),
+  `planned` (`--dry-run`), `failed` or `unsupported`. The last two exit 1, and
+  `error` says why.
+- `commands`: what it ran, or would run, in order, each an argv list; `[]` for
+  `current` and `unsupported`. When it couldn't look for a newer version it ran
+  nothing, `latest` is null, and these are the commands to run by hand.
+- `before` and `after`: the version before, and the one installed now (null
+  when `planned`, or when the installed corral doesn't say).
+- `latest`: the newest version this install can get, null when unknown.
+- `via`: `homebrew`, `uv`, `pipx` or `pip`; null when `unsupported`, as for a
+  checkout.
+
+An install the user pinned to a version stays as it is and is `failed`: leave
+the pin alone unless they ask.
 
 `corral plugin --json` reports corral's agent plugin (these skills) per
 harness: `{version, folder, harnesses: [{name, title, installed, plugin_installed,

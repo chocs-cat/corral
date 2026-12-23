@@ -42,7 +42,11 @@ def test_uv_tool(tmp_path):
     install = at.detect()
     assert (install.via, install.commands) == ("uv", (("uv", "tool", "upgrade", "corral-herdr"),))
     assert install.ask[0] == str(at.prefix / "bin/corral")
-    assert install.env == {"UV_TOOL_DIR": str(at.prefix.parent)}
+    # As uv has it now, or it would upgrade another one, or move the command.
+    where = {"UV_TOOL_DIR": str(at.prefix.parent), "UV_TOOL_BIN_DIR": str(tmp_path / "bin")}
+    assert install.env == where
+    (at.prefix / "uv-receipt.toml").write_text("[tool]\n")
+    assert at.detect().env == {"UV_TOOL_DIR": str(at.prefix.parent)}
     other = layouts.uv_tool(tmp_path, "textual-dev").detect()
     assert other.via is None
     assert "textual-dev" in other.reason

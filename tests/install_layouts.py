@@ -13,10 +13,11 @@ from corral import selfupgrade
 @dataclass
 class Layout:
     prefix: Path  # the environment
+    lib: str = "python3.13"
 
     @property
     def package(self) -> Path:
-        return self.prefix / "lib" / "python3.13" / "site-packages" / "corral"
+        return self.prefix / "lib" / self.lib / "site-packages" / "corral"
 
     @property
     def python(self) -> Path:
@@ -26,8 +27,10 @@ class Layout:
         return selfupgrade.detect_in(self.prefix, self.package, self.python)
 
 
-def environment(prefix: Path, installer: str | None, direct_url: object = None) -> Layout:
-    at = Layout(prefix)
+def environment(
+    prefix: Path, installer: str | None, direct_url: object = None, lib: str = "python3.13"
+) -> Layout:
+    at = Layout(prefix, lib)
     at.package.mkdir(parents=True)
     (at.package / "__init__.py").write_text("")
     info = at.package.parent / "corral_herdr-0.17.0.dist-info"
@@ -41,10 +44,10 @@ def environment(prefix: Path, installer: str | None, direct_url: object = None) 
     return at
 
 
-def homebrew(top: Path) -> Layout:
+def homebrew(top: Path, lib: str = "python3.13") -> Layout:
     # Homebrew runs pip on the unpacked sdist, so pip notes a local path.
     built = {"url": "file:///private/tmp/corral-herdr-1/corral_herdr-0.17.0", "dir_info": {}}
-    return environment(top / "Cellar/corral-herdr/0.17.0/libexec", "brew", built)
+    return environment(top / "Cellar/corral-herdr/0.17.0/libexec", "brew", built, lib)
 
 
 def uv_tool(top: Path, tool: str = "corral-herdr", direct_url: object = None) -> Layout:
@@ -52,6 +55,7 @@ def uv_tool(top: Path, tool: str = "corral-herdr", direct_url: object = None) ->
     others = "" if tool == "corral-herdr" else f'{{ name = "{tool}" }}, '
     (at.prefix / "uv-receipt.toml").write_text(
         f'[tool]\nrequirements = [{others}{{ name = "corral-herdr" }}]\n'
+        f'entrypoints = [{{ name = "corral", install-path = "{top}/bin/corral" }}]\n'
     )
     return at
 

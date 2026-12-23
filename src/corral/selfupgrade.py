@@ -18,8 +18,10 @@ import http.client
 import json
 import os
 import re
+import shlex
 import shutil
 import site
+import subprocess
 import sys
 import tomllib
 import urllib.error
@@ -28,6 +30,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
+from typing import IO
 
 import corral
 from corral import __version__, config
@@ -84,14 +87,7 @@ def detect_in(prefix: Path, package: Path, python: Path) -> Install:
     # The tools' own files before INSTALLER, which says uv for a pipx that uses uv.
     script = (str(prefix / "bin" / "corral"), "--version")
     if (prefix / "uv-receipt.toml").is_file():
-        if _uv_tool(prefix) != PACKAGE:
-            return _cannot(f"it was added to another uv tool, {prefix.name}: upgrade that one")
-        return Install(
-            "uv",
-            commands=(("uv", "tool", "upgrade", PACKAGE),),
-            ask=script,
-            env={"UV_TOOL_DIR": str(prefix.parent)},  # this one, wherever uv looks now
-        )
+        return _uv_tool(prefix, script)
     if (prefix / "pipx_metadata.json").is_file():
         return _pipx(prefix, script)
     installer = (dist.read_text("INSTALLER") or "").strip()
@@ -159,15 +155,19 @@ def _direct(dist: metadata.Distribution) -> str:
     return f"it was installed from {url}, not from PyPI: install it from there again"
 
 
-def _uv_tool(prefix: Path) -> str:
-    """The uv tool an environment is for: its folder's name, if the receipt
-    has corral in it at all."""
+def _uv_tool(prefix: Path, script: tuple[str, ...]) -> Install:
+    if prefix.name != PACKAGE:
+        return _cannot(f"it was added to another uv tool, {prefix.name}: upgrade that one")
+    # This tool, wherever uv would look now; and its command stays where it is,
+    # which uv would otherwise move to today's directory for commands.
+    env = {"UV_TOOL_DIR": str(prefix.parent)}
     try:
         receipt = tomllib.loads((prefix / "uv-receipt.toml").read_text(encoding="utf-8"))
-        names = [r["name"] for r in receipt["tool"]["requirements"]]
+        commands = {e["name"]: e["install-path"] for e in receipt["tool"]["entrypoints"]}
+        env["UV_TOOL_BIN_DIR"] = str(Path(commands["corral"]).parent)
     except (OSError, ValueError, LookupError, TypeError):
-        return prefix.name  # another uv's receipt: the folder's name still holds
-    return prefix.name if PACKAGE in names else ""
+        pass  # another uv's receipt: uv decides
+    return Install("uv", commands=(("uv", "tool", "upgrade", PACKAGE),), ask=script, env=env)
 
 
 def _pipx(prefix: Path, script: tuple[str, ...]) -> Install:
@@ -309,3 +309,127 @@ def _clause_ok(clause: str, python: tuple[int, ...]) -> bool:
         "<": have < want,
         ">": have > want,
     }[op]
+
+
+# --- upgrading --------------------------------------------------------------------
+
+
+@dataclass
+class UpgradeResult:
+    """`corral upgrade --json` prints these fields as they are."""
+
+    action: str  # upgraded | current | planned | failed | unsupported
+    commands: list[list[str]] = field(default_factory=list)  # run, or to run
+    before: str | None = None  # the version that was running
+    after: str | None = None  # the one installed now
+    latest: str | None = None  # the newest one this install can get, when known
+    via: str | None = None  # homebrew | uv | pipx | pip
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.action in ("upgraded", "current", "planned")
+
+
+def by_hand(commands: list[list[str]]) -> str:
+    return " && ".join(shlex.join(argv) for argv in commands)
+
+
+def plan(install: Install) -> UpgradeResult:
+    """What upgrading `install` would do; runs nothing. "planned" when there is
+    a newer version to get."""
+    before = __version__
+    if install.via is None:
+        why = f"corral can't upgrade this install: {install.reason}"
+        return UpgradeResult("unsupported", before=before, after=before, error=why)
+    commands = [list(argv) for argv in install.commands]
+    result = UpgradeResult("failed", commands, before, before, via=install.via)
+    try:
+        result.latest = latest(install)
+    except LookupFailed as e:
+        result.error = (
+            f"couldn't find out corral's newest version: {e}. "
+            f"To upgrade anyway: {by_hand(commands)}"
+        )
+        return result
+    if not is_newer(result.latest, before):
+        result.action, result.commands = "current", []
+        return result
+    if not shutil.which(commands[0][0]):
+        result.error = f"{commands[0][0]} isn't on PATH, and corral was installed with it"
+        return result
+    result.action, result.after = "planned", None
+    return result
+
+
+def run(
+    install: Install,
+    planned: UpgradeResult,
+    *,
+    stdout: IO[str] | None = None,
+    capture: bool = False,
+) -> UpgradeResult:
+    """Do what `plan` planned for `install`. The commands run in the foreground
+    with the terminal's stdin, so sudo and confirmation prompts work; `stdout`
+    redirects their output (the CLI sends it to stderr in --json mode), and
+    `capture` collects it instead, for a caller with no terminal to hand over.
+
+    It is "upgraded" only when the installed corral then says a newer version:
+    an installer can succeed having done nothing, as uv does for a pinned
+    install (DEC-43)."""
+    result = UpgradeResult("failed", planned.commands, planned.before, None, planned.latest)
+    result.via = install.via
+    env = {**os.environ, **install.env}
+    for argv in planned.commands:
+        try:
+            proc = subprocess.run(
+                argv,
+                stdout=subprocess.PIPE if capture else stdout,
+                stderr=subprocess.STDOUT if capture else None,
+                text=True,
+                errors="replace",
+                env=env,
+                check=False,
+            )
+        except OSError as e:
+            result.error = f"couldn't run {shlex.join(argv)}: {e.strerror or e}"
+        else:
+            if proc.returncode != 0:
+                tail = (proc.stdout or "").strip().splitlines()[-3:] if capture else []
+                why = f"{shlex.join(argv)} exited with status {proc.returncode}"
+                result.error = "\n".join([why, *tail])
+        if result.error:
+            break
+    result.after = _installed_version(install.ask)
+    if result.error:
+        return result
+    before = result.before or ""
+    finished = f"{shlex.join(planned.commands[-1])} finished, but"
+    if result.after is None:
+        result.error = f"{finished} the installed corral doesn't say its version"
+    elif not is_newer(result.after, before):
+        result.error = (
+            f"{finished} corral is still {result.after}, not {result.latest}: "
+            "the install may be pinned to a version"
+        )
+    else:
+        result.action = "upgraded"
+    return result
+
+
+def _installed_version(ask: tuple[str, ...]) -> str | None:
+    """The version of the corral that is installed now, or None when it can't say."""
+    try:
+        out = subprocess.run(
+            ask,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=VERSION_TIMEOUT_S,
+            check=True,
+            stdin=subprocess.DEVNULL,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"\d+\.\d+\S*", out)
+    return m.group(0) if m else None
