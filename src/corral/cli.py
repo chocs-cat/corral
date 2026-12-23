@@ -31,6 +31,7 @@ unavailable.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shlex
@@ -46,6 +47,7 @@ from corral import (
     config,
     harnesses,
     labels,
+    notice,
     ops,
     plugin,
     projects,
@@ -71,6 +73,7 @@ class Ctx:
             root=getattr(args, "root", None),
         )
         self.herdr = Herdr()
+        self.argv: list[str] = []  # as typed, for the TUI's restart
 
     def report(self, line: str, error: bool = False) -> None:
         # In --json mode stdout is reserved for the result.
@@ -635,6 +638,7 @@ def cmd_plugin_install(ctx: Ctx) -> int:
 def cmd_upgrade(ctx: Ctx) -> int:
     install = selfupgrade.detect()
     res = selfupgrade.plan(install)
+    notice.keep(install, res.latest)
     if res.action == "planned" and not ctx.args.dry_run:
         ctx.report(f"upgrade corral: {selfupgrade.by_hand(install)}")
         res = selfupgrade.run(install, res, stdout=sys.stderr if ctx.json else None)
@@ -685,6 +689,7 @@ def cmd_config(ctx: Ctx) -> int:
             "favorites": list(cfg.favorites),
             "plugin": {"install": cfg.plugin_install},
             "herdr": {"offer": cfg.herdr_offer},
+            "upgrade": {"check": cfg.upgrade_check},
             "crew": config.crew_data(cfg),
         }
         print(json.dumps(shown, indent=2, ensure_ascii=False))
@@ -701,8 +706,28 @@ def cmd_tui(ctx: Ctx) -> int:
             raise ConfigError(f"root is not a directory: {ctx.cfg.root}")
     # A bad root from the config file opens the TUI's settings instead.
     path = config.config_file(ctx.args.config)
-    run(ctx.cfg, path, override, look=_may_offer(ctx))
-    return EXIT_OK
+    upgraded = run(ctx.cfg, path, override, look=_may_offer(ctx))
+    return EXIT_OK if upgraded is None else _restart(ctx, upgraded)
+
+
+def _restart(ctx: Ctx, upgraded: selfupgrade.Install) -> int:
+    """Become the corral that has just replaced this one, with the same options,
+    environment and folder (DEC-43). This one's files may be gone, so nothing
+    here may import anything."""
+    command = selfupgrade.restart_command(upgraded, sys.argv[0])
+    sys.stdout.flush()
+    sys.stderr.flush()
+    selfupgrade.forget_typing()
+    try:
+        os.execv(command[0], [*command, *ctx.argv])
+    except OSError as e:
+        again = shlex.join(["corral", *ctx.argv])
+        print(
+            f"corral was upgraded, but couldn't restart ({command[0]}: {e.strerror}): "
+            f"run `{again}` to start it",
+            file=sys.stderr,
+        )
+    return EXIT_FAILED
 
 
 def _is_terminal(stream: TextIO | None) -> bool:
@@ -887,6 +912,31 @@ def _herdr_ask(ctx: Ctx, path: Path, update: bool, say: Callable[[object], None]
             say(f"couldn't save the setting: {e}")
         else:
             say(f"won't ask again ([herdr] offer = false in {config.tilde(path)})")
+
+
+def _release_note_wanted(ctx: Ctx) -> bool:
+    """Whether this run may say that a newer corral is out, and look for one
+    (DEC-43): interactive as DEC-33 defines it, and the setting on."""
+    return (
+        _may_offer(ctx)
+        # `corral upgrade` looks itself; `corral herdr` doesn't read the setting;
+        # the TUI has a notice of its own.
+        and ctx.args.command not in ("herdr", "upgrade")
+        and ctx.args.func is not cmd_tui
+        and ctx.cfg.upgrade_check
+    )
+
+
+def _release_note(ctx: Ctx) -> None:
+    """After a command: one line a day when an earlier look found a newer corral,
+    and the day's look, which the command doesn't wait for."""
+    install = selfupgrade.detect()
+    if (found := notice.news(install)) and notice.may_say(install):
+        print(
+            f"corral: {found} is out (this is {__version__}): `corral upgrade` installs it",
+            file=sys.stderr,
+        )
+    notice.look_if_due(install)
 
 
 def _tui_command(ctx: Ctx) -> str:
@@ -1385,7 +1435,9 @@ def build_parser() -> argparse.ArgumentParser:
         "Homebrew (which refreshes its taps first), uv, pipx or pip. It asks nothing, and does "
         "nothing when no newer version is out. It exits 1 when the upgrade fails or leaves the "
         "old version in place, as for an install pinned to a version, and for an install it "
-        "can't upgrade, such as an editable one, saying why. It doesn't read the config.",
+        "can't upgrade, such as an editable one, saying why. It doesn't read the config. "
+        "Once a day, corral looks for a newer release by itself after a command at a terminal, "
+        "and says so in one line; `[upgrade] check = false` in the config turns that off.",
     )
     ug.add_argument("-n", "--dry-run", action="store_true", help="print the commands only")
     # A setting this corral can't read must not keep it from being upgraded.
@@ -1419,6 +1471,7 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_OK
     try:
         ctx = Ctx(args)
+        ctx.argv = sys.argv[1:] if argv is None else argv
         asked = False
         if _plugin_look_wanted(ctx):
             try:
@@ -1432,7 +1485,11 @@ def main(argv: list[str] | None = None) -> int:
                 _herdr_look(ctx)
             except Exception as e:
                 print(f"corral: couldn't look at its connection to herdr: {e}", file=sys.stderr)
-        return args.func(ctx)
+        code = args.func(ctx)
+        if _release_note_wanted(ctx):
+            with contextlib.suppress(Exception):  # the exit code stays the command's own
+                _release_note(ctx)
+        return code
     except ConfigError as e:
         print(f"corral: {e}", file=sys.stderr)
         return EXIT_USAGE

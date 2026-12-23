@@ -1073,6 +1073,16 @@ class SettingsScreen(Screen[Config | None]):
                     ),
                     classes="hint",
                 )
+                with Horizontal(classes="row"):
+                    yield SwitchLabel("New releases", classes="field")
+                    yield Switch(c.upgrade_check, id="upgrade-check")
+                yield Static(
+                    "once a day, look for a newer corral in the background, and say so here "
+                    "and after a command; off: only the upgrades screen (U) and "
+                    "`corral upgrade` look",
+                    classes="hint",
+                    markup=False,
+                )
         with Horizontal(id="bottom"):
             where = config.tilde(self.path)
             yield Static(
@@ -1955,6 +1965,7 @@ class SettingsScreen(Screen[Config | None]):
             hide_models=frozenset(self.hidden),
             plugin_install=self.query_one("#plugin-install", Switch).value,
             herdr_offer=self.query_one("#herdr-offer", Switch).value,
+            upgrade_check=self.query_one("#upgrade-check", Switch).value,
             crew_finished="close" if self.query_one("#crew-close", Switch).value else "keep",
             crew_group=self.query_one("#crew-group", Switch).value,
             crew_pr_toasts=self.query_one("#crew-pr-toasts", Switch).value,

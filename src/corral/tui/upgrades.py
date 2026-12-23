@@ -1,26 +1,41 @@
-"""The upgrades screen (`U` in the project list): Claude Code's and Codex's
-installed and latest versions, and upgrading them (corral.harnesses) with
-the commands the config file sets. The commands themselves are set in the
-settings screen's Harnesses tab."""
+"""The upgrades screen (`U` in the project list): the installed and latest
+versions of corral (corral.selfupgrade), Claude Code and Codex
+(corral.harnesses), and upgrading them. The harnesses' commands can be set in
+the settings screen's Harnesses tab.
+
+After its own upgrade corral restarts (DEC-43): the app exits with the install
+that was upgraded, and the CLI starts that. Its files may be gone by then, as
+Homebrew deletes them, so from the installer on nothing may be imported for the
+first time, and nothing else may be running: a thread could be in the middle of
+a change, or import something itself."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shlex
+import signal
+from collections.abc import Generator
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
-from textual.containers import Horizontal, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
-from textual.screen import Screen
+from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Footer, Label, Static
 
-from corral import config, harnesses
+from corral import __version__, config, harnesses, notice, selfupgrade
 from corral.config import Config
-from corral.tui.dialogs import Confirm
+from corral.tui.dialogs import Confirm, DialogBody, KeyHints
+
+if TYPE_CHECKING:
+    from corral.tui.app import CorralApp
+
+WAIT_POLL_S = 0.05
 
 
 def harness_status(st: harnesses.HarnessStatus, checking: bool = False) -> Text:
@@ -38,12 +53,100 @@ def harness_status(st: harnesses.HarnessStatus, checking: bool = False) -> Text:
     return Text.assemble((f"✓ {st.version or 'unknown version'}", "green"), " ", newest)
 
 
+def corral_status(mine: selfupgrade.UpgradeResult | None) -> Text:
+    """corral's version, and the latest one its install can get; None while
+    that is looked up."""
+    if mine is None:
+        newest = ("checking for a newer version…", "dim")
+    elif mine.action == "planned":
+        newest = (f"→ {mine.latest} available", "yellow")
+    elif mine.action == "current":
+        newest = ("the latest", "green")
+    elif mine.action == "unsupported":
+        newest = (mine.error, "yellow")
+    else:
+        newest = (mine.error, "red")
+    return Text.assemble((f"✓ {__version__}", "green"), " ", newest)
+
+
+@contextlib.contextmanager
+def ctrl_c_stops_the_installer() -> Generator[None]:
+    """Ctrl+C reaches the installer and corral alike. corral then goes on, to
+    say what came of it; a handler isn't inherited, as ignoring would be."""
+    before = signal.signal(signal.SIGINT, lambda *_: None)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
+class Standstill(ModalScreen[None]):
+    """On top while corral upgrades itself, so that no key starts anything: what
+    it waits for, then that it runs, then what the user should see first."""
+
+    BINDINGS = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("enter", "restart", "Restart"),
+    ]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waiting = True  # and can still be cancelled
+        self.cancelled = False
+        self.seen = asyncio.Event()
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Label("Upgrading corral", classes="title")
+            with DialogBody():
+                yield Static(id="standstill-text", markup=False)
+            yield KeyHints(("esc: cancel", "cancel"), classes="dim cancel")
+            yield KeyHints(("enter: restart corral", "restart"), classes="restart")
+
+    def on_mount(self) -> None:
+        self.query_one(".restart").display = False
+
+    def say(self, text: str) -> None:
+        self.query_one("#standstill-text", Static).update(text)
+
+    def wait_for(self, doing: list[str]) -> None:
+        self.say(
+            "It starts when corral is done with this:\n\n" + "\n".join(f"  {d}" for d in doing)
+        )
+
+    def start(self) -> None:
+        self.waiting = False
+        self.query_one(".cancel").display = False
+        self.say("The upgrade is running. corral restarts when it is done.")
+
+    async def show_first(self, text: str) -> None:
+        """Return when the user has seen `text`."""
+        self.say(text)
+        self.query_one(".restart").display = True
+        await self.seen.wait()
+
+    def action_cancel(self) -> None:
+        self.cancelled = self.waiting
+
+    def action_restart(self) -> None:
+        if self.query_one(".restart").display:
+            self.seen.set()
+
+
 def title_of(name: str) -> str:
     return next(h.title for h in harnesses.HARNESSES if h.name == name)
 
 
+def failures(results: list[harnesses.UpgradeResult], mine: selfupgrade.UpgradeResult | None) -> str:
+    """What failed, with its name, for the user to read; "" when nothing did."""
+    lines = [f"{title_of(r.name)} was not upgraded: {r.error}" for r in results if not r.ok]
+    if mine and not mine.ok:
+        lines.append(f"corral was not upgraded: {mine.error}")
+    return "\n".join(lines)
+
+
 class UpgradeScreen(Screen[None]):
-    """Check for and install new versions of Claude Code and Codex."""
+    """Check for and install new versions of corral, Claude Code and Codex."""
 
     BINDINGS = [
         Binding("escape", "close", "Back"),
@@ -56,6 +159,7 @@ class UpgradeScreen(Screen[None]):
     UpgradeScreen #upgrades-title { padding: 0 1; background: $panel; width: 1fr; }
     UpgradeScreen #upgrades-body { height: 1fr; padding: 1 2; }
     UpgradeScreen .note { color: $text-muted; height: auto; margin-bottom: 1; }
+    UpgradeScreen .note.harnesses { margin-top: 2; margin-bottom: 0; }
     UpgradeScreen .section { margin-top: 1; text-style: bold; }
     UpgradeScreen .row { height: auto; }
     UpgradeScreen .row > Label.field { width: 12; }
@@ -71,16 +175,42 @@ class UpgradeScreen(Screen[None]):
         self.cfg = cfg
         self.info: dict[str, harnesses.HarnessStatus] = {}
         self.checked = False  # whether info has the latest versions
+        self.install = selfupgrade.detect()
+        self.mine: selfupgrade.UpgradeResult | None = None  # corral's; None: not checked
+
+    @property
+    def corral(self) -> CorralApp:
+        return cast("CorralApp", self.app)
 
     def compose(self) -> ComposeResult:
         yield Static("[b]Upgrades[/b]", id="upgrades-title")
         with VerticalScroll(id="upgrades-body"):
             yield Static(
+                "corral is upgraded the way it was installed, then restarts here. Your "
+                "agents and workspaces go on: they are herdr's.",
+                classes="note",
+            )
+            yield Static("corral", classes="section")
+            with Horizontal(classes="row"):
+                yield Label("Version", classes="field")
+                yield Static(corral_status(None), id="u-corral-status")
+            if self.install.via:
+                with Horizontal(classes="row"):
+                    yield Label("From", classes="field")
+                    where = f"{self.install.via} · {config.tilde(Path(self.install.ask[0]))}"
+                    yield Static(Text(where, style="dim"), id="u-corral-from")
+                with Horizontal(classes="row"):
+                    yield Label("Command", classes="field")
+                    lines = [selfupgrade.by_hand(self.install, c) for c in self.install.commands]
+                    yield Static(Text("\n".join(lines), style="cyan"), id="u-corral-command")
+            with Horizontal(classes="upgrade-row"):
+                yield Button("Upgrade corral", id="u-corral-upgrade", classes="hidden")
+            yield Static(
                 "The agent CLIs corral starts in agent tabs. Each is upgraded the way it "
                 "was installed (Homebrew, npm, or its own update command) unless you set "
                 "another command in Settings (press , in the project list) → Harnesses. "
                 "Agents already running keep their version until restarted.",
-                classes="note",
+                classes="note harnesses",
             )
             for h in harnesses.HARNESSES:
                 yield Static(h.title, classes="section")
@@ -113,7 +243,28 @@ class UpgradeScreen(Screen[None]):
 
     def action_check(self) -> None:
         self.checked = False
+        self.mine = None
         self.check()
+        self.check_corral()
+
+    @work(exclusive=True, group="upgrades-check-corral")
+    async def check_corral(self) -> None:
+        self.query_one("#u-corral-status", Static).update(corral_status(None))
+        self.query_one("#u-corral-upgrade", Button).add_class("hidden")
+        await self.plan_corral()
+
+    async def plan_corral(self) -> selfupgrade.UpgradeResult:
+        """Look for the newest corral, whatever the setting, and show and keep
+        what that finds (DEC-43)."""
+        mine = await asyncio.to_thread(selfupgrade.plan, self.install)
+        self.mine = mine
+        notice.keep(self.install, mine.latest)
+        self.corral.show_release()
+        self.query_one("#u-corral-status", Static).update(corral_status(mine))
+        button = self.query_one("#u-corral-upgrade", Button)
+        button.set_class(mine.action != "planned", "hidden")
+        button.label = Content(f"Upgrade corral to {mine.latest}")
+        return mine
 
     @work(exclusive=True, group="upgrades-check")
     async def check(self) -> None:
@@ -158,70 +309,152 @@ class UpgradeScreen(Screen[None]):
     def upgrade_one(self, event: Button.Pressed) -> None:
         self.upgrade([event.button.name or ""])
 
+    @on(Button.Pressed, "#u-corral-upgrade")
+    def upgrade_corral(self) -> None:
+        self.upgrade([], corral=True)
+
     @on(Button.Pressed, "#upgrade-all")
     def action_upgrade_all(self) -> None:
-        if len(self.info) < len(harnesses.HARNESSES):  # the first check's first pass
+        # the first check's first pass, and corral's
+        if len(self.info) < len(harnesses.HARNESSES) or self.mine is None:
             self.notify("still checking what is installed -- try again in a moment")
             return
         names = [name for name, st in self.info.items() if st.installed]
-        if not names:
-            self.notify("nothing to upgrade: neither Claude Code nor Codex is installed")
+        if not names and not self.install.via:
+            self.notify(
+                "nothing to upgrade: neither Claude Code nor Codex is installed, "
+                "and corral can't upgrade itself here"
+            )
             return
-        self.upgrade(names)
+        self.upgrade(names, corral=self.install.via is not None)
 
     @work(exclusive=True, group="upgrades-run")
-    async def upgrade(self, names: list[str]) -> None:
-        """Upgrade the named harnesses; one already on the latest version is
-        left alone."""
+    async def upgrade(self, names: list[str], corral: bool = False) -> None:
+        """Upgrade the named harnesses, then corral if asked; what is already on
+        the latest version is left alone."""
         plans = [
             await asyncio.to_thread(harnesses.upgrade, n, self.cfg.harnesses.get(n), dry_run=True)
             for n in names
         ]
         planned = [p for p in plans if p.action == "planned"]
         self.report([p for p in plans if p.action != "planned"])
-        if not planned:
+        mine = await self.plan_corral() if corral else None
+        if mine and mine.action != "planned":
+            self.report_corral(mine)
+            mine = None
+        if not planned and not mine:
             return
         lines = []
         for p in planned:
             lines.append(f"{title_of(p.name)} {p.before or '?'} → {p.latest or 'the latest'}")
             lines.append(f"    {shlex.join(p.command or [])}")
-        titles = " and ".join(title_of(p.name) for p in planned)
+        titles = [title_of(p.name) for p in planned]
+        if mine:
+            titles.append("corral")
+            lines.append(f"corral {mine.before} → {mine.latest}")
+            lines += [f"    {selfupgrade.by_hand(self.install, c)}" for c in mine.commands]
+        after = "restart as the new version" if mine else "come back here"
         if not await self.app.push_screen_wait(
             Confirm(
-                f"Upgrade {titles}?",
-                "corral will run\n\n"
-                + "\n".join(lines)
-                + "\n\nin this terminal, then come back here.",
+                f"Upgrade {', '.join(titles[:-1])}{' and ' if titles[1:] else ''}{titles[-1]}?",
+                "corral will run\n\n" + "\n".join(lines) + f"\n\nin this terminal, then {after}.",
             )
         ):
             return
-        results = await self.run_upgrades([p.name for p in planned])
+        to_run = [p.name for p in planned]
+        if mine:
+            results = await self.upgrade_and_restart(to_run, mine)
+        else:
+            results, _ = await self.run_upgrades(to_run)
+        if results is None:  # cancelled, or restarting
+            return
         self.report(results)
         if any(r.action == "upgraded" for r in results):
             # A new version may offer other models.
             self.cfg.builtin_models = await asyncio.to_thread(config.builtin_models)
         self.action_check()
 
-    async def run_upgrades(self, names: list[str]) -> list[harnesses.UpgradeResult]:
-        """Hand the terminal to the upgrades (they may ask for a password or a
-        confirmation); where the app can't suspend, run them in the background."""
+    async def upgrade_and_restart(
+        self, names: list[str], mine: selfupgrade.UpgradeResult
+    ) -> list[harnesses.UpgradeResult] | None:
+        """Upgrade the harnesses, then corral, once the app is doing nothing else,
+        and exit to restart as the new corral. When that one wasn't upgraded, say
+        why and return the harnesses' results; None when there is nothing to say."""
+        app, still = self.corral, Standstill()
+        exiting = False
+        app.stand_still()
         try:
-            with self.app.suspend():
+            await app.push_screen(still)
+            while doing := app.unfinished():
+                still.wait_for(doing)
+                await asyncio.sleep(WAIT_POLL_S)
+                if still.cancelled:
+                    return None
+            still.start()
+            results, done = await self.run_upgrades(names, mine, still)
+            if done and done.action == "upgraded":
+                exiting = True
+                app.exit(self.install)
+                return None
+        finally:
+            if not exiting and app.is_running:
+                app.go_on()
+                still.dismiss()
+        if done:
+            self.report_corral(done)
+        return results
+
+    async def run_upgrades(
+        self,
+        names: list[str],
+        mine: selfupgrade.UpgradeResult | None = None,
+        still: Standstill | None = None,
+    ) -> tuple[list[harnesses.UpgradeResult], selfupgrade.UpgradeResult | None]:
+        """Hand the terminal to the upgrades (they may ask for a password or a
+        confirmation); where the app can't suspend, run them in the background.
+        corral's, planned as `mine`, comes last. What failed is shown before the
+        restart takes the screen away."""
+        done = None
+        try:
+            with self.app.suspend(), ctrl_c_stops_the_installer():
                 results = []
                 for name in names:
                     print(f"corral: upgrading {title_of(name)}\n", flush=True)
                     results.append(harnesses.upgrade(name, self.cfg.harnesses.get(name)))
-                if failed := [r for r in results if not r.ok]:
-                    errors = "\n".join(r.error for r in failed)
-                    input(f"\n{errors}\nPress Enter to go back to corral. ")
-                return results
+                if mine:
+                    print(f"corral: upgrading itself to {mine.latest}\n", flush=True)
+                    done = selfupgrade.run(self.install, mine)
+                if errors := failures(results, done):
+                    restarts = done is not None and done.ok
+                    what = "restart corral" if restarts else "go back to corral"
+                    selfupgrade.forget_typing()
+                    with contextlib.suppress(EOFError):
+                        input(f"\n{errors}\nPress Enter to {what}. ")
+                return results, done
         except SuspendNotSupported:
-            return [
+            results = [
                 await asyncio.to_thread(
                     harnesses.upgrade, name, self.cfg.harnesses.get(name), capture=True
                 )
                 for name in names
             ]
+            if mine:
+                done = await asyncio.to_thread(selfupgrade.run, self.install, mine, capture=True)
+            if still and done and done.ok and (errors := failures(results, done)):
+                await still.show_first(errors)
+            return results, done
+
+    def report_corral(self, r: selfupgrade.UpgradeResult) -> None:
+        if r.action == "current":
+            self.notify(f"corral {r.after} is already the latest", markup=False)
+        else:
+            self.notify(
+                r.error,
+                title="corral was not upgraded",
+                severity="error",
+                timeout=10,
+                markup=False,
+            )
 
     def report(self, results: list[harnesses.UpgradeResult]) -> None:
         for r in results:

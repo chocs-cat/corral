@@ -77,6 +77,22 @@ hasn't changed afterwards, as for an install pinned to a version: corral leaves
 the pin to you. It can't upgrade a checkout, an install from git, a file or a
 URL, or one made some other way, such as `uv pip install`, and says so.
 
+In the TUI, `U` opens the upgrades screen, with corral first. After its own
+upgrade the TUI restarts as the new version, in the same terminal and with the
+same options; your agents and workspaces aren't touched. If the TUI is still
+working on something, such as opening a project, the upgrade waits for that and
+says so. *Upgrade all* does corral last. When the upgrade fails, the TUI says
+why and stays open.
+
+corral also looks for a newer release by itself, once a day and in the
+background, where it can upgrade your install. When one is out, the TUI says so
+once and keeps `↑` and the new version in its header, and a command at a terminal
+ends with one line about it, at most once a day. corral never upgrades unasked. A
+`--json` run, or one with its input, output or errors redirected, neither looks
+nor says anything. To turn this off, set `check = false` under `[upgrade]` in
+the config file, or use the settings screen (Advanced); `corral upgrade` still
+works.
+
 ### The utility tab's tools
 
 The default utility tab runs two programs corral doesn't bundle:
@@ -114,10 +130,10 @@ corral harnesses             # installed and latest versions, how each was insta
 corral harnesses upgrade     # upgrade them (or name one: corral harnesses upgrade codex)
 ```
 
-A harness already on the latest version is left alone. In the TUI, `U` opens
-the upgrades screen: each harness's installed and latest version, how it was
-installed and the upgrade command, with an Upgrade button for each and one
-for all. The settings screen's Harnesses tab sets your own upgrade command
+A harness already on the latest version is left alone. The TUI's upgrades
+screen (`U`) lists both under corral itself, each with its installed and latest
+version, how it was installed, the upgrade command and an Upgrade button, and
+one button for all. The settings screen's Harnesses tab sets your own upgrade command
 for a harness (`[harnesses.<name>] command` in the config file). Agents
 already running keep their version until restarted.
 
@@ -464,7 +480,7 @@ answered. If you open another dialog or screen before the question for `x` or
 | `/` | filter the list by path: enter or `↓` goes to the list, esc clears the filter |
 | `g` `q` | refresh, quit |
 | `?` | list every key |
-| `U` | upgrades: Claude Code's and Codex's versions, and upgrading them |
+| `U` | upgrades: corral's, Claude Code's and Codex's versions, and upgrading them |
 | `,` | settings |
 
 ### Favorite commands
@@ -496,8 +512,8 @@ Press `,` in the TUI for the settings screen. Its tabs cover the project root
 (with a folder browser), the agent tabs a new workspace gets, the name of
 an orchestrator's tab, whether its finished agents' tabs close, your favorite commands, the utility tab's layout, commands and sizes, Control
 Center's tabs, the model matrix and effort levels, the commands that upgrade
-Claude Code and Codex, whether corral offers its agent plugin, and a few
-advanced options.
+Claude Code and Codex, whether corral offers its agent plugin and looks for its
+own new releases, and a few advanced options.
 Saving writes the config file and keeps its comments and layout. It changes
 only the settings you edited, so a change made to the file while the screen
 was open is kept; if both changed the same setting, the screen's value wins.
@@ -566,6 +582,9 @@ install = false                     # don't offer or update corral's agent plugi
 
 [herdr]
 offer = false                       # don't offer to connect herdr or update the connection
+
+[upgrade]
+check = false                       # don't look for new releases of corral
 
 [crew]
 finished = "keep"                   # leave a finished worker's tab open; default "close"

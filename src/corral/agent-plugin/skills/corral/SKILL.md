@@ -483,6 +483,14 @@ that installed it: Homebrew, uv, pipx or pip. As with the harnesses, run it with
 An install the user pinned to a version stays as it is and is `failed`: leave
 the pin alone unless they ask.
 
+By itself corral only looks for a newer release, once a day in the background,
+and says so in one line on stderr after a command at a terminal. A `--json` or
+non-terminal run never does either, so your commands don't. The config's
+`[upgrade] check = false` turns it off; `corral upgrade` works either way. The
+user can also upgrade corral from the TUI (`U`), which then restarts as the new
+version. A TUI already open when you run `corral upgrade` stays the old version
+until the user restarts it.
+
 `corral plugin --json` reports corral's agent plugin (these skills) per
 harness: `{version, folder, harnesses: [{name, title, installed, plugin_installed,
 plugin_version, enabled, source, local, current, error}]}`.
