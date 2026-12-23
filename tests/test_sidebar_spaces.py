@@ -117,6 +117,34 @@ def test_two_orchestrators_in_one_space_share_it(herdr, cfg, root, boss, home_ws
     assert shown(herdr, home_ws) == {"lead": "💎", "busy": "1 working"}
 
 
+@pytest.mark.parametrize("ended_last", [True, False])
+def test_a_run_that_is_over_doesnt_hide_one_still_going(
+    herdr, cfg, root, boss, home_ws, head, run, ended_last
+):
+    """Two orchestrators in one space; `ended_last`: the goal set last is the
+    ended run's."""
+
+    def goal() -> dict:
+        return {k: v for k, v in shown(herdr, home_ws).items() if k.startswith("goal")}
+
+    hire(herdr, cfg, root)
+    second = ops.tab(herdr, cfg, ["opus/high"], ws=home_ws)[0].pane
+    head(second)
+    hire(herdr, cfg, root)
+    for pane, text in [(boss, "Going"), (second, "Over")][:: 1 if ended_last else -1]:
+        head(pane)
+        run("crew", "goal", text)
+    head(second)
+    assert goal() == {"goal": "Over" if ended_last else "Going"}
+    run("crew", "end")
+    assert goal() == {"goal": "Going"}
+    head(boss)
+    run("crew", "goal", "")
+    assert goal() == {}
+    run("crew", "end")
+    assert goal() == {"goal_done": "✓ Over"}
+
+
 def test_a_closed_worker_counts_beside_the_one_with_its_id(herdr, cfg, root, home_ws, head, run):
     """A restarted herdr gives a closed pane's id out again."""
     done = hire(herdr, cfg, root)

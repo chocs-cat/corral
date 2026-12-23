@@ -197,63 +197,10 @@ orchestrator.
 ### Crews in herdr's sidebar
 
 With herdr 0.9.5 or later, corral can show its crews in herdr's agents list,
-spaces list and tab bar. Until you connect it, it changes nothing in herdr.
+spaces list and tab bar. Until you [connect it](#connecting-herdr), it changes
+nothing in herdr.
 
-It offers to when the TUI starts, or a command runs at a terminal: it shows the
-exact change and asks. Install, not now (asked again next time), or don't ask
-again, which saves `offer = false` under `[herdr]`. Nothing is written without a
-yes, and a `--json` or piped run never asks. In the TUI, the keys for install
-and don't ask again count only after a second without typing, as the question
-opens by itself. A command looks at most once a day and after an upgrade, and
-corral asks one thing at a time: if it has just offered its [agent
-plugin](#agent-skill), herdr's turn is the next start or command.
-
-You can also connect it yourself, in two ways:
-
-- **`corral herdr install`**, or Install in the settings screen (Agents), does it
-  all. It links corral's own small herdr
-  plugin, which keeps the values up to date, and adds the layout that shows them
-  to herdr's config. It shows the exact change and asks first (`--dry-run` only
-  shows it, `--yes` doesn't ask).
-- **By hand**, if you manage herdr's config yourself: `corral herdr install
-  --plugin-only` links the plugin and leaves the config alone, and `corral herdr
-  print` outputs the layout. Put it in herdr's `config.toml`, in place of any
-  `[ui.sidebar.agents]` and `[ui.sidebar.spaces]` there, and run `herdr server
-  reload-config`. If the file has a `[ui]` table already, add only the printed
-  entry to its `tab_bar_right`: herdr ignores a whole file that has two.
-
-`install` is careful with your config, which it finds as herdr does, by
-`$HERDR_CONFIG_PATH` or else the default path, through a symlink too:
-
-- It changes only text of its own. A list or tab bar you have set yourself stays as it is, and
-  so does a file with no place for a part, such as one with an inline `ui = {…}`.
-  It says so, and `corral herdr print` has that part.
-- `herdr config check` has to accept the result before it is written, so a
-  problem already in the file stops it too.
-- The file as it was is kept beside it, as `config.toml.bak-corral-<time>`. If
-  herdr doesn't take the new one, the old one is put back.
-- After an upgrade with a new layout, running it again replaces the parts an
-  earlier corral added. One you edited, or put there yourself, stays.
-- If the file, its permissions or corral's plugin change while it asks, it
-  changes nothing and says so. Two corrals never do this at the same time: the
-  second waits for the first.
-
-**After an upgrade** corral rewrites its own herdr plugin's file where it would
-otherwise offer, without asking; that touches nothing else. If the layout changed,
-it shows the change and asks. If you put the layout in place yourself, it says that
-`corral herdr print` has a new one. Only the corral that the plugin runs does any
-of this, not, say, a checkout you try once, and none of it happens with `offer =
-false`; `corral herdr install` does it at any time.
-
-**`corral herdr remove`**, or Remove in the settings screen, takes out what
-`install` added and clears what corral
-showed in herdr, with the same questions, checks and backup. corral keeps a
-record of the text it added and removes only that: a part you have edited since,
-or a layout you put there yourself, stays, and `remove` names it. The records of
-your crews stay too. It clears the lists of the herdr session it reaches; any
-other loses the values when it restarts.
-
-A crew then looks like this in the agents list:
+In the agents list, a crew looks like this:
 
 ```
 ● 💎 · chocs-cat/corral
@@ -269,8 +216,7 @@ PR #170
 Bump the lock file
 ```
 
-It is laid out for herdr's default sidebar of 26 columns, and herdr cuts what
-doesn't fit. The third line is the session's own title. The rest is corral's:
+The third line is the session's own title. The rest is corral's:
 
 - An agent takes its tab's name when that is `Opus•high` (`Sonnet•medium` is
   shortened to `Sonnet•med`) or an orchestrator's; otherwise it keeps herdr's.
@@ -313,12 +259,26 @@ for 💎 chocs-cat/corral
   closed too. Zeros are left out.
 - The last line is the run's goal. Once the run is over it reads `✓ Release
   0.18`, until the last of its agents' tabs closes.
-- Two orchestrators in one space share its counts, and the goal set last shows.
+- Two orchestrators in one space share its counts. Of the runs still going there,
+  the goal set last shows; `✓` appears only once all of them are over.
 - An orchestrator whose tab closed, or that exited, marks no space.
 
 The right end of the tab bar has one total over all crews, such as `💎 1 blocked
 · 2 working · 1 idle · 3 finished`, up to 5 seconds late. It also counts agents
 whose orchestrator is gone. With no crew it is empty.
+
+The lists are laid out for herdr's default sidebar of 26 columns, and herdr cuts
+what doesn't fit. corral leaves the width to you: `sidebar_width` under `[ui]` in
+herdr's config gives the lines more room, up to its `sidebar_max_width` (36
+unless you set it).
+
+Codex puts the project in its title, not what the session is about. To see that
+instead, set this in `~/.codex/config.toml`:
+
+```toml
+[tui]
+terminal_title = ["activity", "thread-title"]
+```
 
 herdr also shows a notification, if its `[ui.toast]` settings allow them, when
 an orchestrator says its run is over, and when an agent is left with a question
@@ -326,6 +286,48 @@ for you that it asked in text: herdr announces dialogs itself. With `pr_toasts =
 true` under `[crew]` (settings screen: Agents), so does each new pull request an
 agent reports. herdr drops one that comes right after another, so none says
 anything the lists don't.
+
+#### Connecting herdr
+
+corral offers to connect herdr when the TUI starts, or a command runs at a
+terminal: it shows the exact change and asks. Install, not now (asked again next
+time), or don't ask again, which saves `offer = false` under `[herdr]`. Nothing
+is written without a yes, and a `--json` or piped run never asks. In the TUI, the keys for install
+and don't ask again count only after a second without typing, as the question
+opens by itself. A command looks at most once a day and after an upgrade, and
+corral asks one thing at a time: if it has just offered its [agent
+plugin](#agent-skill), herdr's turn is the next start or command.
+
+You can also connect it yourself at any time, in one of two ways:
+
+- **`corral herdr install`**, or Install in the settings screen (Agents), does it
+  all. It links corral's own small herdr plugin, which keeps the values up to
+  date, and adds the layout that shows them to herdr's config. It shows the exact
+  change and asks first (`--dry-run` only shows it, `--yes` doesn't ask).
+- **By hand**, if you manage herdr's config yourself: `corral herdr install
+  --plugin-only` links the plugin and leaves the config alone, and `corral herdr
+  print` outputs the layout. Put it in herdr's `config.toml` (`corral herdr` says
+  where that is), in place of any
+  `[ui.sidebar.agents]` and `[ui.sidebar.spaces]` there, and run `herdr server
+  reload-config`. If the file has a `[ui]` table already, don't paste the
+  printed one: add its `tab_bar_right` there, or only the entry if you have that
+  list too. herdr ignores a whole file that has two `[ui]` tables.
+
+`install` is careful with your config, which it finds as herdr does, by
+`$HERDR_CONFIG_PATH` or else the default path, through a symlink too:
+
+- It changes only text of its own. A list or tab bar you have set yourself stays
+  as it is, and so does a file with no place for a part, such as one with an
+  inline `ui = {…}`. It says so, and `corral herdr print` has that part.
+- `herdr config check` has to accept the result before it is written, so a
+  problem already in the file stops it too.
+- The file as it was is kept beside it, as `config.toml.bak-corral-<time>`. If
+  herdr doesn't take the new one, the old one is put back.
+- After an upgrade with a new layout, running it again replaces the parts an
+  earlier corral added. One you edited, or put there yourself, stays.
+- If the file, its permissions or corral's plugin change while it asks, it
+  changes nothing and says so. Two corrals never do this at the same time: the
+  second waits for the first.
 
 `corral herdr` says what is connected and changes nothing: herdr's version,
 whether the plugin is linked, and whether herdr's config has each part of the
@@ -336,6 +338,24 @@ The commands that change a crew report at once. The plugin runs `corral herdr
 sync` when an agent's state changes, a tab is renamed or closes, and after a
 herdr restart, which forgets the values. You can run it too: it reports only
 what differs.
+
+#### Upgrades
+
+After an upgrade corral rewrites its own herdr plugin's file where it would
+otherwise offer, without asking; that touches nothing else. If the layout changed,
+it shows the change and asks. If you put the layout in place yourself, it says that
+`corral herdr print` has a new one. Only the corral that the plugin runs does any
+of this, not, say, a checkout you try once, and none of it happens with `offer =
+false`; `corral herdr install` does it at any time.
+
+#### Disconnecting herdr
+
+`corral herdr remove`, or Remove in the settings screen, takes out what
+`install` added and clears what corral showed in herdr, with the same questions,
+checks and backup. corral keeps a record of the text it added and removes only
+that: a part you have edited since, or a layout you put there yourself, stays,
+and `remove` names it. The records of your crews stay too. It clears the lists of
+the herdr session it reaches; any other loses the values when it restarts.
 
 ### Starting fresh
 

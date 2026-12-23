@@ -44,6 +44,16 @@ The CLI and the TUI both go through `ops`, so put behaviour changes there.
 Tests use `tests/fake_herdr.py`, an in-memory herdr with the same methods as
 `Herdr`.
 
+Two scripts in `tools/` try corral with the real herdr, by hand and never on
+yours: each run starts a herdr of its own in a temporary folder, with stand-ins
+for the agents.
+
+- `tools/isolated-herdr.sh COMMAND` runs a command, or `bash` to look around, there.
+- `python3 tools/crew-check.py` checks crews in herdr's sidebar from end to end:
+  connecting, a crew over two projects, a herdr restart, disconnecting. It needs
+  tmux and takes about a minute. Run it after changing `sidebar.py`,
+  `herdr_config.py` or the layout, and when a new herdr comes out.
+
 ## Roadmap and decisions
 
 Planned work and ideas are [GitHub issues](https://github.com/chocs-cat/corral/issues);

@@ -137,7 +137,8 @@ go before the goal, and only if the user said them.
 the head of a *crew*, and gives its tab that name. It takes
 no target; the orchestrator skill runs it, you don't need to. The result is
 `{action, label, tab, error}`, `action` `renamed`, `off` (`orchestrator_tab`
-is empty) or `failed` (exit `1`); outside a herdr pane it exits `2`.
+is empty) or `failed` (exit `1`). Outside a herdr pane it heads no crew and exits
+`2`, or `0` with `off`.
 
 ## An orchestrator's crew
 
@@ -234,8 +235,9 @@ a part's `state` there is `current`, `outdated` (as an earlier corral had it),
 `unknown` (`error` says why the file can't be read). `corral herdr print --json`
 gives the layout herdr's config needs for this, as `{parts: [{name, toml}]}`
 with the parts `agents`, `spaces` and `tab_bar`; it changes nothing. A config
-with a `[ui]` table already takes only the entry in `tab_bar`'s `tab_bar_right`:
-herdr ignores a whole file that has two.
+with a `[ui]` table already takes `tab_bar`'s `tab_bar_right` in that table, or
+only its entry if it has that list too: herdr ignores a whole file that has two
+`[ui]` tables.
 
 `corral herdr install` connects corral: it links its herdr plugin and adds the
 layout's missing parts to the user's herdr config. **Run it only when the user
