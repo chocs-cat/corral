@@ -354,3 +354,48 @@ class PluginOffer(Question[str]):
 
     def action_answer(self, answer: str) -> None:
         self.dismiss(answer)
+
+
+HERDR_OFFER = (
+    "Show crews in herdr's sidebar?",
+    "corral can show each orchestrator's agents under it in herdr's sidebar, with what "
+    "they work on, and a total in the tab bar. herdr checks the new config before it is "
+    "used, and the old file is kept beside it. `corral herdr remove`, or Settings (Agents), "
+    "takes it out again. corral would do this:",
+)
+HERDR_UPDATE = (
+    "Update corral's layout in herdr's config?",
+    "This corral shows crews in herdr's sidebar and tab bar with a new layout. It would "
+    "replace only what an earlier corral added, and keep the old file beside it:",
+)
+
+
+class HerdrOffer(Question[str]):
+    """DEC-42's question: make this change to connect herdr, or, for an
+    `update`, to the layout there? Returns "install", "later" (asked again at
+    the next start) or "never" (saves the offer as off)."""
+
+    BINDINGS = PluginOffer.BINDINGS
+
+    def __init__(self, change: list[str], update: bool) -> None:
+        super().__init__()
+        self.change = change
+        self.update_only = update
+
+    def compose(self) -> ComposeResult:
+        title, body = HERDR_UPDATE if self.update_only else HERDR_OFFER
+        with Vertical(classes="dialog wide"):
+            with DialogBody():
+                yield Label(title, classes="title")
+                yield Static(Content(f"{body}\n"))
+                yield Static(Content("\n".join(self.change)))
+            yield KeyHints(
+                (f"[b]i[/b] {'update' if self.update_only else 'install'}", "answer('install')"),
+                ("[b]n[/b] not now", "answer('later')"),
+                ("[b]d[/b] don't ask again", "answer('never')"),
+                ("↑↓ scroll", ""),
+                gap="   ",
+            )
+
+    def action_answer(self, answer: str) -> None:
+        self.dismiss(answer)

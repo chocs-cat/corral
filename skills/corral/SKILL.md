@@ -258,6 +258,11 @@ herdr's config alone, for a user who puts the printed layout there. It gives
 - `diff` is the change to the file at `config`, and `backup` the path of the file
   as it was. After `failed` the config is as it was, unless `error` says otherwise.
 
+On its own, corral offers this to the user when the TUI starts and when a command
+runs at a terminal, and keeps a connection up to date after an upgrade. A `--json`
+or non-terminal run never does, so your commands don't. `[herdr] offer = false` in
+the config turns it off; `corral herdr install` works either way.
+
 `corral herdr remove` disconnects it, also **only when the user asks**, with the
 same `--dry-run`, `--yes` and JSON. `action` is then `removed`, `current` (nothing
 to take out), `planned`, `needs-yes` or `failed`. `plugin` is `removed`, `missing`

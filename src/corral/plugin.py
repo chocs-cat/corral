@@ -341,27 +341,28 @@ def state_dir() -> Path:
     return Path(base).expanduser() / "corral"
 
 
-def look_file() -> Path:
-    return state_dir() / "plugin-look.json"
+def look_file(what: str = "plugin") -> Path:
+    """The cache of the last look at the agent plugin, or at "herdr" (DEC-42)."""
+    return state_dir() / f"{what}-look.json"
 
 
-def look_due(now: float | None = None) -> bool:
+def look_due(now: float | None = None, what: str = "plugin") -> bool:
     """Whether an interactive CLI command should look: never yet, over 24 h
     ago, or by another version of corral. An unreadable cache means yes."""
     now = time.time() if now is None else now
     try:
-        last = json.loads(look_file().read_text(encoding="utf-8"))
+        last = json.loads(look_file(what).read_text(encoding="utf-8"))
         at, version = float(last["time"]), last["version"]
     except (OSError, ValueError, KeyError, TypeError):
         return True
     return version != __version__ or not 0 <= now - at < LOOK_EVERY_S
 
 
-def record_look(now: float | None = None) -> None:
+def record_look(now: float | None = None, what: str = "plugin") -> None:
     """Note a look. Best effort: a cache that can't be written only means
     the next command looks again."""
     now = time.time() if now is None else now
-    path = look_file()
+    path = look_file(what)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"time": now, "version": __version__}), encoding="utf-8")

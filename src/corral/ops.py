@@ -1150,12 +1150,12 @@ def _put_herdr_config(h: Herdr, found: herdr_config.Found, data: bytes | None) -
 
 
 def _show_change(res: HerdrChange, lines: list[str], report: Report) -> None:
+    for line in lines:  # first: the diff is long, and a dialog shows its start
+        report(line)
     if res.diff:
         report(f"{res.config}:")
         for line in res.diff.splitlines():
             report(line)
-    for line in lines:
-        report(line)
 
 
 def _may_change(res: HerdrChange, confirm: Confirm | None, dry_run: bool, report: Report) -> bool:
@@ -1388,6 +1388,14 @@ class HerdrLook:
     error: str = ""
 
 
+def outdated_note(look: HerdrLook) -> str:
+    """For someone who put an earlier layout in herdr's config by hand."""
+    return (
+        f"its layout for herdr has changed since you put it in herdr's config "
+        f"({', '.join(look.outdated)}); `corral herdr print` has the new one"
+    )
+
+
 def _keeps_plugin(h: Herdr, config_file: Path) -> bool | None:
     """Whether the plugin herdr has is this corral's to keep up to date, and
     then whether its file is: None when it isn't this corral's. It is when
@@ -1442,6 +1450,14 @@ def herdr_refresh(h: Herdr, config_file: Path) -> bool:
             return False
         write_herdr_plugin(config_file)
         return True
+
+
+def stop_offering_herdr(path: Path) -> None:
+    """ "Don't ask again": save the offer as off in the config file at `path`
+    (DEC-42), from the file as it is now. ConfigError when it can't be saved."""
+    cfg = config.load_file(path)
+    cfg.herdr_offer = False
+    config.save(cfg, path)
 
 
 def _put_layout(

@@ -198,7 +198,15 @@ orchestrator.
 
 With herdr 0.9.5 or later, corral can show its crews in herdr's agents list,
 spaces list and tab bar. Until you connect it, it changes nothing in herdr.
-There are two ways:
+
+It offers to when the TUI starts, or a command runs at a terminal: it shows the
+exact change and asks. Install, not now (asked again next time), or don't ask
+again, which saves `offer = false` under `[herdr]`. Nothing is written without a
+yes, and a `--json` or piped run never asks. A command looks at most once a day
+and after an upgrade, and corral asks one thing at a time: if it has just offered
+its [agent plugin](#agent-skill), herdr's turn is the next start or command.
+
+You can also connect it yourself, in two ways:
 
 - **`corral herdr install`** does it all. It links corral's own small herdr
   plugin, which keeps the values up to date, and adds the layout that shows them
@@ -226,6 +234,13 @@ There are two ways:
 - If the file, its permissions or corral's plugin change while it asks, it
   changes nothing and says so. Two corrals never do this at the same time: the
   second waits for the first.
+
+**After an upgrade** corral rewrites its own herdr plugin's file where it would
+otherwise offer, without asking; that touches nothing else. If the layout changed,
+it shows the change and asks. If you put the layout in place yourself, it says that
+`corral herdr print` has a new one. Only the corral that the plugin runs does any
+of this, not, say, a checkout you try once, and none of it happens with `offer =
+false`; `corral herdr install` does it at any time.
 
 **`corral herdr remove`** takes out what `install` added and clears what corral
 showed in herdr, with the same questions, checks and backup. corral keeps a
@@ -506,6 +521,9 @@ efforts = ["low", "high"]           # the levels offered, lowest first
 
 [plugin]
 install = false                     # don't offer or update corral's agent plugin
+
+[herdr]
+offer = false                       # don't offer to connect herdr or update the connection
 
 [crew]
 finished = "keep"                   # leave a finished worker's tab open; default "close"

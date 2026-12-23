@@ -10,6 +10,7 @@ import pytest
 from corral import cli, ops, sidebar
 from corral import herdr_config as hc
 from corral.herdr import Herdr
+from tests.conftest import REAL_LOOK
 from tests.herdr_stub import StubHerdr, change, newer, tree
 
 MINE = b"# mine\n[ui]\nmouse = true # yes\n"
@@ -75,7 +76,7 @@ def look(stub, conf, settings, home, tmp_path):
             return {f: x for f, x in said.items() if not f.startswith(str(stub.bin))}
 
         before = files()
-        found = ops.herdr_look(Herdr(), settings)
+        found = REAL_LOOK(Herdr(), settings)
         assert files() == before
         return found
 

@@ -1,0 +1,404 @@
+"""corral's offer to connect herdr (DEC-42), in the CLI and the TUI: what each
+answer does, and that nothing changes without a yes. FakeHerdr, and temporary
+files."""
+
+import asyncio
+import io
+import sys
+from pathlib import Path
+
+import pytest
+
+from corral import config, herdr_config, ops, plugin, sidebar
+from corral.tui.app import CorralApp, HerdrOffer, PluginOffer
+from tests.harness_stub import make
+from tests.herdr_stub import newer, tree
+from tests.tui_helpers import settle, wait_for
+
+pytestmark = pytest.mark.usefixtures("herdr_look")
+
+MINE = b"# mine\n[ui]\nmouse = true # yes\n"
+SETTINGS = "# mine\nroot = {root!r}\n[plugin]\ninstall = false # by hand\n"
+
+
+@pytest.fixture
+def conf(tmp_path, monkeypatch) -> Path:
+    f = tmp_path / "conf" / "herdr.toml"
+    f.parent.mkdir()
+    f.write_bytes(MINE)
+    monkeypatch.setenv("HERDR_CONFIG_PATH", str(f))
+    return f
+
+
+@pytest.fixture
+def settings(tmp_path, root) -> Path:
+    f = tmp_path / "corral.toml"
+    f.write_text(SETTINGS.format(root=str(root)))
+    return f
+
+
+@pytest.fixture
+def changed(conf, settings, home, herdr):
+    """Everything a yes changes; its first call gives it as it was."""
+
+    def _changed() -> tuple:
+        data, record = home / ".local/share", herdr_config.load(conf)
+        return tree(conf.parent), settings.read_text(), tree(data), record, dict(herdr.linked)
+
+    return _changed
+
+
+class Stream(io.StringIO):
+    def __init__(self, text: str = "", tty: bool = True, before=lambda: None) -> None:
+        super().__init__(text)
+        self.tty, self.before, self.reads = tty, before, 0
+
+    def isatty(self) -> bool:
+        return self.tty
+
+    def readline(self, *_) -> str:
+        self.reads += 1
+        self.before()
+        return super().readline()
+
+
+@pytest.fixture
+def term(run, monkeypatch, settings, conf):
+    """term(*argv, answer=…): a command at a terminal; its exit code, how many
+    questions it asked, and what it said on stderr. `piped` names a stream that
+    isn't a terminal."""
+
+    def _term(*argv: str, answer: str = "", piped: str = "", before=lambda: None):
+        streams = {
+            "stdin": Stream(answer, piped != "stdin", before),
+            "stdout": Stream(tty=piped != "stdout"),
+            "stderr": Stream(tty=piped != "stderr"),
+        }
+        with monkeypatch.context() as m:
+            for name, stream in streams.items():
+                m.setattr(sys, name, stream)
+            code = run(*(argv or ("config", "path")), "--config", str(settings))
+        assert str(settings) in streams["stdout"].getvalue() or argv
+        return code, streams["stdin"].reads, streams["stderr"].getvalue()
+
+    return _term
+
+
+def looked() -> bool:
+    return plugin.look_file("herdr").exists()
+
+
+# --- the setting ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["", "[herdr]\noffer = true # kept\n", "herdr.offer = true\n"])
+def test_the_setting_saves_and_reloads(tmp_path, text):
+    p = tmp_path / "c.toml"
+    p.write_text(f"# mine\n{text}")
+    assert config.load_file(p).herdr_offer is True
+    ops.stop_offering_herdr(p)
+    assert config.load_file(p).herdr_offer is False
+    assert config.load_file(p).plugin_install is True
+    assert p.read_text().startswith("# mine\n")
+    assert ("# kept" in p.read_text()) is ("# kept" in text)
+
+
+@pytest.mark.parametrize("text", ["herdr = 1", "herdr.offer = 1", "herdr.offers = true"])
+def test_a_bad_setting_is_a_config_error(tmp_path, text):
+    p = tmp_path / "c.toml"
+    p.write_text(text)
+    with pytest.raises(config.ConfigError, match="herdr"):
+        config.load_file(p)
+
+
+# --- nothing without a yes ------------------------------------------------------------
+
+
+ANSWERS = {"end of input": "", "empty line": "\n", "n": "n\n", "yep": "yep\n"}
+UNASKED = ["--json", "stdin", "stdout", "stderr"]
+IN_TUI = ["tui: n", "tui: escape", "tui: closed", "tui: quit"]
+
+
+@pytest.mark.parametrize("how", [*UNASKED, *ANSWERS, *IN_TUI])
+async def test_nothing_changes_without_a_yes(term, changed, herdr, settings, how):
+    before = changed()
+    if how.startswith("tui"):
+        app = CorralApp(config.load(settings), herdr, config_path=settings)
+        async with app.run_test(size=(160, 50)) as pilot:
+            await asking(pilot, app)
+            await wait_for(pilot, lambda: app.scanned)
+            await pilot.pause()  # the keys bar is laid out
+            if how == "tui: quit":
+                await pilot.press("ctrl+q")
+            elif how != "tui: closed":
+                await pilot.press(how.split()[1])
+                await done(pilot, app)
+        assert changed() == before
+        return
+    argv = ("config", "path", *(["--json"] if how == "--json" else []))
+    piped = how if how.startswith("std") else ""
+    code, asked, said = term(*argv, answer=ANSWERS.get(how, "y\n"), piped=piped)
+    assert (code, asked, "herdr" in said) == (0, how in ANSWERS, how in ANSWERS)
+    assert looked() is (how in ANSWERS)
+    assert changed() == before
+    assert not [c for c in herdr.calls if "report" in c[0]]
+
+
+# --- the CLI -----------------------------------------------------------------------------
+
+
+def test_yes_connects_and_says_where_the_backup_is(term, conf, herdr, settings):
+    code, asked, said = term(answer="y\n")
+    assert (code, asked) == (0, 1)
+    assert "herdr plugin: link" in said
+    assert "+[ui.sidebar.agents]" in said
+    assert herdr.linked == {sidebar.PLUGIN_ID: True}
+    assert conf.read_bytes() == herdr_config.add(MINE, sidebar.layout())[0]
+    [backup] = [f for f in conf.parent.iterdir() if f != conf]
+    assert str(backup) in said.split("n't ask again: ")[1]
+    assert term(answer="y\n")[1] == 0
+
+
+def test_not_now_asks_again_at_the_next_look(term):
+    assert term(answer="n\n")[1] == 1
+    assert term(answer="n\n")[1] == 0
+    plugin.look_file("herdr").unlink()
+    assert term(answer="n\n")[1] == 1
+
+
+def test_dont_ask_again_is_saved_and_stops_every_look(
+    term, changed, settings, conf, herdr, monkeypatch
+):
+    before = changed()
+    assert term(answer="d\n")[:2] == (0, 1)
+    after = changed()
+    assert (after[0], after[2:]) == (before[0], before[2:])
+    text = settings.read_text()
+    assert text.startswith("# mine\n")
+    assert "install = false # by hand" in text
+    assert config.load_file(settings).herdr_offer is False
+    plugin.look_file("herdr").unlink()
+    monkeypatch.setattr(ops, "herdr_look", lambda *_: pytest.fail("it looked"))
+    assert term(answer="y\n")[1] == 0
+    assert not looked()
+
+
+@pytest.mark.parametrize("argv", [("herdr",), ("herdr", "print"), ("plugin",)])
+def test_the_commands_about_it_never_look(term, argv):
+    assert term(*argv, answer="y\n")[1] == 0
+    assert not looked()
+
+
+def test_only_one_question_a_command(term, settings, tmp_path, monkeypatch, herdr):
+    settings.write_text(settings.read_text().replace("install = false", "install = true"))
+    stubs = make(tmp_path, monkeypatch)
+    stubs.install("claude")
+    code, asked, said = term(answer="n\ny\n")
+    assert (code, asked) == (0, 1)
+    assert "agent plugin" in said
+    assert (looked(), herdr.linked) == (False, {})
+    assert term(answer="y\n")[1] == 1  # herdr's turn: the plugin was looked at today
+    assert herdr.linked
+
+
+def test_a_file_changed_while_it_asks_isnt_written(term, conf, herdr, changed):
+    def meanwhile() -> None:
+        conf.write_bytes(b"mine = 2\n")
+
+    code, _, said = term(answer="y\n", before=meanwhile)
+    assert (code, herdr.linked, conf.read_bytes()) == (0, {}, b"mine = 2\n")
+    assert "changed meanwhile" in said
+    assert len(said.split("n't ask again: ")[1].splitlines()) == 1
+
+
+def test_a_failure_is_one_line_and_the_command_runs_on(term, conf, herdr, monkeypatch):
+    monkeypatch.setattr(herdr, "check_config", lambda path: "line 1\nline 2")
+    code, _, said = term(answer="y\n")
+    assert (code, herdr.linked, conf.read_bytes()) == (0, {}, MINE)
+    [line] = said.split("n't ask again: ")[1].splitlines()
+    assert line.startswith("corral: ")
+    assert "line 2" in line
+    plugin.look_file("herdr").unlink()
+    herdr.plugins_fail = True
+    code, asked, said = term(answer="y\n")
+    assert (code, asked, len(said.splitlines())) == (0, 0, 1)
+    plugin.look_file("herdr").unlink()
+    herdr.plugins_fail = False
+    conf.write_bytes(b"[ui")
+    code, asked, said = term(answer="y\n")
+    assert (code, asked, len(said.splitlines())) == (0, 0, 1)
+
+
+@pytest.fixture
+def upgraded(term, herdr, monkeypatch, home):
+    """Connected by an earlier corral, with an older plugin file and layout."""
+    term(answer="y\n")
+    file = home / ".local/share/corral/herdr-plugin/herdr-plugin.toml"
+    file.write_text(file.read_text().replace("tab.renamed", "tab.other"))
+    parts = newer("agents")
+    monkeypatch.setattr(sidebar, "layout", lambda: parts)
+    plugin.look_file("herdr").unlink()
+    return file
+
+
+def layout_states(conf: Path) -> list[str]:
+    return [p.state(herdr_config.parse(conf.read_bytes())) for p in sidebar.layout()]
+
+
+def test_an_upgrade_refreshes_the_plugin_and_asks_about_the_layout(term, upgraded, conf):
+    before = conf.read_bytes()
+    code, asked, said = term(answer="n\n")
+    assert (code, asked) == (0, 1)
+    assert "tab.other" not in upgraded.read_text()
+    assert "updated its herdr plugin" in said
+    assert "Update it?" in said
+    assert "-row_gap = 1" in said
+    assert conf.read_bytes() == before
+    plugin.look_file("herdr").unlink()
+    code, asked, said = term(answer="y\n")
+    assert (code, asked, "updated its" in said) == (0, 1, False)
+    assert layout_states(conf) == ["current"] * 3
+
+
+def test_an_older_layout_placed_by_hand_is_named(term, upgraded, conf, monkeypatch):
+    herdr_config.save(conf, None)
+    monkeypatch.setattr(
+        sidebar, "EARLIER", {"agents": (newer()[0].toml.replace("row_gap = 2", "row_gap = 1"),)}
+    )
+    code, asked, said = term(answer="y\n")
+    assert (code, asked) == (0, 0)
+    assert "agents list" in said.splitlines()[-1]
+    assert "corral herdr print" in said.splitlines()[-1]
+
+
+# --- the TUI ------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def notes(monkeypatch) -> list[str]:
+    said: list[str] = []
+
+    def notify(self, message, *, title="", **kw):
+        said.append(f"{title}: {message}" if title else message)
+
+    monkeypatch.setattr(CorralApp, "notify", notify)
+    return said
+
+
+async def asking(pilot, app) -> HerdrOffer:
+    await wait_for(pilot, lambda: isinstance(app.screen, HerdrOffer))
+    return app.screen
+
+
+async def done(pilot, app) -> None:
+    await wait_for(pilot, lambda: app.herdr_look_state == "done")
+    await settle(pilot, app)
+
+
+@pytest.fixture
+def tui(herdr, settings, conf):
+    return CorralApp(config.load(settings), herdr, config_path=settings)
+
+
+@pytest.mark.parametrize("key", ["i", "y"])
+async def test_the_tui_connects_on_a_yes(tui, conf, herdr, notes, key):
+    async with tui.run_test(size=(160, 50)) as pilot:
+        offer = await asking(pilot, tui)
+        assert any("link" in line for line in offer.change)
+        assert "+[ui.sidebar.spaces]" in offer.change
+        assert list(conf.parent.iterdir()) == [conf]
+        await pilot.press(key)
+        await done(pilot, tui)
+    assert conf.read_bytes() == herdr_config.add(MINE, sidebar.layout())[0]
+    assert herdr.linked
+    [backup] = [f for f in conf.parent.iterdir() if f != conf]
+    assert any(str(backup) in n for n in notes)
+
+
+async def test_the_tuis_dont_ask_again_is_saved(tui, conf, settings, changed, notes):
+    before = changed()
+    async with tui.run_test(size=(160, 50)) as pilot:
+        await asking(pilot, tui)
+        await pilot.press("d")
+        await done(pilot, tui)
+        assert tui.cfg.herdr_offer is False
+    assert config.load_file(settings).herdr_offer is False
+    assert "# by hand" in settings.read_text()
+    assert changed()[2:] == before[2:]
+    assert any("won't ask about herdr again" in n for n in notes)
+
+
+async def test_the_tui_doesnt_look_with_the_offer_off(herdr, settings, conf, monkeypatch):
+    ops.stop_offering_herdr(settings)
+    monkeypatch.setattr(ops, "herdr_look", lambda *_: pytest.fail("it looked"))
+    app = CorralApp(config.load(settings), herdr, config_path=settings)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await settle(pilot, app)
+        assert app.herdr_look_state == ""
+
+
+async def test_the_tui_says_what_changed_or_failed(tui, conf, herdr, notes):
+    async with tui.run_test(size=(160, 50)) as pilot:
+        await asking(pilot, tui)
+        conf.write_bytes(b"mine = 2\n")
+        await pilot.press("i")
+        await done(pilot, tui)
+    assert (conf.read_bytes(), herdr.linked) == (b"mine = 2\n", {})
+    assert any("changed meanwhile" in n for n in notes)
+
+
+async def test_the_tui_asks_one_question_a_start(herdr, settings, conf, tmp_path, monkeypatch):
+    settings.write_text(settings.read_text().replace("install = false", "install = true"))
+    make(tmp_path, monkeypatch).install("claude")
+    app = CorralApp(config.load(settings), herdr, config_path=settings)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for(pilot, lambda: isinstance(app.screen, PluginOffer))
+        await pilot.press("n")
+        await wait_for(pilot, lambda: app.plugin_look_state == "done")
+        await settle(pilot, app)
+        assert app.herdr_look_state == ""
+        assert len(app.screen_stack) == 1
+
+
+@pytest.mark.parametrize("which", ["herdr", "plugin"])
+async def test_no_offer_opens_while_the_filter_is_typed_in(
+    herdr, settings, conf, tmp_path, monkeypatch, which
+):
+    if which == "plugin":
+        settings.write_text(settings.read_text().replace("install = false", "install = true"))
+        make(tmp_path, monkeypatch).install("claude")
+    app = CorralApp(config.load(settings), herdr, config_path=settings)
+    state = f"{which}_look_state"
+    held = app.may_ask
+
+    async def filter_first(wanted) -> bool:
+        app.action_filter()
+        while not app.typing():
+            await asyncio.sleep(0)
+        return await held(wanted)
+
+    monkeypatch.setattr(app, "may_ask", filter_first)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for(pilot, lambda: getattr(app, state) == "waiting" and app.typing())
+        await pilot.press("i", "y")
+        assert len(app.screen_stack) == 1
+        assert app.filter_text == "iy"
+        assert getattr(app, state) == "waiting"
+        monkeypatch.setattr(app, "may_ask", held)
+        await pilot.press("escape")
+        await wait_for(pilot, lambda: isinstance(app.screen, HerdrOffer | PluginOffer))
+        await pilot.press("n")
+        await wait_for(pilot, lambda: getattr(app, state) == "done")
+    assert not herdr.linked
+
+
+async def test_the_tui_updates_a_connection(tui, upgraded, conf, notes):
+    async with tui.run_test(size=(160, 50)) as pilot:
+        offer = await asking(pilot, tui)
+        assert offer.update_only
+        assert "-row_gap = 1" in offer.change
+        await pilot.press("i")
+        await done(pilot, tui)
+    assert "tab.other" not in upgraded.read_text()
+    assert layout_states(conf) == ["current"] * 3
+    assert any(n.startswith("Updated corral's herdr plugin") for n in notes)

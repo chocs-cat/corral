@@ -115,6 +115,22 @@ def _no_real_plugin_commands(monkeypatch):
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
 
 
+REAL_LOOK = ops.herdr_look
+
+
+@pytest.fixture(autouse=True)
+def _no_herdr_look(monkeypatch):
+    """Every fake herdr lacks corral's plugin, so any test that starts the TUI
+    would be asked whether to connect it. `herdr_look` turns it on again."""
+    monkeypatch.setattr(ops, "herdr_look", lambda h, config_file: ops.HerdrLook())
+
+
+@pytest.fixture
+def herdr_look(_no_herdr_look, monkeypatch) -> None:
+    """corral looks at its connection to herdr, as outside the tests."""
+    monkeypatch.setattr(ops, "herdr_look", REAL_LOOK)
+
+
 @pytest.fixture(autouse=True)
 def _no_scan_debounce(monkeypatch):
     """The settings screen scans the root as it opens, and `settle` waits for
