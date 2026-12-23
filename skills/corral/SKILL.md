@@ -211,20 +211,30 @@ lists the panes still open at `end`.
   goal, `corral name-orchestrator` starts the next one.
 
 When corral's herdr plugin is linked, these commands also update herdr's agents
-and spaces lists and its tab bar, and the plugin runs `corral herdr sync` for the rest, so you don't need
-to. `corral herdr sync --json` gives `{action, changed, workspaces, view, error}`: `action` is
-`synced`, `waiting` (another sync is about to do it), `not-connected` (no
-plugin: nothing is reported, exit `0`) or `failed`, and `changed` lists the
-panes whose line changed, and `workspaces` the workspaces. `view` is `set` or `cleared` when it changed the
-list's order, which keeps crews together unless `[crew] group` is `false`. When they can't be updated after one of the
-commands above, stderr says so and the command's result and exit code stay as
-they are. When connected, herdr
-also shows the user a notification at `end`, for a new question from an agent that
+and spaces lists and its tab bar, and the plugin runs `corral herdr sync` for
+the rest, so you don't need to. `corral herdr sync --json` gives `{action,
+changed, workspaces, view, error}`: `action` is `synced`, `waiting` (another
+sync is about to do it), `not-connected` (no plugin: nothing is reported, exit
+`0`) or `failed`, and `changed` lists the panes whose line changed, and
+`workspaces` the workspaces. `view` is `set` or `cleared` when it changed the
+list's order, which keeps crews together unless `[crew] group` is `false`. When
+they can't be updated after one of the commands above, stderr says so and the
+command's result and exit code stay as they are. When connected, herdr also
+shows the user a notification at `end`, for a new question from an agent that
 isn't at a dialog, and, with `[crew] pr_toasts`, for a new `--pr` in `report`.
-Don't count on it: herdr may drop one. `corral herdr print --json` gives the layout herdr's config needs for
-this, as `{parts: [{name, toml}]}` with the parts `agents`, `spaces` and
-`tab_bar`; it changes nothing. A config with a `[ui]` table already takes only the entry in
-`tab_bar`'s `tab_bar_right`: herdr ignores a whole file that has two.
+Don't count on it: herdr may drop one.
+
+`corral herdr --json` says whether it is connected, without changing anything or
+needing a running server, and always exits `0`: `{connected, herdr, supported,
+plugin, config, parts: [{name, state}], error}`. `herdr` is its version, or
+null, and `supported` whether that is recent enough. `plugin` is `linked`,
+`disabled`, `missing` or `unknown`. `config` is the path of herdr's config, and
+a part's `state` there is `current`, `missing`, `customized` (the user's own) or
+`unknown` (`error` says why the file can't be read). `corral herdr print --json`
+gives the layout herdr's config needs for this, as `{parts: [{name, toml}]}`
+with the parts `agents`, `spaces` and `tab_bar`; it changes nothing. A config
+with a `[ui]` table already takes only the entry in `tab_bar`'s `tab_bar_right`:
+herdr ignores a whole file that has two.
 
 ## Stopping agents, closing workspaces
 
@@ -342,9 +352,9 @@ none; each is one line of text, and anything else exits 2. The CLI doesn't use
 it: pass `--prompt`. `[crew] finished` (`"close"`, or `"keep"`) says whether
 `corral crew finish` closes the worker's tab, `group` whether herdr's agents
 list keeps crews together, and `pr_toasts` whether herdr announces a new pull
-request. People can also change every setting
-from the TUI's settings screen (press `,`), so point a user there rather than
-hand-editing the file for them unless they ask.
+request. People can also change every setting from the TUI's settings screen
+(press `,`), so point a user there rather than hand-editing the file for them
+unless they ask.
 
 `[[utility.panes]]` lists the utility tab's panes in the order they're
 built: each has a `name` and a `command` (`""` is a plain shell), and every

@@ -116,6 +116,7 @@ corral tab sonnet --new                 # another one: Sonnet•medium-2
 corral tab opus/high --prompt "fix the failing tests"   # and give its agent a first task
 corral name-orchestrator                # make this session an orchestrator; name its tab 💎
 corral crew                             # orchestrators, their agents and what each is on
+corral herdr                            # whether herdr's sidebar shows them
 corral stop "Opus•high"                 # by tab label, agent name or pane id
 corral close courses --dry-run          # what closing would take with it
 corral reveal shop/api                  # open its folder in Finder (xdg-open on Linux)
@@ -258,8 +259,8 @@ for 💎 chocs-cat/corral
 
 - The counts cover the orchestrator's agents in every project. `blocked` also
   counts those with a question for you, `idle` those that stopped without a
-  recorded result, and `finished` those whose tab has closed too. Zeros are left
-  out.
+  recorded result, and `finished`, until the run ends, those whose tab has
+  closed too. Zeros are left out.
 - The last line is the run's goal. Once the run is over it reads `✓ Release
   0.18`, until the last of its agents' tabs closes.
 - Two orchestrators in one space share its counts, and the goal set last shows.
@@ -269,12 +270,17 @@ The right end of the tab bar has one total over all crews, such as `💎 1 block
 · 2 working · 1 idle · 3 finished`, up to 5 seconds late. It also counts agents
 whose orchestrator is gone. With no crew it is empty.
 
-herdr also shows a notification, if its `[ui.toast]` settings allow them, when an
-orchestrator says its run is over, and when an agent is left with a question for
-you that it asked in text: herdr announces dialogs itself. With `pr_toasts =
+herdr also shows a notification, if its `[ui.toast]` settings allow them, when
+an orchestrator says its run is over, and when an agent is left with a question
+for you that it asked in text: herdr announces dialogs itself. With `pr_toasts =
 true` under `[crew]` (settings screen: Agents), so does each new pull request an
 agent reports. herdr drops one that comes right after another, so none says
 anything the lists don't.
+
+`corral herdr` says what is connected and changes nothing: herdr's version,
+whether the plugin is linked, and whether herdr's config has each part of the
+layout (`current`), has something of yours there (`customized`), or nothing
+(`missing`).
 
 The commands that change a crew report at once. The plugin runs `corral herdr
 sync` when an agent's state changes, a tab is renamed or closes, and after a

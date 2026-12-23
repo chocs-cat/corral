@@ -409,7 +409,7 @@ def test_a_toast_that_isnt_shown_is_no_error(stub):
     Herdr().notify("Needs you: Opus•high", "--force it?")
     Herdr().notify("Crew finished: shop", "")
     assert stub.calls() == [
-        ["notification", "show", "Needs you: Opus•high", "--body=--force it?"],
+        ["notification", "show", "Needs you: Opus•high", "--body", "--force it?"],
         ["notification", "show", "Crew finished: shop"],
     ]
 

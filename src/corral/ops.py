@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
@@ -810,16 +811,77 @@ class SyncResult:
     error: str = ""
 
 
+@dataclass
+class PartState:
+    """A part of corral's layout, in the user's herdr config."""
+
+    name: str
+    state: str  # current | missing | customized | unknown
+
+
+@dataclass
+class HerdrStatus:
+    """How far corral is connected to herdr (DEC-42)."""
+
+    connected: bool = False  # as a sync decides it
+    herdr: str | None = None  # its version; None without a herdr that says
+    supported: bool = False  # it is recent enough
+    plugin: str = "unknown"  # linked | disabled | missing | unknown
+    config: str = ""  # the path of herdr's config
+    parts: list[PartState] = field(default_factory=list)
+    error: str = ""
+
+
+def _plugin_state(h: Herdr) -> str:
+    """corral's plugin in herdr: "linked", "disabled", "missing", or "unknown"
+    when herdr can't say. Raises only without a herdr to ask."""
+    try:
+        enabled = h.plugins().get(sidebar.PLUGIN_ID)
+    except HerdrError as e:
+        if e.code == "herdr_missing":
+            raise
+        return "unknown"
+    return "missing" if enabled is None else ("linked" if enabled else "disabled")
+
+
 def herdr_connected(h: Herdr) -> bool:
     """Whether corral's herdr plugin is linked and enabled. If herdr can't
     say, it isn't: a line missing costs less than changing the sidebar of
     someone who never connected corral."""
+    return _plugin_state(h) == "linked"
+
+
+def herdr_status(h: Herdr) -> HerdrStatus:
+    """What is connected. Changes nothing and needs no running server; what
+    can't be read is in the result, never raised."""
+    res = HerdrStatus()
+    errors = []
     try:
-        return h.plugins().get(sidebar.PLUGIN_ID, False)
+        res.herdr = h.version() or None
+        res.supported = sidebar.supported(res.herdr or "")
+        res.plugin = _plugin_state(h)
+        if res.plugin == "unknown":
+            errors.append("herdr didn't list its plugins")
     except HerdrError as e:
-        if e.code == "herdr_missing":
-            raise
-        return False
+        errors.append(e.message)
+    res.connected = res.plugin == "linked"
+    found: dict | None = None
+    path = sidebar.herdr_config()
+    if path is None:
+        errors.append("herdr's config: its path names an unknown user")
+    else:
+        res.config = str(path)
+        try:
+            found = tomllib.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            found = {}
+        except (OSError, ValueError) as e:
+            errors.append(f"{path}: can't read herdr's config: {e}")
+    res.parts = [
+        PartState(p.name, "unknown" if found is None else p.state(found)) for p in sidebar.layout()
+    ]
+    res.error = "; ".join(errors)
+    return res
 
 
 def herdr_sync(h: Herdr, config_file: Path) -> SyncResult:

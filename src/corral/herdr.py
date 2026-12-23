@@ -253,6 +253,24 @@ class Herdr:
         m = re.search(r"--kind\b.*?\[possible values: ([^\]]+)\]", out, re.S)
         return [k.strip() for k in m.group(1).split(",")] if m else list(AGENT_KINDS)
 
+    def version(self) -> str:
+        """The installed herdr's version, "" when it doesn't say. Works
+        without a server."""
+        try:
+            out = subprocess.run(
+                [self.binary, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                stdin=subprocess.DEVNULL,
+            ).stdout
+        except FileNotFoundError as e:
+            raise HerdrError("herdr_missing", f"{self.binary} is not on PATH") from e
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise HerdrError("", f"{self.binary} --version: {e}") from e
+        m = re.search(r"\d+\.\d+\.\d+\S*", out)
+        return m.group() if m else ""
+
     def call(self, *args: str) -> dict:
         try:
             proc = subprocess.run(
@@ -358,7 +376,7 @@ class Herdr:
     def notify(self, title: str, body: str) -> None:
         """Show a toast, if the user's herdr shows any. It may well not, as
         when another came just before; herdr then answers all the same."""
-        self.call("notification", "show", title, *([f"--body={body}"] if body else []))
+        self.call("notification", "show", title, *(["--body", body] if body else []))
 
     def set_agent_view(self, source: str, label: str, sort: list[dict]) -> None:
         """Order the agents list, in place of any other view. herdr shows

@@ -12,6 +12,7 @@ wants, whichever version of it reported them.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tomllib
 import unicodedata
@@ -293,11 +294,17 @@ def patch(pane: Pane, want: Shown) -> tuple[str | None, dict[str, str | None]]:
 # --- the list's order ------------------------------------------------------------
 
 
-def user_sort() -> str:
-    """How the user has herdr sort its agents list: "spaces" or "priority"."""
+def herdr_config() -> Path | None:
+    """The user's herdr config, there or not; None when its path names an
+    unknown user."""
     given = os.environ.get("HERDR_CONFIG_PATH")
     base = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
-    path = expand_user(given or f"{base}/herdr/config.toml")
+    return expand_user(given or f"{base}/herdr/config.toml")
+
+
+def user_sort() -> str:
+    """How the user has herdr sort its agents list: "spaces" or "priority"."""
+    path = herdr_config()
     try:
         ui = tomllib.loads(path.read_text(encoding="utf-8")).get("ui") if path else None
     except (OSError, ValueError):
@@ -332,6 +339,21 @@ class Part:
 
     name: str
     toml: str
+    where: tuple[str, ...] = ()  # the keys that lead to it
+
+    def state(self, config: dict) -> str:
+        """Whether herdr's `config`, as parsed, has this part: "current",
+        "missing" (nothing is set there), or "customized". Of a list, such as
+        the tab bar's entries, the user may have others beside corral's."""
+        want, has = tomllib.loads(self.toml), config
+        for key in self.where:
+            if not isinstance(has, dict):
+                break  # herdr refuses it, but the user set it
+            want, has = want[key], has.get(key, {})
+        among = isinstance(want, list) and isinstance(has, list) and all(e in has for e in want)
+        if among or has == want:
+            return "current"
+        return "customized" if has else "missing"
 
 
 # For herdr's default sidebar of 26 columns, which leave a line about 21. A
@@ -362,6 +384,7 @@ rows = [
   [{{ token = "${ALERT}", fg = "{RED}", bold = true }}],
 ]
 """,
+    ("ui", "sidebar", "agents"),
 )
 
 
@@ -381,6 +404,7 @@ rows = [
   [{{ token = "${FOR}", dim = true }}],
 ]
 """,
+    ("ui", "sidebar", "spaces"),
 )
 
 
@@ -400,11 +424,21 @@ tab_bar_right = [
 interval_seconds = 5, timeout_seconds = 2 }},
 ]
 """,
+    ("ui", "tab_bar_right"),
 )
 
 
 def layout() -> list[Part]:
     return [AGENTS, SPACES, TAB_BAR]
+
+
+def supported(version: str) -> bool:
+    """Whether this herdr can show crews (DEC-42)."""
+
+    def numbers(v: str) -> list[int]:
+        return [int(n) for n in re.findall(r"\d+", v)[:3]]
+
+    return numbers(version) >= numbers(MIN_HERDR)
 
 
 # --- the plugin's files -----------------------------------------------------------
