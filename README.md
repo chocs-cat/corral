@@ -191,6 +191,59 @@ After `end`, a crew is forgotten when its last tab closes. If the
 orchestrator's own tab closes first, its agents stay a crew without an
 orchestrator.
 
+### Crews in herdr's sidebar
+
+With herdr 0.9.5 or later, corral can show its crews in herdr's agents list. It
+reports nothing to herdr until its herdr plugin is linked there and enabled, and
+no corral command links it yet
+([#201](https://github.com/chocs-cat/corral/issues/201)). Once it is, corral
+gives each agent a name and values, and herdr's config says where they go:
+`corral herdr print` outputs that layout. Put it in herdr's `config.toml`, in
+place of any `[ui.sidebar.agents]` there, and run `herdr server reload-config`.
+A crew then looks like this:
+
+```
+● 💎 · chocs-cat/corral
+Release 0.18
+
+● └ Opus•high · api
+#149 · PR #168
+Fix the done status
+BLOCKED
+
+● └ ✓ Sonnet•med · corral
+PR #170
+Bump the lock file
+```
+
+It is laid out for herdr's default sidebar of 26 columns, and herdr cuts what
+doesn't fit. The third line is the session's own title. The rest is corral's:
+
+- An agent takes its tab's name when that is `Opus•high` (`Sonnet•medium` is
+  shortened to `Sonnet•med`) or an orchestrator's; otherwise it keeps herdr's.
+- An agent in a crew is marked `└`, with the issue and pull request it is on:
+  `#149 · PR #168`.
+- `BLOCKED` says it waits at a dialog, and `NEEDS YOU: …` gives the question it
+  left for you.
+- `✓` marks one whose result is recorded.
+- `no orchestrator` is on the first agent of a crew whose orchestrator is gone:
+  its tab was closed, or it exited. If an agent runs in that tab's pane again,
+  the crew is back under it.
+
+While there is a crew, the list shows crews first: each orchestrator, then its
+agents in the order it opened them, whatever project they are in. An
+orchestrator opened by another comes last among that one's agents, as `└ 💎`,
+with its own agents right after it. The other agents follow in the order herdr's
+`agent_panel_sort` gives. herdr allows one such order at a time, so this replaces
+another plugin's until the crew is gone. `group = false` under `[crew]` (settings
+screen: Agents) leaves the order alone; an agent then says whose it is, `for 💎
+chocs-cat/corral`, instead of `└`.
+
+The commands that change a crew report at once. The plugin runs `corral herdr
+sync` when an agent's state changes, a tab is renamed or closes, and after a
+herdr restart, which forgets the values. You can run it too: it reports only
+what differs.
+
 ### Starting fresh
 
 `corral --fresh`, run from a plain terminal, starts herdr over. It starts the
@@ -382,6 +435,7 @@ install = false                     # don't offer or update corral's agent plugi
 
 [crew]
 finished = "keep"                   # leave a finished worker's tab open; default "close"
+group = false                       # keep herdr's own order in its agents list; default true
 ```
 
 ### The utility tab's layout

@@ -22,7 +22,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
-from corral import config, crew, labels, tools
+from corral import config, crew, labels, sidebar, tools
 from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
 from corral.crew import Crew, CrewError
 from corral.herdr import Agent, Herdr, HerdrError, Pane, Snapshot, Workspace
@@ -386,7 +386,7 @@ def name_orchestrator(h: Herdr, cfg: Config, *, report: Report = _quiet) -> Name
     if not label:
         report("orchestrator_tab is empty; tab not renamed")
         if in_pane():
-            _head_crew(h, report)
+            _head_crew(h, cfg, report)
         return NameResult("off")
     if not in_pane():
         raise ConfigError("not running inside a herdr pane; no tab to name")
@@ -399,7 +399,7 @@ def name_orchestrator(h: Herdr, cfg: Config, *, report: Report = _quiet) -> Name
         error = str(e)
     else:
         report(f"named this tab {label} ({tab})")
-    _head_crew(h, report)  # after the rename: the records hold the tab's name
+    _head_crew(h, cfg, report)  # after the rename: the records hold the tab's name
     return NameResult("failed" if error else "renamed", label, tab, error)
 
 
@@ -433,7 +433,7 @@ def _changing_crews(h: Herdr) -> Generator[tuple[list[Crew], Snapshot]]:
         yield crews, snap
 
 
-def _head_crew(h: Herdr, report: Report) -> None:
+def _head_crew(h: Herdr, cfg: Config, report: Report) -> None:
     """Record this session as the head of a crew. Again for one it already
     heads changes nothing, unless its run ended: that starts the next run."""
     try:
@@ -449,10 +449,13 @@ def _head_crew(h: Herdr, report: Report) -> None:
                 mine.ended, mine.goal = False, ""
     except (CrewError, HerdrError) as e:
         report(f"FAILED to record this session's crew — {e}", error=True)
+    else:
+        _show_crews(h, cfg, report)
 
 
 def _record(
     h: Herdr,
+    cfg: Config,
     report: Report,
     *,
     pane: str = "",
@@ -483,19 +486,20 @@ def _record(
                 worker.follow(p, snap)
                 mine.workers.append(worker)
                 mine.ended = False
-        return True
     except (CrewError, HerdrError) as e:
         report(f"  FAILED to record {pane or space} in this session's crew — {e}", error=True)
         return False
+    _show_crews(h, cfg, report)
+    return True
 
 
 def _record_tab(
-    h: Herdr, report: Report, res: TabResult, issue: int | None, pr: int | None
+    h: Herdr, cfg: Config, report: Report, res: TabResult, issue: int | None, pr: int | None
 ) -> None:
     """Record the agent tab `res` when this command added it (DEC-40)."""
     if res.action != "added" or not res.agent:
         return
-    if not _record(h, report, pane=res.pane, issue=issue, pr=pr) and (issue or pr):
+    if not _record(h, cfg, report, pane=res.pane, issue=issue, pr=pr) and (issue or pr):
         report(f"  issue and pull request not recorded for {res.label}: it is in no crew")
 
 
@@ -583,7 +587,10 @@ def _own_worker(found: list[Crew], me: Pane, pane: str) -> crew.Worker:
 
 
 def _change_crew(
-    h: Herdr, change: Callable[[list[Crew], Snapshot, Pane], CrewResult], report: Report
+    h: Herdr,
+    cfg: Config,
+    change: Callable[[list[Crew], Snapshot, Pane], CrewResult],
+    report: Report,
 ) -> CrewResult:
     """Run `change` on the records, for the session in this pane. A refusal
     or a record that can't be saved is the result's error, and then nothing
@@ -594,7 +601,6 @@ def _change_crew(
     try:
         with _changing_crews(h) as (found, snap):
             res = change(found, snap, h.own_pane())
-        return res
     except (_Refused, CrewError) as e:
         if res and res.closed:
             res.error = str(e)
@@ -602,22 +608,24 @@ def _change_crew(
         action = "refused" if isinstance(e, _Refused) else "failed"
         report(f"{action.upper()} — {e}", error=True)
         return CrewResult(action, error=str(e))
+    _show_crews(h, cfg, report)
+    return res
 
 
-def crew_goal(h: Herdr, text: str, *, report: Report = _quiet) -> CrewResult:
+def crew_goal(h: Herdr, cfg: Config, text: str, *, report: Report = _quiet) -> CrewResult:
     """Set the goal of the crew this session heads; "" clears it."""
 
     def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
         _own_crew(found, me).goal = _one_line(text)
         return CrewResult("set")
 
-    res = _change_crew(h, change, report)
+    res = _change_crew(h, cfg, change, report)
     if res.ok:
         report("goal set" if _one_line(text) else "goal cleared")
     return res
 
 
-def crew_add(h: Herdr, pane: str, *, report: Report = _quiet) -> CrewResult:
+def crew_add(h: Herdr, cfg: Config, pane: str, *, report: Report = _quiet) -> CrewResult:
     """Put an agent this session opened before it headed a crew in its crew.
     corral didn't see it opened, so it never closes it."""
 
@@ -637,7 +645,7 @@ def crew_add(h: Herdr, pane: str, *, report: Report = _quiet) -> CrewResult:
         mine.ended = False
         return CrewResult("added", pane)
 
-    res = _change_crew(h, change, report)
+    res = _change_crew(h, cfg, change, report)
     if res.ok:
         report(f"added {pane} to the crew")
     return res
@@ -645,6 +653,7 @@ def crew_add(h: Herdr, pane: str, *, report: Report = _quiet) -> CrewResult:
 
 def crew_report(
     h: Herdr,
+    cfg: Config,
     pane: str | None = None,
     *,
     issue: str | None = None,
@@ -681,7 +690,7 @@ def crew_report(
             worker.ask(question, agent, mid_turn=mid_turn)
         return CrewResult("reported", worker.pane)
 
-    res = _change_crew(h, change, report)
+    res = _change_crew(h, cfg, change, report)
     if res.ok:
         report(f"reported for {res.pane}")
     return res
@@ -733,7 +742,7 @@ def crew_finish(
         worker.open, res.closed = False, True
         return res
 
-    res = _change_crew(h, change, report)
+    res = _change_crew(h, cfg, change, report)
     if res.action == "finished":
         detail = " and closed" if res.closed else (f" ({res.note})" if res.note else "")
         report(f"finished {res.pane}{detail}")
@@ -742,7 +751,7 @@ def crew_finish(
     return res
 
 
-def crew_end(h: Herdr, *, report: Report = _quiet) -> CrewResult:
+def crew_end(h: Herdr, cfg: Config, *, report: Report = _quiet) -> CrewResult:
     """Say the run is over. Workers still open stay listed until their tabs
     close; with none, the crew is forgotten."""
 
@@ -751,10 +760,115 @@ def crew_end(h: Herdr, *, report: Report = _quiet) -> CrewResult:
         mine.ended = True
         return CrewResult("ended", left=[w.pane for w in mine.workers if w.open])
 
-    res = _change_crew(h, change, report)
+    res = _change_crew(h, cfg, change, report)
     if res.ok:
         report("run ended" + (f"; still open: {', '.join(res.left)}" if res.left else ""))
     return res
+
+
+# --- herdr's sidebar (DEC-41, DEC-42) ----------------------------------------------
+
+
+@dataclass
+class SyncResult:
+    """Bringing herdr's sidebar to what the records say."""
+
+    action: str  # synced | waiting (another sync is about to do it) | not-connected | failed
+    changed: list[str] = field(default_factory=list)  # the panes reported
+    view: str = ""  # the agents list's order: set | cleared | "" (as it was)
+    error: str = ""
+
+
+def herdr_connected(h: Herdr) -> bool:
+    """Whether corral's herdr plugin is linked and enabled. If herdr can't
+    say, it isn't: a line missing costs less than changing the sidebar of
+    someone who never connected corral."""
+    try:
+        return h.plugins().get(sidebar.PLUGIN_ID, False)
+    except HerdrError as e:
+        if e.code == "herdr_missing":
+            raise
+        return False
+
+
+def herdr_sync(h: Herdr, config_file: Path) -> SyncResult:
+    """Bring what herdr shows to what the crew records and herdr's own state
+    say, reporting only what differs. The one way corral reports anything to
+    herdr's sidebar: nothing goes there unless corral is connected. Raises
+    CrewError, HerdrError or ConfigError, with nothing cleared, when the
+    records, herdr or the settings can't be read. The settings are read here,
+    like the records: a caller's may be older than what is on disk."""
+    if not herdr_connected(h):
+        return SyncResult("not-connected")
+    with crew.showing(h.socket()) as mine:
+        if not mine:
+            return SyncResult("waiting")
+        cfg = config.load_sidebar(config_file)
+        with _changing_crews(h) as (found, snap):
+            pass  # reports are slow, so they wait until the records are unlocked
+        want = sidebar.agents(found, snap, cfg)
+        res = SyncResult("synced")
+        for pane in snap.panes:
+            name, values = sidebar.patch(pane, want.get(pane.id) or sidebar.Shown())
+            if name is None and not values:
+                continue
+            try:
+                h.report_pane(pane.id, sidebar.SOURCE, name, values)
+            except HerdrError as e:
+                if e.code != "pane_not_found":  # else it closed since the look
+                    raise
+            else:
+                res.changed.append(pane.id)
+        res.view = _order_agents(h, any(sidebar.ORDER in s.values for s in want.values()))
+        return res
+
+
+def _order_agents(h: Herdr, grouped: bool) -> str:
+    """Set corral's view of the agents list, or clear it, unless it is so
+    already. Another plugin's is replaced only by a crew, and never cleared."""
+    source, label = h.agent_view()
+    mine = source == sidebar.VIEW_SOURCE
+    if not grouped:
+        if mine:
+            h.clear_agent_view(sidebar.VIEW_SOURCE)
+        return "cleared" if mine else ""
+    want, sort = sidebar.view(sidebar.user_sort())
+    if mine and label == want:
+        return ""
+    h.set_agent_view(sidebar.VIEW_SOURCE, want, sort)
+    return "set"
+
+
+def _show_crews(h: Herdr, cfg: Config, report: Report) -> None:
+    """Sync after a command changed a crew, which no herdr event tells the
+    plugin. Whatever goes wrong here, the command itself worked."""
+    try:
+        herdr_sync(h, cfg.path or config.config_path())
+    except Exception as e:
+        report(f"  couldn't update herdr's sidebar — {e}", error=True)
+
+
+def write_herdr_plugin(config_file: Path) -> Path:
+    """Write corral's herdr plugin under the XDG data directory, for this
+    corral with its state directory and `config_file`; returns its directory,
+    for `herdr plugin link`."""
+    base = os.environ.get("XDG_DATA_HOME") or "~/.local/share"
+    data = expand_user(base)
+    if data is None:
+        raise ConfigError(f"$XDG_DATA_HOME: {base}: no such user")
+    folder = data.absolute() / "corral" / "herdr-plugin"
+    text = sidebar.manifest(
+        sidebar.own_command(sys.argv[0]), crew.state_home().absolute(), config_file.absolute()
+    )
+    target = folder / sidebar.MANIFEST
+    tmp = target.with_suffix(".tmp")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(target)
+    except OSError as e:
+        raise ConfigError(f"{target}: can't write corral's herdr plugin: {e}") from e
+    return folder
 
 
 # --- building blocks ----------------------------------------------------------
@@ -1039,7 +1153,7 @@ def up(
 
     ws, tab1, pane1 = h.create_workspace(cwd, label)
     report(f"workspace {ws} '{label}' -> {cwd}")
-    _record(h, report, space=ws)
+    _record(h, cfg, report, space=ws)
     res = UpResult(ws, label, cwd, "created")
     if cfg.utility.enabled:
         _, error = build_utility_tab(h, cfg, tab1, pane1, cwd, label, report)
@@ -1053,7 +1167,8 @@ def up(
                 h, cfg, ws, cwd, s, timeout_ms=timeout_ms, prompt=prompt, report=report, snap=snap
             )
         )
-        _record_tab(h, report, res.tabs[-1], issue, pr)  # before its prompt: it may report at once
+        # Before its prompt: it may report at once.
+        _record_tab(h, cfg, report, res.tabs[-1], issue, pr)
         snap = h.snapshot()
     if prompt is not None:
         prompt_tabs(h, res.tabs, prompt, report)
@@ -1125,7 +1240,8 @@ def tab(
                 snap=snap,
             )
         )
-        _record_tab(h, report, out[-1], issue, pr)  # before its prompt: it may report at once
+        # Before its prompt: it may report at once.
+        _record_tab(h, cfg, report, out[-1], issue, pr)
         snap = h.snapshot()
     if prompt is not None:
         prompt_tabs(h, out, prompt, report)

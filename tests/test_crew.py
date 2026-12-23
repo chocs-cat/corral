@@ -170,7 +170,7 @@ def test_a_new_session_in_the_orchestrators_old_pane_heads_no_crew(herdr, cfg, r
     herdr.restart()
     assert session(herdr, root) == boss
     herdr.rename_tab(herdr.panes[boss]["tab"], "💎")
-    assert ops.crew_goal(herdr, "x").action == "refused"
+    assert ops.crew_goal(herdr, cfg, "x").action == "refused"
     [c] = look(herdr)
     assert (c.head, [w.pane for w in c.workers]) == (None, [pane])
 
