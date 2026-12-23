@@ -907,11 +907,22 @@ in herdr's config. Without the plugin corral reports nothing to herdr.
   `herdr config check` before replacing the file, and doesn't touch it when
   that fails; keeps a backup; then runs `herdr server reload-config`. It uses
   `$HERDR_CONFIG_PATH`, else herdr's own default path.
+- **corral only adds text to it.** Nothing the user wrote is changed, moved or
+  reformatted. Where the file leaves no place to add a part, such as an inline
+  `ui` table, that part is left alone and `corral herdr print` is offered.
+  Rewriting such a table, as corral does in its own config (DEC-29), was turned
+  down: this file is the user's and another program's.
 - **A customized part is never replaced.** The agents list, the spaces list
   and the tab bar entry are separate parts. One the user has set is left alone,
   and `corral herdr print` is offered for it.
 - **`remove` takes out only what corral added,** with the plugin, the values
   and the agent view. A part edited since is left alone and named.
+- **What corral added is on record:** the exact text and the file it went in,
+  in corral's XDG state directory. `remove` takes out that text and no other, so
+  a layout placed by hand stays, and so does everything if the record is lost;
+  corral then names what is left. Recognizing corral's layout by what it says
+  was turned down, as it would take out one the user placed. So were marker
+  comments, which the user may have copied along with it.
 - **After an upgrade** corral refreshes its plugin without asking, where it
   would otherwise offer, but asks again before changing the layout. Someone who
   placed the printed layout by hand is told that it changed; corral doesn't
