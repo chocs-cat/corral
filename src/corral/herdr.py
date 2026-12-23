@@ -353,7 +353,8 @@ class Herdr:
 
     def check_config(self, path: str | os.PathLike[str]) -> str:
         """What herdr finds wrong with a config file, "" for nothing. Needs no
-        server and changes nothing."""
+        server and changes nothing. HerdrError "no_config_check" from a herdr
+        too old to have the command."""
         try:
             r = subprocess.run(
                 [self.binary, "config", "check"],
@@ -366,6 +367,8 @@ class Herdr:
         except (OSError, subprocess.TimeoutExpired) as e:
             raise HerdrError("", f"{self.binary} config check: {e}") from e
         said = (r.stdout + r.stderr).strip()
+        if r.returncode == 2:  # what herdr exits with for a command it doesn't know
+            raise HerdrError("no_config_check", said)
         return "" if r.returncode == 0 else said or f"exit {r.returncode}"
 
     def agent_view(self) -> tuple[str, str]:

@@ -255,6 +255,15 @@ herdr's config alone, for a user who puts the printed layout there. It gives
 - `diff` is the change to the file at `config`, and `backup` the path of the file
   as it was. After `failed` the config is as it was, unless `error` says otherwise.
 
+`corral herdr remove` disconnects it, also **only when the user asks**, with the
+same `--dry-run`, `--yes` and JSON. `action` is then `removed`, `current` (nothing
+to take out), `planned`, `needs-yes` or `failed`. `plugin` is `removed`, `missing`
+or `not-corrals` (linked from another folder: left alone). A part is `removed`,
+`missing`, `edited` (changed since corral added it) or `not-corrals` (the user put
+it there); the last two stay in the file, so tell the user. It takes out only text
+corral has on record, never a layout placed by hand. When it `failed` with `parts`
+filled in, the config was done and the rest wasn't: run it again.
+
 ## Stopping agents, closing workspaces
 
 ```sh

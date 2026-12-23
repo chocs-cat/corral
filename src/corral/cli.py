@@ -6,8 +6,9 @@
     corral tab SPEC... ...      open agent tab(s)
     corral name-orchestrator    make this session an orchestrator, and name its tab
     corral crew [goal|add|report|finish|end]  an orchestrator's crew: show or update it
-    corral herdr [install|print|sync]  crews in herdr's sidebar: what is connected;
-                                connect; the layout for herdr's config; report them again
+    corral herdr [install|remove|print|sync]  crews in herdr's sidebar: what is
+                                connected; connect; disconnect; the layout for
+                                herdr's config; report them again
     corral stop TARGET... ...   stop agents
     corral close WS... ...      close whole workspaces
     corral reveal [TARGET]      open a folder in the file manager
@@ -280,6 +281,10 @@ def cmd_herdr_install(ctx: Ctx) -> int:
         _config_file(ctx),
         plugin_only=ctx.args.plugin_only,
     )
+
+
+def cmd_herdr_remove(ctx: Ctx) -> int:
+    return _herdr_change(ctx, "Disconnect corral from herdr this way?", ops.herdr_remove)
 
 
 def cmd_herdr_sync(ctx: Ctx) -> int:
@@ -1050,6 +1055,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="leave herdr's config alone, for a layout you put there yourself",
     )
     hi.set_defaults(func=cmd_herdr_install, load=config.load_sidebar)
+    hr = hd_sub.add_parser(
+        "remove",
+        parents=[common, changes],
+        help="take out what install added",
+        description="Disconnect corral from herdr: take corral's text out of herdr's config, by "
+        "its record of what `corral herdr install` added, then take out its herdr plugin and "
+        "clear what it showed in herdr's lists. It shows the exact change, asks, has herdr check "
+        "the result and keeps the old file, as install does. A part you have edited since, or "
+        "put there yourself, is left alone and named. The crew records stay.",
+    )
+    hr.set_defaults(func=cmd_herdr_remove, load=config.load_sidebar)
     pr = hd_sub.add_parser(
         "print",
         parents=[common],

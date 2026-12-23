@@ -118,6 +118,7 @@ corral name-orchestrator                # make this session an orchestrator; nam
 corral crew                             # orchestrators, their agents and what each is on
 corral herdr                            # whether herdr's sidebar shows them
 corral herdr install                    # make it: shows the change and asks first
+corral herdr remove                     # take that out again
 corral stop "Opus•high"                 # by tab label, agent name or pane id
 corral close courses --dry-run          # what closing would take with it
 corral reveal shop/api                  # open its folder in Finder (xdg-open on Linux)
@@ -220,6 +221,13 @@ There are two ways:
   problem already in the file stops it too.
 - The file as it was is kept beside it, as `config.toml.bak-corral-<time>`. If
   herdr doesn't take the new one, the old one is put back.
+
+**`corral herdr remove`** takes out what `install` added and clears what corral
+showed in herdr, with the same questions, checks and backup. corral keeps a
+record of the text it added and removes only that: a part you have edited since,
+or a layout you put there yourself, stays, and `remove` names it. The records of
+your crews stay too. It clears the lists of the herdr session it reaches; any
+other loses the values when it restarts.
 
 A crew then looks like this in the agents list:
 

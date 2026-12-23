@@ -80,6 +80,11 @@ def parse(data: bytes) -> dict:
     return tomllib.loads(_split_bom(data)[1].decode("utf-8"))
 
 
+def is_blank(data: bytes) -> bool:
+    """Whether a config has nothing in it, comments included."""
+    return not _split_bom(data)[1].strip()
+
+
 def _parsed(data: bytes) -> dict:
     try:
         return parse(data)

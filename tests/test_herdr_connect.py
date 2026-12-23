@@ -1,4 +1,5 @@
-"""`corral herdr install` (DEC-42): the real wrapper and a stub `herdr`, on
+"""`corral herdr install` and `remove` (DEC-42): the files and the plugin with
+the real wrapper and a stub `herdr`, what herdr shows with FakeHerdr, all on
 temporary files."""
 
 import io
@@ -8,8 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from corral import cli, sidebar
+from corral import cli, crew, ops, sidebar
 from corral import herdr_config as hc
+from tests.crew_helpers import hire, session
 from tests.herdr_stub import StubHerdr, change, tree
 
 MINE = b"# mine\n[ui]\nmouse = true # yes\n"
@@ -311,3 +313,221 @@ def test_backups_never_replace_a_file(install, conf, monkeypatch):
         conf.write_bytes(text)
         backups.append(Path(install("--yes")[1]["backup"]))
     assert [b.read_bytes() for b in backups] == [b"a = 1\n", b"a = 2\n"]
+
+
+# --- remove ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def remove(capsys):
+    return lambda *argv: change(capsys, cli.main, "remove", *argv)
+
+
+def actions(out: dict) -> list[str]:
+    assert [p["name"] for p in out["parts"]] == PARTS
+    return [p["action"] for p in out["parts"]]
+
+
+@pytest.mark.parametrize("server", [True, False])
+def test_it_takes_out_what_install_added(install, remove, stub, conf, home, server):
+    install("--yes")
+    if server:
+        stub.set("server", "0.9.4")  # an older herdr doesn't stop it
+        stub.set("version", "0.9.4")
+    old = conf.read_bytes()
+    code, out = remove("--yes")
+    assert (code, out["action"], out["plugin"], out["error"]) == (0, "removed", "removed", "")
+    assert actions(out) == ["removed"] * 3
+    assert (conf.read_bytes(), conf.stat().st_mode & 0o777) == (MINE, 0o640)
+    assert Path(out["backup"]).read_bytes() == old
+    assert "-[ui.sidebar.agents]\n" in out["diff"]
+    assert (stub.root, hc.load(conf)) == ("", None)
+    assert not (home / ".local/share/corral/herdr-plugin").exists()
+
+    before = tree(conf.parent, home)
+    code, out = remove()  # nothing left: no --yes needed
+    assert (code, out["action"], out["plugin"], actions(out)) == (
+        0, "current", "missing", ["missing"] * 3,
+    )  # fmt: skip
+    assert tree(conf.parent, home) == before
+
+
+def test_a_file_corral_created_goes_unless_something_else_is_in_it(install, remove, conf):
+    for since in (b"", b"onboarding = false\n"):
+        conf.unlink(missing_ok=True)
+        install("--yes")
+        conf.write_bytes(since + conf.read_bytes())
+        code, out = remove("--yes")
+        assert (code, out["action"]) == (0, "removed")
+        assert (conf.read_bytes() if conf.exists() else b"") == since
+        assert conf.exists() is bool(since)
+
+
+def test_remove_follows_a_symlink(install, remove, conf, tmp_path):
+    real = tmp_path / "real.toml"
+    conf.rename(real)
+    conf.symlink_to(real)
+    install("--yes")
+    assert remove("--yes")[0] == 0
+    assert (conf.is_symlink(), real.read_bytes()) == (True, MINE)
+
+
+def test_an_edited_part_and_the_users_own_stay(install, remove, conf, capsys):
+    install("--yes")
+    text = conf.read_bytes().replace(b"interval_seconds = 5", b"interval_seconds = 9")
+    conf.write_bytes(text)
+    code, out = remove("--yes")
+    assert (code, actions(out)) == (0, ["removed", "removed", "edited"])
+    assert hc.parse(conf.read_bytes())["ui"].keys() == {"mouse", "tab_bar_right"}
+    assert actions(remove("--yes")[1]) == ["missing", "missing", "edited"]  # still known
+
+    # Put there by hand, exactly as printed: no record, so it isn't corral's.
+    conf.write_bytes(MINE)
+    remove("--yes")
+    conf.write_bytes(hc.add(MINE, sidebar.layout())[0])
+    before = conf.read_bytes()
+    code, out = remove("--yes")
+    assert (code, out["action"], actions(out)) == (0, "current", ["not-corrals"] * 3)
+    assert conf.read_bytes() == before
+    assert cli.main(["herdr", "remove"]) == 0
+    assert "agents list: left alone" in capsys.readouterr().out
+
+
+def test_a_record_for_another_file_takes_nothing_out(install, remove, conf, tmp_path, monkeypatch):
+    install("--yes")
+    other = tmp_path / "other.toml"
+    other.write_bytes(conf.read_bytes())
+    monkeypatch.setenv("HERDR_CONFIG_PATH", str(other))
+    code, out = remove("--yes")
+    assert (code, actions(out), out["backup"]) == (0, ["not-corrals"] * 3, "")
+    assert out["plugin"] == "removed"
+    assert other.read_bytes() == conf.read_bytes()
+    assert hc.load(conf)
+
+
+def test_remove_without_a_yes_changes_nothing(install, remove, stub, everything, terminal):
+    install("--yes")
+    before, root = everything(), stub.root
+    assert remove("--dry-run")[0] == 0
+    code, out = remove()
+    assert (code, out["action"], actions(out)) == (1, "needs-yes", ["removed"] * 3)
+    terminal("n\n")
+    assert cli.main(["herdr", "remove"]) == 1
+    assert (everything(), stub.root) == (before, root)
+
+
+@pytest.mark.parametrize("kind", ["broken", "bad record", "refused", "changed", "not taken"])
+def test_a_config_it_cant_edit_stops_it_before_anything(
+    install, remove, conf, stub, everything, terminal, kind
+):
+    install("--yes")
+    if kind == "broken":
+        conf.write_bytes(b"[ui")
+    elif kind == "bad record":
+        hc.record_file(conf).write_text("{")
+    elif kind == "refused":
+        conf.write_bytes(conf.read_bytes() + b"[x]\nBAD = 1\n")
+    elif kind == "not taken":
+        stub.set("server", "0.9.4")
+        stub.set("reload", "mouse")
+    before, root = everything(), stub.root
+    if kind == "changed":
+        now = conf.read_bytes() + b"# more\n"
+        terminal("y\n", lambda: conf.write_bytes(now))
+        assert cli.main(["herdr", "remove"]) == 1
+        assert conf.read_bytes() == now
+        assert hc.load(conf)
+    else:
+        code, out = remove("--yes")
+        assert (code, out["action"], out["parts"], bool(out["error"])) == (1, "failed", [], True)
+        assert everything() == before
+    assert stub.root == root
+
+
+def test_a_plugin_that_doesnt_go_is_said_and_tried_again(install, remove, conf, stub):
+    install("--yes")
+    stub.set("server", "0.9.4")
+    stub.set("unlink-fails")
+    code, out = remove("--yes")
+    assert (code, out["action"], actions(out)) == (1, "failed", ["removed"] * 3)
+    assert "herdr's config is done" in out["error"]
+    assert conf.read_bytes() == MINE
+    stub.unset("unlink-fails")
+    code, out = remove("--yes")
+    assert (code, out["action"], stub.root) == (0, "removed", "")
+
+
+def test_a_plugin_linked_from_elsewhere_and_other_files_stay(install, remove, stub, home):
+    install("--yes")
+    stub.set("root", "/elsewhere")
+    code, out = remove("--yes")
+    assert (code, out["plugin"], stub.root) == (0, "not-corrals", "/elsewhere")
+    install("--yes")
+    folder = home / ".local/share/corral/herdr-plugin"
+    (folder / "mine.txt").write_text("hi")
+    remove("--yes")
+    assert [f.name for f in folder.iterdir()] == ["mine.txt"]
+
+
+# --- what herdr shows, with FakeHerdr --------------------------------------------------
+
+
+@pytest.fixture
+def shown(conf, herdr, cfg, root, boss, run, sync):
+    """A connected herdr showing a crew, and an agent named by someone else."""
+    assert run("herdr", "install", "--yes") == 0
+    hire(herdr, cfg, root, issue=149)
+    other = session(herdr, root)
+    sync()
+    herdr.report_pane(other, "someone", "Theirs", {"mood": "good"})
+    herdr.report_workspace(herdr.panes[other]["ws"], "someone", {"theirs": "1"})
+    assert herdr.view
+    assert corrals(herdr)
+    return other
+
+
+def corrals(herdr) -> list[str]:
+    where = [*herdr.panes.values(), *herdr.ws.values()]
+    return [k for w in where for k in w["tokens"] if k.startswith(sidebar.PREFIX)]
+
+
+def test_it_clears_what_corral_showed_and_nothing_else(herdr, shown, run, sync):
+    crews = crew.load(herdr.socket_path)
+    herdr.calls.clear()
+    assert run("herdr", "remove", "--yes") == 0
+    assert herdr.calls[0][0] == "drop_plugin"  # first, or a hook reports them again
+    assert (corrals(herdr), herdr.view, herdr.linked) == ([], {}, {})
+    names = {p: v["name"] for p, v in herdr.panes.items() if v["name"]}
+    assert names == {shown: "Theirs"}
+    assert herdr.panes[shown]["tokens"] == {"mood": "good"}
+    assert herdr.ws[herdr.panes[shown]["ws"]]["tokens"] == {"theirs": "1"}
+    assert crew.load(herdr.socket_path) == crews  # the records stay
+    sync()
+    assert corrals(herdr) == []
+
+
+def test_values_left_by_a_plugin_unlinked_by_hand_are_cleared(herdr, shown, run):
+    herdr.drop_plugin(sidebar.PLUGIN_ID)
+    run("herdr", "remove", "--yes")
+    assert corrals(herdr) == []
+    herdr.linked[sidebar.PLUGIN_ID] = True  # from elsewhere: it is still connected
+    herdr.roots.clear()
+    run("herdr", "sync")
+    assert corrals(herdr)
+    run("herdr", "remove", "--yes")
+    assert corrals(herdr)
+
+
+def test_a_sync_that_waited_out_a_remove_reports_nothing(herdr, shown, run, monkeypatch, tmp_path):
+    """One that found the plugin linked, then had to wait for its turn."""
+    real = crew.showing
+
+    def after_remove(socket: str, *, must: bool = False):
+        if not must:
+            monkeypatch.setattr(crew, "showing", real)
+            run("herdr", "remove", "--yes")
+        return real(socket, must=must)
+
+    monkeypatch.setattr(crew, "showing", after_remove)
+    assert ops.herdr_sync(herdr, tmp_path / "none.toml").action == "not-connected"
+    assert corrals(herdr) == []
