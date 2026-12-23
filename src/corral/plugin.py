@@ -33,7 +33,7 @@ from pathlib import Path
 from corral import __version__, config
 from corral.crew import CrewError, lock, state_home
 from corral.harnesses import HARNESSES, known
-from corral.sidebar import own_command
+from corral.sidebar import command_gone, own_command
 
 MARKETPLACE = "corral"  # its name, from .claude-plugin/marketplace.json
 PLUGIN = "corral"
@@ -104,8 +104,8 @@ def _written() -> dict[str, bytes | None]:
 
 def folder_missing() -> bool:
     """Whether a harness finds no marketplace in corral's folder."""
-    names = [p.name for p in (SHIPPED / MANIFESTS).glob("*.json")]
-    return not all((folder() / MANIFESTS / name).is_file() for name in names)
+    here = folder() / MANIFESTS
+    return not all((here / name).is_file() for name in ("marketplace.json", "plugin.json"))
 
 
 def _write_folder() -> bool:
@@ -541,8 +541,10 @@ def install_all(names: list[str] | None = None, *, dry_run: bool = False) -> lis
 # --- the automatic path (DEC-33 "What the automatic path does") -------------
 
 OFFER = "offer"  # the plugin is missing: ask
-REFRESH = "refresh"  # installed but not current: update it, unasked
-LOCAL = "local"  # the marketplace is a local path: leave it alone
+REFRESH = "refresh"  # from corral's folder but not current: update it, unasked
+MOVE = "move"  # from GitHub, or an update that stopped halfway: the same
+LOCAL = "local"  # the marketplace is another local path: leave it alone
+DISABLED = "disabled"  # and updating it would turn it on: leave it alone
 CURRENT = "current"  # nothing to do
 MISSING = "missing"  # the harness isn't installed
 UNREADABLE = "unreadable"  # its plugin state couldn't be read: say so
@@ -563,7 +565,7 @@ class Decision:
 
 
 def decide_one(st: PluginStatus) -> Decision:
-    """What the automatic path does with one harness, by DEC-33's table. A
+    """What the automatic path does with one harness, by DEC-33's list. A
     local-path marketplace wins over a missing plugin: only `corral plugin
     install` replaces a contributor's checkout."""
     if not st.installed:
@@ -573,22 +575,80 @@ def decide_one(st: PluginStatus) -> Decision:
     if st.local and not st.ours:
         return Decision(st, LOCAL)
     if not st.plugin_installed:
-        return Decision(st, OFFER)
-    return Decision(st, CURRENT if st.current else REFRESH)
+        halfway = not st.source and _key(st.name) in _load().unfinished
+        return Decision(st, MOVE if halfway else OFFER)
+    if st.name == "codex" and st.enabled is False:
+        return Decision(st, DISABLED)
+    if st.current:
+        return Decision(st, CURRENT)
+    return Decision(st, REFRESH if st.ours else MOVE)
+
+
+def _kept_by_another() -> bool:
+    """Whether another corral keeps the plugin up to date, and is still there:
+    then this one leaves it alone, unless told to install it."""
+    keeper, me = _load().keeper, own_command(sys.argv[0])
+    if not keeper or keeper == me or command_gone(keeper):
+        return False
+    # One corral may be on PATH by two names. Not so for `python -m corral`:
+    # different environments' interpreters can be links to the same one.
+    return not (len(keeper) == len(me) == 1 and _same_path(keeper[0], me[0]))
 
 
 def decide() -> list[Decision]:
-    """The automatic path's decision for each harness. The caller checks the
-    config's off switch first: with it off nothing is looked at."""
+    """The automatic path's decision for each harness; none, without a look at
+    them, when another corral keeps the plugin. The caller checks the config's
+    off switch first: with it off nothing is looked at. Raises PluginError or
+    ConfigError when a missing folder can't be written back."""
+    if _kept_by_another():
+        return []
+    # Codex can't be read without the folder. Only where corral has installed
+    # the plugin before: nobody else gets a folder without having said yes.
+    if _load().keeper and folder_missing() and any(_which(h.name) for h in HARNESSES):
+        with _turn():
+            if _kept_by_another():
+                return []
+            _take_over()
     return [decide_one(st) for st in status()]
 
 
-def refresh(d: Decision) -> InstallResult:
-    """Update a stale plugin (a REFRESH decision). Never reached
-    for a local-path marketplace, which `install` would replace."""
-    if d.action != REFRESH:
+def _act(name: str, wanted: tuple[str, ...]) -> InstallResult | None:
+    """Install into one harness what `decide` found to do, if it is still one
+    of `wanted`: another corral, or the user, may have acted since. None when
+    it isn't."""
+    try:
+        with _turn():
+            if _kept_by_another():
+                return None
+            st = status_of(name)
+            if decide_one(st).action not in wanted:
+                return None
+            wrote = _take_over()
+            return _bring(status_of(name) if wrote else st, wrote)
+    except PluginError as e:
+        return InstallResult(name, "failed", error=str(e))
+
+
+def refresh(d: Decision) -> InstallResult | None:
+    """Update a stale plugin, or move one from GitHub to corral's folder (a
+    REFRESH or MOVE decision); None when there is nothing left to do."""
+    if d.action not in (REFRESH, MOVE):
         raise ValueError(f"{d.name}: nothing to update ({d.action})")
-    return install(d.name)
+    return _act(d.name, (REFRESH, MOVE))
+
+
+def install_offered(offered: list[Decision]) -> list[InstallResult]:
+    """Install the plugin where the user said yes to the offer."""
+    return [_act(d.name, (OFFER,)) or _meanwhile(d.name) for d in offered]
+
+
+def _meanwhile(name: str) -> InstallResult:
+    """The result where the offer no longer fits when it is answered."""
+    st = status_of(name)
+    if st.current:
+        return InstallResult(name, "current", [], st.registered, st.plugin_version)
+    why = "its setup changed while corral asked; `corral plugin` shows it"
+    return InstallResult(name, "failed", error=why)
 
 
 # How often an interactive CLI command looks (DEC-33 "How often the CLI
@@ -632,17 +692,10 @@ def record_look(now: float | None = None, what: str = "plugin") -> None:
         pass
 
 
-def install_offered(offered: list[Decision]) -> list[InstallResult]:
-    """Install the plugin where the user said yes to the offer."""
-    return [install(d.name) for d in offered]
-
-
 def stop_offering(path: Path) -> None:
     """ "Don't ask again": save installing as off in the config file at
     `path` (DEC-33), from the file as it is now, so a session's --root
     doesn't land in it. Raises ConfigError when it can't be saved."""
-    from corral import config  # config imports nothing of this module's
-
     cfg = config.load_file(path)
     cfg.plugin_install = False
     config.save(cfg, path)

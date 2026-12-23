@@ -487,8 +487,10 @@ It changes the harnesses' settings: run it with `--dry-run` first and ask before
 installing. A running session picks the plugin up when restarted.
 
 On its own, corral offers the plugin when the TUI starts and when a command
-runs at a terminal (at most daily), re-pins a stale one without asking, and
-leaves a local-path marketplace alone. A `--json` or non-terminal run never
+runs at a terminal (at most daily), updates a stale one and moves one installed
+from GitHub to its own `folder` without asking. It leaves alone a checkout's
+marketplace, a plugin disabled in Codex, and everything while the corral that
+last installed the plugin is another one and still there. A `--json` or non-terminal run never
 does any of that, so your commands change no harness setup. The config's
 `[plugin] install = false` turns it off; `corral plugin install` works
 either way.

@@ -668,12 +668,23 @@ install, not now (asked again next time), or don't ask again. It is
 installed at user level with the harness's own plugin commands. The plugin
 ships with corral, which installs it from its own copy in
 `~/.local/share/corral/agent-plugin` (under `$XDG_DATA_HOME` if set), so the
-skills describe the commands you have and nothing is downloaded. After you upgrade corral, or if you
-installed the plugin by hand, corral re-pins and updates it without asking.
-A marketplace added from a local checkout is left alone. A command looks at
-most once a day (and after an upgrade), keeping the time of its last look in
-`~/.local/state/corral` (`$XDG_STATE_HOME/corral`); a `--json` or piped run
-never looks, so scripts and agents change nothing.
+skills describe the commands you have and nothing is downloaded.
+
+After you upgrade corral, it updates the plugin without asking, and a plugin
+installed from GitHub, as earlier versions of corral did, moves over to
+corral's own copy; corral says so in one line. It leaves alone:
+
+- a `corral` marketplace added from a local checkout;
+- a plugin you disabled in Codex, whose commands can't update it without turning
+  it on (in Claude Code it is updated and stays disabled);
+- the plugin another corral installed, such as when you try a checkout, as long
+  as that corral is still there. `corral plugin install` hands it to the corral
+  you run it from.
+
+A command looks at most once a day (and after an upgrade), keeping the time of
+its last look, and what it installed, in `~/.local/state/corral`
+(`$XDG_STATE_HOME/corral`). A `--json` run, or one with its input, output or
+errors redirected, never looks, so scripts and agents change nothing.
 
 "Don't ask again" saves `install = false` under `[plugin]` in the config
 file; the settings screen's Harnesses tab turns it back on. With it off,

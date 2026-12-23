@@ -32,7 +32,7 @@ the list.
 `favorite_commands` lists the prompts the TUI offers for a new agent session,
 in order (DEC-37); corral.ops turns one into what an agent is sent.
 
-[plugin] `install` is the off switch for offering, installing and re-pinning
+[plugin] `install` is the off switch for offering, installing and updating
 corral's agent plugin (DEC-33); corral.plugin does the rest.
 
 [herdr] `offer` is the off switch for offering to connect herdr and for keeping
@@ -533,7 +533,7 @@ class Config:
     custom_models: tuple[ModelSpec, ...] = ()  # the file's [[models]]
     hide_models: frozenset[str] = frozenset()  # built-ins not offered
     favorites: tuple[str, ...] = ()  # absolute or ~ paths, as written (DEC-32)
-    plugin_install: bool = True  # offer and re-pin corral's plugin (DEC-33)
+    plugin_install: bool = True  # offer and update corral's plugin (DEC-33)
     herdr_offer: bool = True  # offer to connect herdr, and keep that up to date (DEC-42)
     crew_finished: str = "close"  # a finished worker's tab: "close" or "keep" (DEC-40)
     crew_group: bool = True  # herdr's agents list keeps crews together (DEC-41)
@@ -1698,7 +1698,7 @@ git_only = true
 
 # corral's agent plugin for Claude Code and Codex (`corral plugin`). When the
 # TUI starts, or a command runs at a terminal, corral offers to install it
-# into each that lacks it, and re-pins an installed one to this release.
+# into each that lacks it, and keeps an installed one up to date with corral.
 # `install = false` turns that off (the TUI's "don't ask again" sets it);
 # `corral plugin install` still works.
 # [plugin]

@@ -683,15 +683,15 @@ def _on_terminal() -> bool:
 
 
 def _may_offer(ctx: Ctx) -> bool:
-    """Whether this run may offer to connect herdr, or keep a connection up to
-    date, by itself (DEC-42): someone at a terminal sees what it says, stderr
-    included, and can answer. The TUI offers the agent plugin by this rule too."""
+    """Whether this run may offer the agent plugin (DEC-33) or to connect herdr
+    (DEC-42), and keep either up to date, by itself: someone at a terminal sees
+    what it says, stderr included, and can answer."""
     return _on_terminal() and _is_terminal(sys.stderr) and not ctx.json
 
 
 PLUGIN_QUESTION = (
     "corral has an agent plugin for {names}: skills that teach agents corral's CLI, "
-    "pinned to corral {version}.\nInstall it? [y]es, [n]ot now, [d]on't ask again: "
+    "shipped with corral {version}.\nInstall it? [y]es, [n]ot now, [d]on't ask again: "
 )
 
 
@@ -704,8 +704,7 @@ def _plugin_look_wanted(ctx: Ctx) -> bool:
     often the CLI looks"): interactive, not --json, not a plugin command or
     the TUI, installing on, and a look due."""
     return (
-        _on_terminal()
-        and not ctx.json
+        _may_offer(ctx)
         # `corral plugin [install]` do it themselves; the TUI looks at every start.
         # `corral herdr` reads too little of the config to know if it may ask.
         and ctx.args.command != "herdr"
@@ -716,18 +715,33 @@ def _plugin_look_wanted(ctx: Ctx) -> bool:
 
 
 def _plugin_look(ctx: Ctx) -> bool:
-    """DEC-33's automatic path on the CLI: re-pin a stale plugin without
-    asking, offer a missing one once, and say in one line what failed. It
-    never changes the command's exit code. Returns whether it asked."""
+    """DEC-33's automatic path on the CLI: update a stale plugin and move one
+    from GitHub without asking, offer a missing one once, and say in one line
+    what failed. It never changes the command's exit code. Returns whether it
+    asked."""
     say = sys.stderr
-    decisions = plugin.decide()
+    try:
+        decisions = plugin.decide()
+    except Exception:
+        plugin.record_look()  # it tries again at the next look, not at once
+        raise
+    if not decisions:  # another corral's to look at, when it is due there
+        return False
     plugin.record_look()
     for d in decisions:
         if d.action == plugin.UNREADABLE:
             print(f"corral: couldn't read {d.title}'s plugins: {d.status.error}", file=say)
-        elif d.action == plugin.REFRESH:
+        elif d.action in (plugin.REFRESH, plugin.MOVE):
             r = plugin.refresh(d)
-            if r.ok:
+            if r is None:
+                continue  # done meanwhile
+            if r.ok and d.action == plugin.MOVE and d.status.source:
+                print(
+                    f"corral: its plugin in {d.title} came from {d.status.source}; it now "
+                    f"comes with corral ({r.after})",
+                    file=say,
+                )
+            elif r.ok:
                 print(f"corral: updated its plugin in {d.title} to {r.after}", file=say)
             else:
                 why = r.error.splitlines()[0] if r.error else r.action
@@ -1310,7 +1324,7 @@ def build_parser() -> argparse.ArgumentParser:
         "corral ships the plugin and installs it from a folder of its own, so the skills "
         "describe the commands you have. This changes nothing. When the TUI starts, or a "
         "command runs at a terminal (at most daily), corral offers it where it is "
-        "missing and re-pins a stale one; `[plugin] install = false` in the config "
+        "missing and updates a stale one; `[plugin] install = false` in the config "
         "turns that off.",
     )
     pg.set_defaults(func=cmd_plugin)
