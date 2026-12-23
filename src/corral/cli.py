@@ -230,8 +230,9 @@ def cmd_herdr_print(ctx: Ctx) -> int:
     ctx.emit({"parts": [{"name": p.name, "toml": p.toml} for p in parts]})
     if not ctx.json:
         print("# corral's parts of herdr's config: crews in the agents and spaces lists, and")
-        print("# their total in the tab bar. If your file has a [ui] table already, add only the")
-        print("# entry to its tab_bar_right: herdr ignores a whole file that has two.")
+        print("# their total in the tab bar. If your file has a [ui] table already, don't paste")
+        print("# the one below: add its tab_bar_right to yours, or only the entry if you have")
+        print("# that list too. herdr ignores a whole file that has two [ui] tables.")
         print("\n".join(p.toml for p in parts), end="")
     return EXIT_OK
 
@@ -1159,8 +1160,9 @@ def build_parser() -> argparse.ArgumentParser:
         "spaces lists, for herdr's default sidebar width of 26 columns, and the tab bar's "
         "total. `corral herdr install` adds them for you; to do it yourself, put them in place "
         "of any [ui.sidebar.agents] and "
-        "[ui.sidebar.spaces] you have; with a [ui] table already there, add only the entry to "
-        "its tab_bar_right, as herdr ignores a whole file that has two. Then "
+        "[ui.sidebar.spaces] you have. If the file has a [ui] table already, don't paste the "
+        "printed one: add its tab_bar_right there, or only the entry if you have that list too. "
+        "herdr ignores a whole file that has two [ui] tables. Then "
         "run `herdr server reload-config`. "
         "It changes nothing and holds no path, and needs neither the plugin nor a running "
         "herdr.",
