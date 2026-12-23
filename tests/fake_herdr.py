@@ -10,6 +10,7 @@ import itertools
 import json
 import os
 import re
+from collections.abc import Mapping
 
 from corral.herdr import Agent, HerdrError, Pane, Snapshot, Tab, Workspace, parse_response
 
@@ -50,6 +51,8 @@ class FakeHerdr:
         self.integrated = True  # herdr's integrations report agents' sessions
         self.given: set[str] = set()  # every workspace, tab and pane id so far
         self.free: list[str] = []  # those a restart made free again
+        self.linked: dict[str, bool] = {}  # herdr plugins, and whether each is enabled
+        self.plugins_fail = False
 
     def _id(self, prefix: str) -> str:
         again = next((i for i in self.free if i.removeprefix(prefix).isdigit()), None)
@@ -106,7 +109,21 @@ class FakeHerdr:
 
     def _pane_info(self, pane: str) -> Pane:
         p = self.panes[pane]
-        return Pane(pane, p["ws"], p["tab"], p["cwd"], p["terminal"], p["session"])
+        return Pane(
+            pane,
+            p["ws"],
+            p["tab"],
+            p["cwd"],
+            p["terminal"],
+            p["session"],
+            p["name"],
+            dict(p["tokens"]),
+        )
+
+    def plugins(self) -> dict[str, bool]:
+        if self.plugins_fail:
+            raise fail("", "unrecognized subcommand 'list'")
+        return dict(self.linked)
 
     def own_pane(self) -> Pane:
         if self.unavailable:
@@ -151,7 +168,7 @@ class FakeHerdr:
         gone = self.given - {*self.ws, *self.tabs, *self.panes}
         self.free = sorted(gone, key=lambda i: int(re.split(r"\D+", i)[-1]))
         for p in self.panes.values():
-            p["terminal"] = self._terminal()
+            p.update(terminal=self._terminal(), name="", tokens={})
         for a in self.agents.values():
             a.update(name="", status="idle", seq=None)
 
@@ -174,6 +191,8 @@ class FakeHerdr:
             "ran": [],
             "terminal": self._terminal(),
             "session": "",
+            "name": "",
+            "tokens": {},
         }
         return pid
 
@@ -197,6 +216,16 @@ class FakeHerdr:
         if focus:
             self.focused.append(new)
         return new
+
+    def report_pane(
+        self, pane: str, source: str, name: str | None, values: Mapping[str, str | None]
+    ) -> None:
+        self.calls.append(("report_pane", pane))
+        p = self._need("pane", self.panes, pane)
+        if name is not None:
+            p["name"] = name
+        merged = {**p["tokens"], **values}
+        p["tokens"] = {k: v for k, v in merged.items() if v is not None}
 
     def pane_run(self, pane: str, command: str) -> None:
         p = self._need("pane", self.panes, pane)

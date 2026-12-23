@@ -191,6 +191,28 @@ After `end`, a crew is forgotten when its last tab closes. If the
 orchestrator's own tab closes first, its agents stay a crew without an
 orchestrator.
 
+### Crews in herdr's sidebar
+
+With herdr 0.9.5 or later, corral can show its crews in herdr's agents list. It
+reports nothing to herdr until its herdr plugin is linked there and enabled, and
+no corral command links it yet
+([#201](https://github.com/chocs-cat/corral/issues/201)). Once it is, corral
+gives each agent a name and values for herdr to display:
+
+- An agent takes its tab's name when that is `Opus•high` (`Sonnet•medium` is
+  shortened to `Sonnet•med`) or an orchestrator's; otherwise it keeps herdr's.
+- An agent in a crew is marked `└`, with the issue and pull request it is on:
+  `#149 · PR #168`.
+- `BLOCKED` says it waits at a dialog, and `NEEDS YOU: …` gives the question it
+  left for you.
+- `✓` marks one whose result is recorded.
+- `no orchestrator` is on the first agent of a crew whose orchestrator is gone.
+
+The commands that change a crew report at once. The plugin runs `corral herdr
+sync` when an agent's state changes, a tab is renamed or closes, and after a
+herdr restart, which forgets the values. You can run it too: it reports only
+what differs.
+
 ### Starting fresh
 
 `corral --fresh`, run from a plain terminal, starts herdr over. It starts the

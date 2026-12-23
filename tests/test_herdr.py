@@ -360,3 +360,32 @@ def test_fake_start_server(herdr):
     broken.unavailable = broken.server_fails = True
     assert broken.start_server() is False
     assert not broken.available()
+
+
+# --- the sidebar (DEC-41, DEC-42) ---------------------------------------------------
+
+
+def test_plugins_are_read_with_their_state(stub):
+    found = [{"plugin_id": "a.b", "enabled": True}, {"plugin_id": "c", "enabled": False}, {}]
+    stub({"stdout": ok({"plugins": found})}, {"exit": 2, "stderr": "unknown command"})
+    assert Herdr().plugins() == {"a.b": True, "c": False}
+    with pytest.raises(HerdrError):
+        Herdr().plugins()
+    assert stub.calls()[0] == ["plugin", "list", "--json"]
+
+
+def test_what_a_pane_displays_is_read_and_reported(stub):
+    pane = {"pane_id": "w1:p1", "display_agent": "└ Opus•high", "tokens": {"corral_refs": "#1"}}
+    stub({"stdout": ok({"panes": [pane, {"pane_id": "w1:p2"}]})})
+    [one, two] = Herdr().panes()
+    assert (one.display, one.tokens) == ("└ Opus•high", {"corral_refs": "#1"})
+    assert (two.display, two.tokens) == ("", {})
+    Herdr().report_pane("w1:p1", "corral", "-x", {"a": "b=c", "d": None})
+    Herdr().report_pane("w1:p1", "corral", "", {})
+    Herdr().report_pane("w1:p1", "corral", None, {"a": "1"})
+    start = ["pane", "report-metadata", "w1:p1", "--source", "corral"]
+    assert stub.calls()[1:] == [
+        [*start, "--display-agent", "-x", "--token", "a=b=c", "--clear-token", "d"],
+        [*start, "--clear-display-agent"],
+        [*start, "--token", "a=1"],
+    ]

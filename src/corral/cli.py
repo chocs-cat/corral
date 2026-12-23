@@ -6,6 +6,7 @@
     corral tab SPEC... ...      open agent tab(s)
     corral name-orchestrator    make this session an orchestrator, and name its tab
     corral crew [goal|add|report|finish|end]  an orchestrator's crew: show or update it
+    corral herdr sync           show the crews in herdr's sidebar, once connected
     corral stop TARGET... ...   stop agents
     corral close WS... ...      close whole workspaces
     corral reveal [TARGET]      open a folder in the file manager
@@ -49,7 +50,8 @@ class Ctx:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
         self.json = bool(getattr(args, "json", False))
-        self.cfg: Config = config.load(
+        load = getattr(args, "load", config.load)
+        self.cfg: Config = load(
             config.config_file(getattr(args, "config", None)),
             root=getattr(args, "root", None),
         )
@@ -184,7 +186,7 @@ def cmd_crew(ctx: Ctx) -> int:
 def _crew_change(ctx: Ctx, change: Callable[..., ops.CrewResult], *args, **kw) -> int:
     ops.need_pane()  # a usage error even with herdr down
     ctx.need_herdr()
-    res = change(ctx.herdr, *args, **kw, report=ctx.report)
+    res = change(ctx.herdr, ctx.cfg, *args, **kw, report=ctx.report)
     ctx.emit(res)
     return EXIT_OK if res.ok else EXIT_FAILED
 
@@ -203,11 +205,32 @@ def cmd_crew_report(ctx: Ctx) -> int:
 
 
 def cmd_crew_finish(ctx: Ctx) -> int:
-    return _crew_change(ctx, ops.crew_finish, ctx.cfg, ctx.args.pane, close=ctx.args.close)
+    return _crew_change(ctx, ops.crew_finish, ctx.args.pane, close=ctx.args.close)
 
 
 def cmd_crew_end(ctx: Ctx) -> int:
     return _crew_change(ctx, ops.crew_end)
+
+
+def cmd_herdr_sync(ctx: Ctx) -> int:
+    # herdr names itself to the plugin's hooks, whose PATH may not have it.
+    ctx.herdr.binary = os.environ.get("HERDR_BIN_PATH") or ctx.herdr.binary
+    code = EXIT_OK
+    try:
+        res = ops.herdr_sync(ctx.herdr, ctx.cfg)
+    except (CrewError, HerdrError) as e:
+        res = ops.SyncResult("failed", error=str(e))
+        code = EXIT_HERDR if isinstance(e, HerdrError) else EXIT_FAILED
+    ctx.emit(res)
+    if res.error:
+        ctx.report(f"FAILED — {res.error}", error=True)
+    elif res.action == "not-connected":
+        ctx.report("corral's herdr plugin isn't linked or enabled; nothing reported to herdr")
+    elif res.action == "waiting":
+        ctx.report("another sync is about to do this")
+    else:
+        ctx.report(f"synced; {len(res.changed)} changed")
+    return code
 
 
 def cmd_stop(ctx: Ctx) -> int:
@@ -606,7 +629,8 @@ def _plugin_look_wanted(ctx: Ctx) -> bool:
         _on_terminal()
         and not ctx.json
         # `corral plugin [install]` do it themselves; the TUI looks at every start.
-        and ctx.args.func not in (cmd_plugin, cmd_plugin_install, cmd_tui)
+        # `corral herdr` reads too little of the config to know if it may ask.
+        and ctx.args.func not in (cmd_plugin, cmd_plugin_install, cmd_tui, cmd_herdr_sync)
         and ctx.cfg.plugin_install
         and plugin.look_due()
     )
@@ -921,6 +945,25 @@ def build_parser() -> argparse.ArgumentParser:
         "until they close; opening another agent resumes the run.",
     )
     ce.set_defaults(func=cmd_crew_end)
+
+    hd = sub.add_parser(
+        "herdr",
+        parents=[common],
+        help="crews in herdr's sidebar",
+        description="Show orchestrators' crews in herdr's sidebar (herdr 0.9.5 or later). "
+        "Nothing is reported to herdr unless corral's herdr plugin is linked and enabled.",
+    )
+    hd_sub = hd.add_subparsers(dest="herdr_command", metavar="COMMAND", required=True)
+    sy = hd_sub.add_parser(
+        "sync",
+        parents=[common],
+        help="report the crews to herdr again",
+        description="Bring what herdr's agents list shows to what the crew records say, "
+        "reporting only what differs. corral's herdr plugin runs it when an agent's state "
+        "changes and after a herdr restart, and the commands that change a crew do the same. "
+        "Without the plugin it says so and changes nothing.",
+    )
+    sy.set_defaults(func=cmd_herdr_sync, load=config.load_sidebar)
 
     st = sub.add_parser(
         "stop",

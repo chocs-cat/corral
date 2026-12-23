@@ -30,6 +30,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import IO
 
 from corral.config import expand_user
 from corral.herdr import Agent, Pane, Snapshot
@@ -41,6 +42,10 @@ LOCK_POLL_S = 0.02
 
 class CrewError(Exception):
     """The records can't be read or written."""
+
+
+class Busy(CrewError):
+    """Another corral holds the lock."""
 
 
 @dataclass
@@ -233,14 +238,18 @@ def prune(crews: list[Crew]) -> None:
 # --- the file ------------------------------------------------------------------
 
 
-def records_file(socket: str) -> Path:
-    """The file for the herdr session behind `socket`."""
+def state_home() -> Path:
     base = os.environ.get("XDG_STATE_HOME") or "~/.local/state"
     state = expand_user(base)
     if state is None:
         raise CrewError(f"$XDG_STATE_HOME: {base}: no such user")
+    return state
+
+
+def records_file(socket: str) -> Path:
+    """The file for the herdr session behind `socket`."""
     name = hashlib.sha256(os.path.realpath(socket).encode()).hexdigest()[:16]
-    return state / "corral" / "crews" / f"{name}.json"
+    return state_home() / "corral" / "crews" / f"{name}.json"
 
 
 def _from_data(data: dict) -> list[Crew]:
@@ -284,36 +293,61 @@ def save(socket: str, crews: list[Crew]) -> None:
         raise CrewError(f"{path}: can't write the crew records: {e}") from e
 
 
-@contextmanager
-def _locked(path: Path) -> Generator[None]:
+def _lock(path: Path, wait: float = LOCK_WAIT_S) -> IO[str]:
+    """Take the lock file `path`; closing it unlocks. Busy after `wait` seconds."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        lock = path.with_suffix(".lock").open("w")
+        lock = path.open("w")
     except OSError as e:
         raise CrewError(f"{path}: can't write the crew records: {e}") from e
-    with lock:  # closing it unlocks
-        deadline = time.monotonic() + LOCK_WAIT_S
+    deadline = time.monotonic() + wait
+    try:
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
+                return lock
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise CrewError(f"{path}: another corral is holding the crew records") from None
+                    raise Busy(f"{path}: another corral is holding the crew records") from None
                 time.sleep(LOCK_POLL_S)
-            except OSError as e:
-                raise CrewError(f"{path}: can't lock the crew records: {e}") from e
-        yield
+    except OSError as e:
+        lock.close()
+        raise CrewError(f"{path}: can't lock the crew records: {e}") from e
+    except BaseException:
+        lock.close()
+        raise
 
 
 @contextmanager
 def changing(socket: str) -> Generator[list[Crew]]:
     """The crews, locked, to change in place; written when the block ends
     without an exception, and only if something changed."""
-    with _locked(records_file(socket)):
+    with _lock(records_file(socket).with_suffix(".lock")):
         crews = load(socket)
         before = [asdict(c) for c in crews]
         yield crews
         prune(crews)
         if [asdict(c) for c in crews] != before:
             save(socket, crews)
+
+
+@contextmanager
+def showing(socket: str) -> Generator[bool]:
+    """One corral at a time tells herdr what the records say, and must read
+    them inside: then the last to write has read the newest. At most one more
+    waits for its turn. False for any other, with nothing left to do: the one
+    waiting has yet to read, so it will show whatever this one would.
+
+    Not the records' own lock, which nothing slow may hold."""
+    records = records_file(socket)
+    try:
+        queue = _lock(records.with_suffix(".next"), wait=0)
+    except Busy:
+        queue = None
+    if queue is None:
+        yield False
+        return
+    with queue:
+        turn = _lock(records.with_suffix(".turn"))
+    with turn:  # only now may another wait: this one is about to read
+        yield True

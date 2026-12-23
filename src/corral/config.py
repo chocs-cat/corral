@@ -595,15 +595,30 @@ def load_file(path: Path | None = None) -> Config:
     """The config file (if present) over the defaults, and nothing else:
     --root and $CORRAL_ROOT override a session, but never belong in the file."""
     path = path or config_path()
-    data: dict = {}
+    data = _read(path)
+    cfg = from_dict(data or {})
+    cfg.path = None if data is None else path
+    return cfg
+
+
+def _read(path: Path) -> dict | None:
+    """The file's TOML, None when there is no file."""
     try:
-        found = path.is_file()
-        if found:
-            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        return tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise ConfigError(f"{path}: {e}") from e
-    cfg = from_dict(data)
-    cfg.path = path if found else None
+
+
+def load_sidebar(path: Path | None = None, root: str | None = None) -> Config:
+    """Only the settings herdr's sidebar depends on, the rest at their
+    defaults, without models. herdr runs `corral herdr sync` at every change,
+    maybe with a PATH where the agent CLIs aren't: asking them for their models
+    would be slow, and a setting that names one could then fail."""
+    path = path or config_path()
+    data = _read(path) or {}
+    cfg = Config(builtin_models=())
+    _orchestrator_tab(data, cfg)
+    _crew(data, cfg)
     return cfg
 
 
@@ -787,14 +802,7 @@ def from_dict(data: dict) -> Config:
         cfg.prune = cfg.prune | frozenset(_strings(data, "prune_extra"))
     if "default_agents" in data:
         cfg.default_agents = tuple(_strings(data, "default_agents"))
-    if "orchestrator_tab" in data:
-        name = _expect(data, "orchestrator_tab", str).strip()
-        if labels.parse(name):  # it would count as that model's tab (DEC-36)
-            raise ConfigError(
-                f"orchestrator_tab: '{name}' reads as a Model{labels.BULLET}effort tab name; "
-                "use another"
-            )
-        cfg.orchestrator_tab = name
+    _orchestrator_tab(data, cfg)
     if "favorite_commands" in data:
         commands = _expect(data, "favorite_commands", list)
         for i, command in enumerate(commands):
@@ -876,18 +884,35 @@ def from_dict(data: dict) -> Config:
             raise ConfigError(f"plugin: unknown key(s): {', '.join(unknown)}")
         if "install" in table:
             cfg.plugin_install = _expect(table, "install", bool, "plugin.")
-    if "crew" in data:
-        table = _expect(data, "crew", dict)
-        unknown = sorted(set(table) - {"finished"})
-        if unknown:
-            raise ConfigError(f"crew: unknown key(s): {', '.join(unknown)}")
-        if table.get("finished", "close") not in CREW_FINISHED:
-            raise ConfigError(
-                f"crew.finished: expected {' or '.join(map(repr, CREW_FINISHED))}, "
-                f"got {table['finished']!r}"
-            )
-        cfg.crew_finished = table.get("finished", "close")
+    _crew(data, cfg)
     return cfg
+
+
+def _orchestrator_tab(data: dict, cfg: Config) -> None:
+    if "orchestrator_tab" not in data:
+        return
+    name = _expect(data, "orchestrator_tab", str).strip()
+    if labels.parse(name):  # it would count as that model's tab (DEC-36)
+        raise ConfigError(
+            f"orchestrator_tab: '{name}' reads as a Model{labels.BULLET}effort tab name; "
+            "use another"
+        )
+    cfg.orchestrator_tab = name
+
+
+def _crew(data: dict, cfg: Config) -> None:
+    if "crew" not in data:
+        return
+    table = _expect(data, "crew", dict)
+    unknown = sorted(set(table) - {"finished"})
+    if unknown:
+        raise ConfigError(f"crew: unknown key(s): {', '.join(unknown)}")
+    if table.get("finished", "close") not in CREW_FINISHED:
+        raise ConfigError(
+            f"crew.finished: expected {' or '.join(map(repr, CREW_FINISHED))}, "
+            f"got {table['finished']!r}"
+        )
+    cfg.crew_finished = table.get("finished", "close")
 
 
 def check_command(command: object) -> None:

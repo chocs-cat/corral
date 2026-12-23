@@ -14,7 +14,8 @@ import re
 import shutil
 import subprocess
 import time
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 # Agent kinds herdr 0.8 can start, for when `herdr agent start --help` can't
 # be read.
@@ -59,6 +60,10 @@ class Pane:
     # Its agent's own session, when herdr's integration for that agent reports
     # it. A restarted herdr has it before the agent itself is back.
     session: str = ""
+    # Display only, and lost when herdr restarts: the agent's name when someone
+    # reported one, and the values reported by name.
+    display: str = ""
+    tokens: Mapping[str, str] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True)
@@ -132,6 +137,8 @@ def _pane(p: dict) -> Pane:
         p.get("cwd") or "",
         p.get("terminal_id") or "",
         f"{s.get('agent') or ''}:{s['value']}" if s.get("value") else "",
+        p.get("display_agent") or "",
+        p.get("tokens") or {},
     )
 
 
@@ -278,6 +285,12 @@ class Herdr:
     def snapshot(self) -> Snapshot:
         return Snapshot(self.workspaces(), self.tabs(), self.panes(), self.agents())
 
+    def plugins(self) -> dict[str, bool]:
+        """The plugins linked or installed in herdr, by id, and whether each
+        is enabled. Works without a server."""
+        found = self.call("plugin", "list", "--json").get("plugins") or []
+        return {p["plugin_id"]: p.get("enabled") is True for p in found if "plugin_id" in p}
+
     def own_pane(self) -> Pane:
         """The pane this process runs in. herdr resolves the caller itself, so
         it is right after the pane moved and $HERDR_PANE_ID is out of date.
@@ -289,6 +302,19 @@ class Herdr:
         return self.own_pane().tab_id
 
     # writes
+
+    def report_pane(
+        self, pane: str, source: str, name: str | None, values: Mapping[str, str | None]
+    ) -> None:
+        """Set what herdr displays for `pane`: its agent's name (None leaves
+        it, "" takes back the one `source` gave) and values by name (None
+        clears one)."""
+        argv = ["pane", "report-metadata", pane, "--source", source]
+        if name is not None:
+            argv += ["--display-agent", name] if name else ["--clear-display-agent"]
+        for key, value in values.items():
+            argv += ["--clear-token", key] if value is None else ["--token", f"{key}={value}"]
+        self.call(*argv)
 
     def create_workspace(self, cwd: str, label: str) -> tuple[str, str, str]:
         r = self.call("workspace", "create", "--cwd", cwd, "--label", label, "--no-focus")

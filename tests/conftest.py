@@ -164,6 +164,8 @@ def _no_self_ws(monkeypatch):
     monkeypatch.delenv("HERDR_WORKSPACE_ID", raising=False)
     monkeypatch.delenv("HERDR_ENV", raising=False)
     monkeypatch.delenv("HERDR_PANE_ID", raising=False)
+    # `corral herdr sync` runs this one: in a pane, the real herdr.
+    monkeypatch.delenv("HERDR_BIN_PATH", raising=False)
     # Which herdr session the crew records are for.
     monkeypatch.delenv("HERDR_SOCKET_PATH", raising=False)
     monkeypatch.delenv("HERDR_SESSION", raising=False)
@@ -179,6 +181,7 @@ def home(tmp_path: Path, monkeypatch) -> Path:
     # file, so it must never be the machine's own.
     monkeypatch.delenv("CORRAL_CONFIG", raising=False)
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     return h
 
 

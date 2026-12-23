@@ -210,6 +210,15 @@ lists the panes still open at `end`.
   Opening another agent before then resumes the run. After that, or for a new
   goal, `corral name-orchestrator` starts the next one.
 
+When corral's herdr plugin is linked, these commands also update herdr's agents
+list, and the plugin runs `corral herdr sync` for the rest, so you don't need
+to. `corral herdr sync --json` gives `{action, changed, error}`: `action` is
+`synced`, `waiting` (another sync is about to do it), `not-connected` (no
+plugin: nothing is reported, exit `0`) or `failed`, and `changed` lists the
+panes whose line changed. When the list can't be updated after one of the
+commands above, stderr says so and the command's result and exit code stay as
+they are.
+
 ## Stopping agents, closing workspaces
 
 ```sh
