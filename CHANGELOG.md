@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/chocs-cat/corral/compare/v0.19.2...v0.20.0) (2026-12-24)
+
+
+### Features
+
+* **plugin:** give every agent in an orchestrator's run one shared rules file ([#243](https://github.com/chocs-cat/corral/issues/243)) ([49f9126](https://github.com/chocs-cat/corral/commit/49f912605f81cad1a39590fb95b6d9540a62d00e))
+
 ## [0.19.2](https://github.com/chocs-cat/corral/compare/v0.19.1...v0.19.2) (2026-12-24)
 
 
