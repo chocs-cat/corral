@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import threading
 from itertools import pairwise
 
@@ -619,6 +620,35 @@ async def test_the_bar_shows_the_move_keys_only_on_a_favorite(herdr, root, fav_f
         await press_on(pilot, app, "courses", "f", until=lambda: "Move" in footer(app))
         app.move_to("MCPs")
         await wait_for(pilot, lambda: "Move" not in footer(app))
+
+
+async def test_a_project_gone_during_a_refresh_leaves_the_list(herdr, cfg, root, monkeypatch):
+    """A rescan drops the project while the refresh waits for herdr (#238)."""
+    ops.up(herdr, cfg, root / "shop" / "api")
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        assert "shop/api" in rows(app)
+        snapshot, asked, release = herdr.snapshot, threading.Event(), threading.Event()
+
+        def slow_snapshot():
+            if not asked.is_set():  # the refresh's: herdr takes its time
+                asked.set()
+                release.wait(10)
+            return snapshot()
+
+        monkeypatch.setattr(herdr, "snapshot", slow_snapshot)
+        try:
+            app.action_refresh()
+            await wait_for(pilot, asked.is_set)
+            shutil.rmtree(root / "shop" / "api")
+            await pilot.press("g")
+            await wait_for(pilot, lambda: "shop/api" not in app.ptree.nodes)
+        finally:
+            release.set()
+        await settle(pilot, app)
+        assert "shop/api" not in rows(app)
+        assert "shop" in rows(app)
 
 
 async def test_a_rescan_during_a_favorites_save_keeps_the_new_list(
