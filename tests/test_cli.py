@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from corral import cli
+from corral import cli, ops
 from tests.fake_herdr import fail
 
 
@@ -789,3 +789,22 @@ def test_an_unknown_user_in_the_environment_is_a_config_error(run, var, monkeypa
     monkeypatch.setenv(var, "~nosuchuser-zz")
     assert run("ls") == cli.EXIT_USAGE
     assert "no such user" in capsys.readouterr().err
+
+
+def test_ls_lists_a_linked_worktree_with_a_workspace_or_as_a_favorite(
+    run, herdr, cfg, worktree, tmp_path, capsys
+):
+    def listed():
+        capsys.readouterr()
+        assert run("ls", "--json") == 0
+        return "courses-fix" in [
+            p["project"] for p in json.loads(capsys.readouterr().out)["projects"]
+        ]
+
+    assert not listed()
+    ws = ops.up(herdr, cfg, worktree).workspace
+    assert listed()
+    herdr.close_workspace(ws)
+    assert not listed()
+    (tmp_path / "none.toml").write_text(f'favorites = ["{worktree}"]\n')
+    assert listed()

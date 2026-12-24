@@ -422,6 +422,10 @@ workspace is labelled with its path relative to the root, so two nested repos
 that share a name don't collide. Hidden directories and dependency/build
 folders (`node_modules`, `vendor`, `dist`, …) are skipped.
 
+A linked git worktree (`git worktree add`) whose main checkout is in the list
+is left out, unless it has a workspace or is a favorite. `corral up DIR` opens
+one like any other directory, and it is listed while its workspace is open.
+
 Your home directory is a project too: it heads the list as `~`, and its
 workspace is labelled `~` (quote it on the command line: `corral close '~'`).
 

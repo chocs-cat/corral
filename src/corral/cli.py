@@ -359,7 +359,7 @@ def cmd_ls(ctx: Ctx) -> int:
     matched = {w.id for w in paired.values()}
     favorites = set(ops.favorite_projects(cfg, tree))  # DEC-32
     rows: list[dict[str, Any]] = []
-    for rel, p in tree.nodes.items():
+    for rel, p in projects.visible(tree, {*paired, *favorites}).nodes.items():
         ws = paired.get(rel)
         if (a.open and not ws) or (a.favorites and rel not in favorites):
             continue

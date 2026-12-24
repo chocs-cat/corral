@@ -1022,3 +1022,19 @@ the user asks. (#224)
   in "Upgrade all" corral goes last. A failed upgrade doesn't restart it.
 - **The plugins follow by themselves.** The new corral refreshes its agent
   plugin and its herdr plugin as after any upgrade (DEC-33, DEC-42).
+
+## DEC-44: Linked git worktrees aren't listed by themselves (2026-12)
+
+A linked git worktree beside its repo is usually a short-lived checkout an agent
+made, not a project. `corral ls` (with `--json` too) and the TUI leave it out
+when its main checkout is in the list, along with the projects inside it.
+
+- **Listed when it is in use:** while it, or a project inside it, has a herdr
+  workspace or is a favorite.
+- **Only out of the list.** `corral up DIR`, `reveal` and `favorite` still take
+  it, and its workspace label is the same as before.
+- **Submodules and worktrees of a bare repository stay listed.** Neither is a
+  second copy of a project in the list.
+
+Nesting worktrees under their main repo was turned down: it adds rows for
+something that is usually gone soon.

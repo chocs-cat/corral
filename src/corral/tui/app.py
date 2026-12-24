@@ -259,7 +259,8 @@ class CorralApp(App):
         # `corral tui DIR`) beats the file's root for this session.
         self.config_path = config_path or cfg.path or config.config_path()
         self.root_override = root_override
-        self.ptree = Tree(cfg.root, {}, [])
+        self.scan_tree = Tree(cfg.root, {}, [])  # every project found
+        self.ptree = self.scan_tree  # those listed (DEC-44)
         self.favs: list[str] = []  # the favorites shown, in the list's order (DEC-32)
         self.state: dict[str, NodeState] = {}
         self.expanded: set[str] = set()
@@ -718,7 +719,7 @@ class CorralApp(App):
             saved.root = self.cfg.root  # the override, as this session started with it
         self.cfg = saved
         self.sub_title = config.tilde(saved.root)
-        self.ptree = Tree(saved.root, {}, [])
+        self.scan_tree = self.ptree = Tree(saved.root, {}, [])
         self.favs = []
         self.state = {}
         self.expanded.clear()
@@ -754,6 +755,11 @@ class CorralApp(App):
     def st(self, rel: str) -> NodeState:
         return self.state.get(rel) or NodeState()
 
+    def list_projects(self) -> None:
+        """Take the listed projects from the scan again: which worktrees are
+        listed depends on the open workspaces and the favorites (DEC-44)."""
+        self.ptree = projects.visible(self.scan_tree, {*self.state, *self.favs})
+
     @work(exclusive=True, group="scan")
     async def action_rescan(self) -> None:
         if self.standstill:
@@ -769,7 +775,8 @@ class CorralApp(App):
                 if file_cfg.path:  # and no file at all, too
                     self.cfg.favorites = file_cfg.favorites
             self.favs = await asyncio.to_thread(ops.favorite_projects, self.cfg, tree)
-            self.ptree = tree
+            self.scan_tree = tree
+            self.list_projects()
         self.scanned = True
         await self._refresh_herdr()
 
@@ -793,9 +800,10 @@ class CorralApp(App):
         if snap:
             # The tree as it is now: a rescan may have replaced it, without a
             # project that is gone, while herdr was answering (#238).
-            for rel, ws in projects.match_workspaces(self.ptree, snap).items():
+            for rel, ws in projects.match_workspaces(self.scan_tree, snap).items():
                 state[rel] = NodeState(ws, projects.agent_tabs(snap, ws.id, self.cfg))
         self.state = state
+        self.list_projects()
         # Unfold down to each open workspace -- once, so a manual fold sticks.
         for rel in state:
             for a in self.shown_ancestors(rel):
@@ -1412,7 +1420,12 @@ class CorralApp(App):
                 )
             else:
                 res = await asyncio.to_thread(
-                    ops.move_favorite, self.cfg, rel, step, path=self.config_path, tree=self.ptree
+                    ops.move_favorite,
+                    self.cfg,
+                    rel,
+                    step,
+                    path=self.config_path,
+                    tree=self.scan_tree,
                 )
             r = res.results[0]
             if r.action == "failed":
@@ -1421,7 +1434,8 @@ class CorralApp(App):
             if r.action == "unchanged":
                 return
             self.cfg.favorites = tuple(res.favorites)
-            self.favs = await asyncio.to_thread(ops.favorite_projects, self.cfg, self.ptree)
+            self.favs = await asyncio.to_thread(ops.favorite_projects, self.cfg, self.scan_tree)
+            self.list_projects()
         with contextlib.suppress(NoMatches):  # the app quit while saving
             self.render_table()
             self.move_to(rel)

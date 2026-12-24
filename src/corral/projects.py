@@ -4,7 +4,8 @@ A project is every top-level directory of the root, plus git repos nested up
 to `scan_depth` levels below one and the plain folders that lead to them; with
 `nested_folders` on, every other folder nested up to `scan_depth` levels below
 one too, unless a git repo is above it (DEC-24). The home directory is a
-project too, labelled "~" and listed first.
+project too, labelled "~" and listed first. `scan` finds them all; `visible`
+leaves out the linked git worktrees that `ls` and the TUI don't list (DEC-44).
 
 A project's workspace label is its path relative to the root ("courses",
 "shop/api"); the home directory is "~" and any other directory outside
@@ -17,7 +18,9 @@ nested labels existed is found rather than duplicated.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+import re
+from collections.abc import Collection
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from corral import labels
@@ -36,6 +39,8 @@ class Project:
     repos_below: int = 0
     branch: str = ""
     is_home: bool = False
+    worktree_of: Path | None = None  # a linked worktree's main checkout
+    only_leads: bool = False  # a plain folder listed only for the repos below it
 
     @property
     def name(self) -> str:
@@ -64,16 +69,72 @@ class Tree:
         return out
 
 
+def visible(tree: Tree, keep: Collection[str]) -> Tree:
+    """The tree as `ls` and the TUI list it: without the linked worktrees whose
+    main checkout is in the tree, what is below them, and the folders that lead
+    only to them. A worktree stays when it, or a project below it, is in `keep`
+    (the projects with a workspace, and the favorites) (DEC-44)."""
+    worktrees = [p for p in tree.nodes.values() if p.worktree_of]
+    if not worktrees:
+        return tree
+    listed = {p.path.resolve() for p in tree.nodes.values()}
+    gone: set[str] = set()
+    for p in worktrees:
+        subtree = {p.rel, *tree.descendants(p.rel)}
+        if p.worktree_of in listed and subtree.isdisjoint(keep):
+            gone |= subtree
+    for p in reversed(tree.nodes.values()):  # preorder: children before their parent
+        if p.only_leads and p.rel not in keep and gone.issuperset(p.children):
+            gone.add(p.rel)
+    nodes = {
+        rel: replace(
+            p,
+            children=[c for c in p.children if c not in gone],
+            repos_below=sum(
+                1 for d in tree.descendants(rel) if d not in gone and tree.nodes[d].is_repo
+            ),
+        )
+        for rel, p in tree.nodes.items()
+        if rel not in gone
+    }
+    return Tree(tree.root, nodes, [t for t in tree.tops if t not in gone])
+
+
 # --- scanning ----------------------------------------------------------------
 
 
-def git_branch(path: Path) -> str:
+def _git_dir(path: Path) -> Path:
     git = path / ".git"
+    if git.is_file():  # worktree / submodule: "gitdir: <path>"
+        ref = git.read_text().strip()
+        if ref.startswith("gitdir:"):
+            git = (path / ref[7:].strip()).resolve()
+    return git
+
+
+def main_checkout(path: Path) -> Path | None:
+    """The main checkout of the linked git worktree at `path`; None when it is
+    anything else (a submodule's git directory has no `commondir`) or its
+    repository is bare, so that no checkout is the main one."""
     try:
-        if git.is_file():  # worktree / submodule: "gitdir: <path>"
-            ref = git.read_text().strip()
-            if ref.startswith("gitdir:"):
-                git = (path / ref[7:].strip()).resolve()
+        if not (path / ".git").is_file():
+            return None
+        git = _git_dir(path)
+        common = (git / (git / "commondir").read_text().strip()).resolve()
+        if common.name != ".git":
+            return None
+        for name in ("config", "config.worktree"):
+            conf = common / name
+            if conf.is_file() and re.search(r"(?mi)^\s*bare\s*=\s*true\b", conf.read_text()):
+                return None
+    except (OSError, UnicodeDecodeError):
+        return None
+    return common.parent
+
+
+def git_branch(path: Path) -> str:
+    try:
+        git = _git_dir(path)
         head = (git / "HEAD").read_text().strip()
     except OSError:
         return ""
@@ -124,6 +185,8 @@ def _nested(
                 children=[k.rel for k in below if k.parent == srel],
                 repos_below=sum(1 for k in below if k.is_repo),
                 branch=git_branch(sub) if is_repo else "",
+                worktree_of=main_checkout(sub),
+                only_leads=not (is_repo or plain),
             )
         )
         found.extend(below)
@@ -158,6 +221,7 @@ def scan(cfg: Config) -> Tree:
             children=[k.rel for k in below if k.parent == e.name],
             repos_below=sum(1 for k in below if k.is_repo),
             branch=git_branch(path),
+            worktree_of=main_checkout(path),
         )
         nodes[top.rel] = top
         tops.append(top.rel)

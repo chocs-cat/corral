@@ -51,6 +51,19 @@ def root(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def worktree(root: Path) -> Path:
+    """`courses-fix`, a linked git worktree of `courses`, beside it."""
+    meta = root / "courses" / ".git" / "worktrees" / "courses-fix"
+    meta.mkdir(parents=True)
+    (meta / "HEAD").write_text("ref: refs/heads/fix\n")
+    (meta / "commondir").write_text("../..\n")
+    tree = root / "courses-fix"
+    tree.mkdir()
+    (tree / ".git").write_text(f"gitdir: {meta}\n")
+    return tree
+
+
+@pytest.fixture
 def cfg(root: Path) -> Config:
     # Utility commands that certainly exist, so tests don't depend on yazi.
     return Config(root=root, utility=Utility.shorthand(top="true", bottom_right="true"))
