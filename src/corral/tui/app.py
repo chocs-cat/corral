@@ -779,7 +779,6 @@ class CorralApp(App):
             await self._refresh_herdr()
 
     async def _refresh_herdr(self) -> None:
-        tree = self.ptree
         try:
             snap = await asyncio.to_thread(self.herdr.snapshot)
             error = ""
@@ -792,7 +791,9 @@ class CorralApp(App):
             self.in_control_center = in_cc
             self.refresh_bindings()
         if snap:
-            for rel, ws in projects.match_workspaces(tree, snap).items():
+            # The tree as it is now: a rescan may have replaced it, without a
+            # project that is gone, while herdr was answering (#238).
+            for rel, ws in projects.match_workspaces(self.ptree, snap).items():
                 state[rel] = NodeState(ws, projects.agent_tabs(snap, ws.id, self.cfg))
         self.state = state
         # Unfold down to each open workspace -- once, so a manual fold sticks.
