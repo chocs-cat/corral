@@ -76,3 +76,27 @@ def test_the_skill_shows_the_whole_run():
 )
 def test_a_command_that_is_gone_would_fail(command):
     assert not parses(command)
+
+
+def test_every_agent_gets_the_rules_file():
+    # DEC-34. Whitespace is folded, so rewrapping the skill doesn't fail here.
+    text = SKILL.read_text(encoding="utf-8")
+    [template] = re.findall(r"^```markdown\n(.*?)^```", text, re.M | re.S)
+    limits = template.partition("## Limits\n")[2].partition("\n## ")[0]
+    for limit in ("hard to undo", "outside this machine", "credentials", "beyond the goal"):
+        assert limit in limits, limit
+    ending = template.partition("## Ending\n")[2]
+    assert "`DONE:`" in ending
+    assert "`BLOCKED:`" in ending
+
+    line = "First read /full/path/to/rules.md and follow it throughout."
+    assert f"\n    {line}\n" in text  # as the section gives it
+    prompts = [c for c in shown() if " --prompt '" in c]
+    assert prompts
+    for command in prompts:
+        args = shlex.split(command)
+        assert args[args.index("--prompt") + 1].endswith(line), command
+
+    folded = " ".join(text.split())
+    assert "One exception: an agent may read this run's rules file" in folded
+    assert "except to read the rules file" in folded  # attended
