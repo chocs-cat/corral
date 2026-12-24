@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/chocs-cat/corral/compare/v0.19.0...v0.19.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **tui:** don't crash when an open project's directory is moved or deleted ([#239](https://github.com/chocs-cat/corral/issues/239)) ([c07dfd1](https://github.com/chocs-cat/corral/commit/c07dfd13a5b3300d1feb5aa37d249d10785921f5)), refs [#238](https://github.com/chocs-cat/corral/issues/238)
+
 ## [0.19.0](https://github.com/chocs-cat/corral/compare/v0.18.0...v0.19.0) (2026-12-23)
 
 
