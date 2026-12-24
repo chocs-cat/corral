@@ -687,8 +687,13 @@ The `corral` plugin gives coding agents two skills:
   watches them, reads what they produced and decides what comes next. It
   stops and closes only the workspaces and agents it created. It runs only
   when you invoke it: `/corral:orchestrator` in Claude Code,
-  `$corral:orchestrator` in Codex. It is attended by default, and asks you
-  before it answers an agent's question. Start it with
+  `$corral:orchestrator` in Codex. Before it spawns anything it writes one
+  rules file for the run, which every agent reads first: the goal, what you
+  approved, and the limits. It is in `~/.local/state/corral/rules`
+  (`$XDG_STATE_HOME/corral/rules`), and the orchestrator deletes it at the end
+  of the run, unless an agent is still open. It is attended by default, and
+  asks you before it answers an agent's question, except a request to read
+  that file. Start it with
   `/corral:orchestrator unattended <goal>` to leave it running: it answers
   what the goal clearly covers, accepts the folder-trust prompt only for
   project folders you named, leaves workspaces open, and reports what it

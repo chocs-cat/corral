@@ -710,6 +710,19 @@ Changed 2026-12: whether a finished worker's tab closes no longer depends on
 the mode: a setting decides it, `close` by default (DEC-40), because the mode
 says who answers questions, not what to keep.
 
+Changed 2026-12: the orchestrator writes one rules file for each run, and every
+prompt tells its agent to read it first, because agents otherwise get the run's
+limits only as far as each prompt repeats them. It never grants more than the
+user did. It lives in corral's XDG state directory, where it survives a reboot,
+stays out of every repo, and serves a run over several projects. Reading it is
+the one request an attended orchestrator approves without asking the user.
+Turned down:
+
+- Sending the rules whole in each prompt: a long prompt can stop a slash
+  command from starting (#200), and there would be no single copy to update.
+- New corral commands or shipped scripts for spawning and waiting: `corral tab`,
+  `corral crew finish` and `herdr agent wait` already cover them.
+
 ## DEC-35: Control Center's TUI closes every other workspace (2026-12)
 
 `corral --fresh` refuses inside herdr (DEC-26), so once you are in Control

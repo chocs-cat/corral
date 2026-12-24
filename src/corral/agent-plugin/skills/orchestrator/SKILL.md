@@ -43,7 +43,7 @@ when you start and when it changes.
 | | Attended | Unattended |
 |---|---|---|
 | Something you need to know | ask when it comes up | ask before you start; after that, make a reasonable choice and log it |
-| An agent waiting on a question or approval, in a dialog or in its text | report the question to corral, and ask the user before answering | answer what the goal clearly covers and log it; report the rest to corral and leave it for the user |
+| An agent waiting on a question or approval, in a dialog or in its text | report the question to corral, and ask the user before answering, except to read the rules file (*The rules file*) | answer what the goal clearly covers and log it; report the rest to corral and leave it for the user |
 | The workspace-trust prompt | report it; the user answers it | accept it only for a project folder the user named; report and leave any other |
 | An agent whose work is done, and that waits on nobody | finish it once you have recorded its result (*Finishing an agent*) | the same |
 | A workspace you created | close it when the user agrees | leave it open |
@@ -66,6 +66,9 @@ that:
   sending, paying);
 - involves credentials or permissions, or files outside the project;
 - goes beyond the goal, or you aren't sure what it does.
+
+One exception, though it is outside the project: you may write, update and
+delete this run's rules file, and an agent may read it.
 
 Permission for one of these counts only if the user gave it for that specific
 action.
@@ -200,13 +203,99 @@ workspace, because after a herdr restart corral can't always tell what you
 opened from what the user opened since. For the same reason, read a pane you
 got from it before you prompt it.
 
+## The rules file
+
+Before you spawn the first agent, write one rules file for the run, even for a
+single agent. Put it in `${XDG_STATE_HOME:-$HOME/.local/state}/corral/rules/`,
+named after the date and the goal (`2026-01-31-fix-login.md`): never in a
+project, where git would see it, or in a temporary folder, which may be cleared
+mid-run. For an unattended run, write it and show the user its *Approved* list
+before they leave.
+
+Start from this template and adapt it to the run: fill in the `<…>` parts, keep
+the *Questions* line for your mode, drop what doesn't apply, and add what you
+know that every agent needs, such as a shared branch, a time budget or a
+decision the user already made. You may tighten *Limits*, but never loosen or
+drop them: only what the user approved goes beyond them, under *Approved*.
+
+```markdown
+# Rules for this run
+
+Follow these throughout your task, along with the project's own instructions
+(such as AGENTS.md). Where they differ, the stricter one wins.
+
+## Context
+- Goal: <the run's goal>
+- The user is <available | away, and can't answer questions>.
+- Approved by the user: <each action, as specifically as they put it, or
+  "nothing beyond the work itself">
+
+## Scope
+- Do the one task in your prompt, then stop. Don't start the next step.
+- Mention anything else you notice in your closing message; don't act on it.
+
+## Questions
+- <attended> If you need a decision, stop and ask, with what you recommend.
+- <unattended> Don't open question dialogs. If the choice is only about how to
+  do your task, take the option you would recommend, and say at the end what
+  you chose and why. If it touches the limits below, stop and ask.
+
+## Limits
+Unless it is approved above or in your prompt, don't do anything that:
+- is destructive or hard to undo;
+- reaches outside this machine (pushing, publishing, deploying, posting,
+  sending, paying);
+- involves credentials or permissions, or files outside the project (reading
+  this file is fine);
+- goes beyond the goal, or that you aren't sure about.
+
+Never skip or weaken a check to make it pass.
+
+## Sharing the checkout
+- Other agents may work in this checkout. Look at `git status` before you
+  change anything. If there are changes that aren't yours, leave them as they
+  are and stop.
+- Never stash, reset, clean or commit work that isn't yours.
+
+## Ending
+End your last message with one line:
+- `DONE:` and the result, or
+- `BLOCKED:` and what you need, leaving everything as it is.
+```
+
+**It never grants more than the user did.** List only what they approved, in
+their terms. An approval meant for one agent goes in that agent's prompt, not
+in this file. *What stays with the user* still wins over anything written here.
+
+**Leave project rules out.** They belong in the project's AGENTS.md.
+
+**Each prompt** is the task, anything specific to it, and this line, with the
+file's full path:
+
+    First read /full/path/to/rules.md and follow it throughout.
+
+Put the line last, so that a prompt can still start with a slash command.
+
+**Reading the rules file.** In both modes, approve an agent's request to read
+this run's rules file yourself, without asking the user. Check that the dialog
+is for reading only, and that it shows the exact path you wrote. Choose the
+one-time yes, not the option that allows the folder for the session.
+
+**If the rules change** during the run, update the file and tell the agents
+already running: they have read the old one.
+
+`DONE:` is the agent's claim, not proof: read its result before you finish it.
+`BLOCKED:` is a question: answer it or leave it for the user, as your mode says.
+
+Delete the file at the end of the run, unless an agent is still open.
+
 ## Spawning
 
 A new project workspace with its agents and their first task:
 
 ```sh
 corral up ~/Code/api --agent opus/high --agent sonnet --no-focus \
-  --prompt 'Read README.md and list the open TODOs' --json
+  --prompt 'Read README.md and list the open TODOs. First read /full/path/to/rules.md and follow it throughout.' --json
 ```
 
 More agents in a workspace you created (always `--new`, so a fresh agent gets
@@ -214,7 +303,7 @@ the task rather than an existing tab being focused):
 
 ```sh
 corral tab sonnet --new -w w7 --no-focus --issue 149 \
-  --prompt 'Fix issue 149: the login redirect loses the query string' --json
+  --prompt 'Fix issue 149: the login redirect loses the query string. First read /full/path/to/rules.md and follow it throughout.' --json
 ```
 
 `--issue N` and `--pr N` say what the agent works on; leave out what you don't
@@ -234,9 +323,9 @@ leading space (`" /compact"`).
 A different task per agent means one `corral tab` command per agent.
 
 **Agents report their own numbers.** When a task is likely to get an issue or
-a pull request you can't name yet, end it with the command for that, to run in
-the agent's own shell (no pane id: it reports on itself), and say to carry on
-if it fails:
+a pull request you can't name yet, add the command for that, before the line
+about the rules file, to run in the agent's own shell (no pane id: it reports
+on itself), and say to carry on if it fails:
 
 ```sh
 corral crew report --issue 149 --json   # the issue it picked or filed
@@ -244,9 +333,10 @@ corral crew report --pr 168 --json      # the pull request it opened
 ```
 
 For example: "Once the pull request is open, run `corral crew report --pr
-NUMBER --json` with its number. If that fails, carry on without it." Give the
-line about a pull request only to an agent the user has allowed to open one.
-It never grants that: *What stays with the user* still decides.
+NUMBER --json` with its number. If that fails, carry on without it. First read
+/full/path/to/rules.md and follow it throughout." Give the line about a pull
+request only to an agent the user has allowed to open one. It never grants
+that: *What stays with the user* still decides.
 
 ## When an agent wasn't prompted
 
@@ -277,7 +367,11 @@ herdr agent wait <pane> --timeout 600000   # until that agent settles: idle, don
 In `corral ls` find your agents by the pane ids in your record. `working`
 means busy; `idle` or `done` means its turn ended, with a result or with a
 question in its text; `blocked` means a dialog waits on a question or
-approval. Read it (below). If it asks something, report the question to corral
+approval. `herdr agent wait` can return before an agent you just prompted has
+started working, so read the pane before you take it as settled.
+
+Read it (below). If it only asks to read the rules file, approve that yourself
+(*The rules file*). If it asks anything else, report the question to corral
 and ask the user before answering on their behalf, or, unattended, follow
 *Answering an agent* above.
 
@@ -294,8 +388,9 @@ follow-up (`herdr agent prompt <pane> '…'`), spawn another, or wrap up.
 Unattended, a follow-up stays within *What stays with the user* above.
 
 `herdr --skill` is the authority on herdr's own commands and their syntax. It
-also says to ask the user before answering a blocked agent: attended, do that;
-unattended, this skill's rules replace that advice.
+also says to ask the user before answering a blocked agent: attended, do that,
+except when it only asks to read the rules file; unattended, this skill's rules
+replace that advice.
 
 ## Tearing down
 
@@ -396,6 +491,8 @@ corral crew end --json
 Do it also with agents still waiting on the user: they stay listed with their
 question. If the run goes on after that, or a new goal follows, run
 `corral name-orchestrator --json` and set the goal again.
+
+Delete the rules file, unless an agent is still open.
 
 Then report to the user: what each agent did, which tabs and workspaces are
 still open and why, and anything that needs them. After an unattended run, add
