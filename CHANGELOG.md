@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.2](https://github.com/chocs-cat/corral/compare/v0.19.1...v0.19.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* don't list a linked git worktree as a project of its own ([#241](https://github.com/chocs-cat/corral/issues/241)) ([36b9766](https://github.com/chocs-cat/corral/commit/36b9766816338fb66549961f7c51ea02a3792036))
+
 ## [0.19.1](https://github.com/chocs-cat/corral/compare/v0.19.0...v0.19.1) (2026-12-24)
 
 
