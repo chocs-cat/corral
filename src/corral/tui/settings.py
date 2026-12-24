@@ -1149,7 +1149,7 @@ class SettingsScreen(Screen[Config | None]):
             prune=self.read_prune(),
         )
         status.update(Text("scanning…", style="dim"))
-        tree = await asyncio.to_thread(projects.scan, probe)
+        tree = projects.visible(await asyncio.to_thread(projects.scan, probe), ())
         found = [p for p in tree.nodes.values() if not p.is_home]
         n = len(found)
         repos = sum(1 for p in found if p.is_repo)

@@ -52,6 +52,8 @@ Project labels are paths relative to the root: a nested repo is
 `shop/api`. A plain folder nested below a top-level folder (one that isn't a
 git repo and holds none) appears in `ls`, with `is_repo: false`, only when
 the config's `nested_folders` is on; a folder inside a git repo never does.
+A linked git worktree whose main checkout is listed appears only while it has
+a workspace or is a favorite; open one with `corral up` and its path.
 The home directory is always a project, listed first and
 labelled `~` (`corral up ~`; quote the label, `'~'`, when you pass it to
 `close`). Refer to projects by path when running `up`; `ls` gives you

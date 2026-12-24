@@ -1,4 +1,7 @@
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from corral import projects
 
@@ -151,3 +154,54 @@ def test_nested_folders_stops_at_the_scan_depth(cfg, root):
     n = projects.scan(cfg).nodes
     assert "scratch/drafts" in n
     assert "scratch/drafts/2025" not in n
+
+
+def git(cwd, *args):
+    ident = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    subprocess.run(["git", *ident, *args], cwd=cwd, check=True, capture_output=True)
+
+
+@pytest.fixture
+def app_repo(root):
+    """A real repo, `app`: linked worktrees are recognized by git's own files."""
+    app = root / "app"
+    app.mkdir()
+    git(app, "init", "-q")
+    git(app, "commit", "-q", "--allow-empty", "-m", "x")
+    return app
+
+
+def listed(cfg, *keep):
+    return projects.visible(projects.scan(cfg), keep).nodes
+
+
+def test_linked_worktree_is_listed_only_when_kept(cfg, root, app_repo):
+    before = list(listed(cfg))
+    git(app_repo, "worktree", "add", "-q", "../app-fix")
+    git(app_repo, "worktree", "add", "-q", "../MCPs/trees/app-two")
+    assert list(listed(cfg)) == before  # nor MCPs/trees, which leads only to one
+    assert "app-fix" in projects.scan(cfg).nodes  # still found, so still a target
+    assert "app-fix" in listed(cfg, "app-fix")
+    n = listed(cfg, "MCPs/trees/app-two")
+    assert "app-fix" not in n
+    assert n["MCPs"].children == ["MCPs/gandi-mcp", "MCPs/trees"]
+
+
+def test_worktree_without_a_listed_main_checkout_is_listed(cfg, root, app_repo, tmp_path):
+    git(app_repo, "worktree", "add", "-q", "../app-fix")
+    app_repo.rename(tmp_path / "app")
+    git(tmp_path / "app", "worktree", "repair", str(root / "app-fix"))
+    assert "app-fix" in listed(cfg)
+
+
+def test_worktrees_of_a_bare_repo_are_listed(cfg, root, app_repo):
+    (root / "bare").mkdir()
+    git(root, "clone", "-q", "--bare", str(app_repo), "bare/.git")
+    git(root / "bare", "worktree", "add", "-q", "-b", "fix", "fix")
+    assert "bare/fix" in listed(cfg)
+
+
+def test_submodule_is_listed(cfg, root, app_repo):
+    git(app_repo, "-c", "protocol.file.allow=always", "submodule", "add", str(app_repo), "sub")
+    assert (app_repo / "sub" / ".git").is_file()
+    assert "app/sub" in listed(cfg)

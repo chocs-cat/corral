@@ -740,3 +740,18 @@ async def test_close_others_asks_naming_agents_then_closes(herdr, cfg, monkeypat
         await pilot.press("y")
         await settle(pilot, app)
         assert list(herdr.ws) == [cc]
+
+
+async def test_linked_worktree_is_listed_while_it_has_a_workspace(herdr, cfg, worktree):
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        assert "courses-fix" not in rows(app)
+        ws = ops.up(herdr, cfg, worktree).workspace
+        app.action_refresh()  # no rescan: the refresh timer is enough
+        await settle(pilot, app)
+        assert "courses-fix" in rows(app)
+        herdr.close_workspace(ws)
+        app.action_refresh()
+        await settle(pilot, app)
+        assert "courses-fix" not in rows(app)
