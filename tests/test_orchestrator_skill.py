@@ -98,5 +98,6 @@ def test_every_agent_gets_the_rules_file():
         assert args[args.index("--prompt") + 1].endswith(line), command
 
     folded = " ".join(text.split())
-    assert "One exception: an agent may read this run's rules file" in folded
+    exception = folded.partition("One exception, though it is outside the project: ")[2]
+    assert "this run's rules file, and an agent may read it." in exception[:120]
     assert "except to read the rules file" in folded  # attended

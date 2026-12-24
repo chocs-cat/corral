@@ -67,8 +67,8 @@ that:
 - involves credentials or permissions, or files outside the project;
 - goes beyond the goal, or you aren't sure what it does.
 
-One exception: an agent may read this run's rules file, though it is outside
-the project.
+One exception, though it is outside the project: you may write, update and
+delete this run's rules file, and an agent may read it.
 
 Permission for one of these counts only if the user gave it for that specific
 action.
@@ -491,6 +491,8 @@ corral crew end --json
 Do it also with agents still waiting on the user: they stay listed with their
 question. If the run goes on after that, or a new goal follows, run
 `corral name-orchestrator --json` and set the goal again.
+
+Delete the rules file, unless an agent is still open.
 
 Then report to the user: what each agent did, which tabs and workspaces are
 still open and why, and anything that needs them. After an unattended run, add
