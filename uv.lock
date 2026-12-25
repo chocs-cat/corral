@@ -32,7 +32,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "textual", specifier = ">=8,<9" },
-    { name = "tomlkit", specifier = ">=0.15.1" },
+    { name = "tomlkit", specifier = ">=0.15.3,<0.16" },
 ]
 
 [package.metadata.requires-dev]

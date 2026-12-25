@@ -518,7 +518,8 @@ an orchestrator's tab, whether its finished agents' tabs close, your favorite co
 Center's tabs, the model matrix and effort levels, the commands that upgrade
 Claude Code and Codex, whether corral offers its agent plugin and looks for its
 own new releases, and a few advanced options.
-Saving writes the config file and keeps its comments and layout. It changes
+Saving writes the config file and keeps its comments and layout, any keys
+corral doesn't know, its line endings and its permissions. It changes
 only the settings you edited, so a change made to the file while the screen
 was open is kept; if both changed the same setting, the screen's value wins.
 If the file can't be read any more, or the result wouldn't be valid, nothing

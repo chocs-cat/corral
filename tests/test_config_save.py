@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from tomlkit.container import Container
 
 from corral import config
 from corral.config import ConfigError, ModelSpec
@@ -910,3 +911,261 @@ def test_the_crew_setting_is_written_once_changed(tmp_path, crew):
         config.save(c, f)
         assert config.load_file(f).crew_pr_toasts is value
         assert config.to_data(config.load_file(f)) == config.to_data(c)
+
+
+# --- what a save must leave alone (DEC-6: #88, #132, #182, #183) -------------
+
+LISTS = {
+    "models": """\
+root = "~/Code"
+
+# about the list
+[[models]]
+key = "a"
+tool = "claude"
+display = "A"
+note = 1  # mine
+
+# loose
+
+# about b
+[[models]]
+key = "b"
+tool = "claude"
+display = "B"
+# b's own
+
+# the upgrade command
+[harnesses.claude]
+command = "x"
+""",
+    "panes": """\
+root = "~/Code"
+
+# about the list
+[[utility.panes]]
+name = "a"
+command = "x"
+note = 1  # mine
+
+# loose
+
+# about b
+[[utility.panes]]
+name = "b"
+command = "y"
+split = "a"
+direction = "down"
+percent = 40
+# b's own
+
+# the upgrade command
+[harnesses.claude]
+command = "x"
+""",
+}
+MODEL_C = ModelSpec("c", "codex", "C", ())
+PANE_C = config.Pane("c", "z", "a", "right", 30)
+
+
+def edit_list(form: str, change):
+    def edit(c: config.Config) -> None:
+        if form == "models":
+            c.custom_models = change(c.custom_models, MODEL_C)
+        else:
+            c.utility = replace(c.utility, panes=change(c.utility.panes, PANE_C))
+
+    return edit
+
+
+@pytest.mark.parametrize("form", LISTS)
+def test_list_entries_take_only_their_own_comments(tmp_path, form):
+    text = LISTS[form]
+    b = text[text.index("# about b") : text.index("# the upgrade")]
+
+    out = save_text(tmp_path, text, edit_list(form, lambda old, _: old[:1]))
+    assert out == text.replace(b, "")
+
+    out = save_text(tmp_path, text, edit_list(form, lambda old, new: (*old, new)))
+    assert out.startswith(text[: text.index("# the upgrade")])
+    assert out.endswith("\n\n" + text[text.index("# the upgrade") :])
+
+
+def test_removing_or_moving_the_first_model_keeps_the_others_comments(tmp_path):
+    text = LISTS["models"]
+    b = text[text.index("# about b") : text.index("# the upgrade")]
+    removed = save_text(tmp_path, text, edit_list("models", lambda old, _: old[1:]))
+    end = text[text.index("# the upgrade") :]
+    assert removed == 'root = "~/Code"\n\n# loose\n\n' + b + end  # "about the list" was a's
+
+    moved = save_text(tmp_path, text, edit_list("models", lambda old, _: old[::-1]))
+    assert moved.startswith('root = "~/Code"\n\n' + b + '# about the list\n[[models]]\nkey = "a"')
+    assert moved.endswith("note = 1  # mine\n\n# loose\n\n" + end)
+
+    emptied = save_text(tmp_path, text, edit_list("models", lambda old, _: ()))
+    assert emptied == 'root = "~/Code"\n\n# loose\n\n' + end
+
+
+def test_a_renamed_model_keeps_its_comments_and_keys(tmp_path):
+    text = LISTS["models"]
+    rename = edit_list("models", lambda old, _: (replace(old[0], key="q"), old[1]))
+    assert save_text(tmp_path, text, rename) == text.replace('key = "a"', 'key = "q"')
+
+
+def test_comments_in_an_inline_list_survive_its_becoming_tables(tmp_path):
+    text = """\
+models = [
+    # about a
+    { key = "a", tool = "claude", display = "A", note = 1 },  # beside a
+    # about b
+    { key = "b", tool = "claude", display = "B" },
+    # the end
+]
+"""
+    out = save_text(tmp_path, text, edit_list("models", lambda old, new: (*old, new)))
+    order = [
+        "# about a",
+        "# beside a",
+        'key = "a"',
+        "note = 1",
+        "# about b",
+        'key = "b"',
+        "# the end",
+    ]
+    assert sorted(order, key=out.index) == order
+
+
+def test_panes_split_by_another_table_can_be_reordered(tmp_path):
+    text = LISTS["panes"].replace("# about b", '[harnesses.codex]\ncommand = "u"\n\n# about b')
+
+    def swap(old, _):
+        a, b = old
+        return (
+            replace(b, split=None, direction=None, percent=None),
+            replace(a, split="b", direction="down", percent=50),
+        )
+
+    out = save_text(tmp_path, text, edit_list("panes", swap))
+    assert '# about b\n[[utility.panes]]\nname = "b"' in out
+    assert "# the upgrade command\n[harnesses.claude]" in out
+    assert "# loose\n" in out
+
+
+@pytest.mark.parametrize(
+    ("change", "old", "new"),
+    [
+        (
+            edit_list("models", lambda old, _: (old[0], replace(old[1], args=("-x",)))),
+            'display = "B"\n',
+            'display = "B"\nargs = ["-x"]\n',
+        ),
+        (
+            edit_list("models", lambda old, _: (replace(old[0], display="Z"), old[1])),
+            'display = "A"\n',
+            'display = "Z"\n',  # and no `args = []` (#132)
+        ),
+        (
+            lambda c: setattr(c, "scan_depth", 7),
+            'root = "~/Code"\n',
+            'root = "~/Code"\nscan_depth = 7\n',
+        ),
+        (
+            lambda c: c.harnesses.update(codex=config.HarnessSettings("u")),
+            'command = "x"\n',
+            'command = "x"\n\n[harnesses.codex]\ncommand = "u"\n',
+        ),
+    ],
+    ids=["model-args", "model-display", "top-level", "harness"],
+)
+def test_a_new_key_goes_above_the_next_sections_comment(tmp_path, change, old, new):
+    text = LISTS["models"] + '\n# about the crew\n[crew]\nfinished = "keep"\n'
+    assert save_text(tmp_path, text, change) == text.replace(old, new)
+
+
+def test_keys_corral_doesnt_know_stay(tmp_path):
+    text = """\
+[utility]
+top = "yazi"
+my_note = "x"
+
+[harnesses.claude]
+command = "x"
+my_note = "y"
+
+[harnesses.codex]
+command = "x"
+my_note = "z"
+
+[[models]]
+key = "a"
+tool = "claude"
+display = "A"
+efforts = ["low"]
+my_note = "a"
+"""
+
+    def edit(c: config.Config) -> None:
+        c.utility = replace(c.utility, enabled=False)
+        c.harnesses["claude"] = config.HarnessSettings("new")
+        c.custom_models = (replace(c.custom_models[0], efforts=()), MODEL_C)
+
+    out = tomllib.loads(save_text(tmp_path, text, edit))
+    assert out["utility"] == {"enabled": False, "top": "yazi", "my_note": "x"}
+    assert out["harnesses"]["claude"] == {"command": "new", "my_note": "y"}
+    assert out["harnesses"]["codex"] == {"command": "x", "my_note": "z"}
+    model = {"key": "a", "tool": "claude", "display": "A", "my_note": "a"}
+    assert out["models"] == [model, {"key": "c", "tool": "codex", "display": "C"}]
+
+
+def test_saving_keeps_the_files_permissions(cfg_file):
+    for mode in (0o600, 0o640):
+        cfg_file.chmod(mode)
+        c = config.load_file(cfg_file)
+        c.scan_depth += 1
+        config.save(c, cfg_file)
+        assert cfg_file.stat().st_mode & 0o777 == mode
+    assert not list(cfg_file.parent.glob("*tmp"))
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_saving_keeps_each_lines_ending(cfg_file, mixed):
+    text = HAND_WRITTEN.replace("\n", "\r\n")
+    if mixed:
+        text = text.replace("[utility]\r\n", "[utility]\n")
+    cfg_file.write_bytes(text.encode())
+    c = config.load_file(cfg_file)
+    config.save(c, cfg_file)
+    assert cfg_file.read_bytes() == text.encode()
+
+    c.scan_depth = 7
+    config.save(c, cfg_file)
+    root = "# where my projects live\r\n"
+    assert cfg_file.read_bytes() == text.replace(root, root + "scan_depth = 7\r\n").encode()
+
+
+@pytest.mark.parametrize("char", ["\u2028", "\u2029", "\x85"], ids=["2028", "2029", "85"])
+@pytest.mark.parametrize("form", [*LISTS, "tabs"])
+def test_a_comment_with_a_unicode_line_separator_stays_whole(tmp_path, form, char):
+    comment = f"# pasted{char}text\n"
+    if form == "tabs":
+        tab = '[[control_center.tabs]]\nname = "{}"\ncommand = "x"\n'
+        text = f"{comment}{tab.format('a')}{comment}\n{comment}{tab.format('b')}"
+
+        def change(c: config.Config) -> None:
+            tabs = c.control_center.tabs
+            c.control_center = replace(c.control_center, tabs=tabs[::-1])
+    else:
+        text = LISTS[form].replace("note = 1  # mine\n", "note = 1  # mine\n" + comment)
+        change = edit_list(form, lambda old, new: (*old, new))
+    out = save_text(tmp_path, text, change)
+    assert out.count(comment) == text.count(comment)
+    assert out.count(char) == text.count(char)
+
+
+def test_a_tomlkit_without_its_private_insert_is_a_config_error(cfg_file, monkeypatch):
+    c = config.load_file(cfg_file)
+    c.scan_depth = 7
+    monkeypatch.delattr(Container, "_insert_at")
+    with pytest.raises(ConfigError, match="not saved"):
+        config.save(c, cfg_file)
+    assert cfg_file.read_text() == HAND_WRITTEN

@@ -9,9 +9,10 @@ authors = [{ name = "John Foland", email = "john@johnfoland.net" }]
 requires-python = ">=3.11"
 dependencies = [
     "textual>=8,<9",
-    # 0.15.0 breaks inline tables it edits; older ones reject an array of
-    # tables that other tables split up.
-    "tomlkit>=0.15.1",
+    # Before 0.15.3, replacing the entries of an array of tables (a changed
+    # list of models or panes) writes a file that doesn't load. Capped because
+    # config.save uses a private method, Container._insert_at.
+    "tomlkit>=0.15.3,<0.16",
 ]
 keywords = ["herdr", "terminal", "workspace", "tui", "claude", "codex", "agents"]
 classifiers = [
