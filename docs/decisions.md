@@ -546,6 +546,8 @@ first, was turned down: one makes the list longer and shows agents twice, the
 other drags a nested favorite's whole parent to the top. The section keeps
 the user's own order, changed with keys in the TUI, and an open workspace
 doesn't move a favorite. With no favorites, the list looks as it did before.
+With a filter on, the keys move a favorite among those the filter shows; moving
+it among all of them, where nothing visible may change, was turned down (#107).
 
 **The CLI.** `corral favorite TARGET...` adds favorites and
 `corral favorite --remove TARGET...` removes them; reordering is for the TUI

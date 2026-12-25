@@ -18,7 +18,7 @@ import sys
 import tempfile
 import time
 import tomllib
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Collection, Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
@@ -2725,11 +2725,14 @@ def move_favorite(
     *,
     path: Path | None = None,
     tree: Tree | None = None,
+    among: Collection[str] | None = None,
 ) -> FavoritesResult:
     """Move the favorite `project` (a label in the scan) one place up
     (`step` -1) or down (+1) among the favorites shown, saving the list the
     way `favorite` does (DEC-32, DEC-6): the file is re-read and only
     `favorites` changes; entries that match no project keep their places.
+    `among` names the projects a filter shows (None: no filter): the favorite
+    trades places with the next of those, and the others keep theirs.
     The one result's action is `moved`, `unchanged` (already at that end:
     nothing is written) or `failed` (not a favorite, or the file can't be
     read or written: the list is unchanged). No herdr."""
@@ -2746,8 +2749,8 @@ def move_favorite(
         return res
     entries = list(file_cfg.favorites)
     res.favorites = entries
-    # Each entry's project, None for one that isn't shown (no match, or a
-    # repeat of an earlier entry's).
+    # Each entry's project, None for one that isn't shown (no match, a repeat
+    # of an earlier entry's, or filtered out).
     by_path = _by_path(tree)
     shown: list[str | None] = []
     for e in entries:
@@ -2756,6 +2759,8 @@ def move_favorite(
     if project not in shown:
         r.action, r.error = "failed", "not a favorite"
         return res
+    if among is not None:
+        shown = [rel if rel == project or rel in among else None for rel in shown]
     i = shown.index(project)
     j = i + step
     while 0 <= j < len(shown) and shown[j] is None:

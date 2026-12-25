@@ -609,6 +609,21 @@ async def test_favorite_keys_toggle_and_move_and_save(herdr, root, fav_file, cap
         assert rows(app)[:3] == ["shop", "courses", "MCPs"]
 
 
+async def test_a_favorite_moves_among_those_the_filter_shows(herdr, root, fav_file):
+    paths = [str(root / n) for n in ("courses", "MCPs", "scratch")]
+    fav_file.write_text(f"favorites = {json.dumps(paths)}\n{fav_file.read_text()}")
+    app = fav_app(herdr, fav_file)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        await open_filter(pilot, app, "r")  # courses and scratch, not MCPs
+        await wait_for(pilot, lambda: rows(app)[:2] == ["courses", "scratch"])
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: app.focused is app.query_one(ProjectTable))
+        await press_on(pilot, app, "scratch", "K", until=lambda: app.favs[0] == "scratch")
+        await wait_for(pilot, lambda: rows(app)[:2] == ["scratch", "courses"])
+        assert app.favs == ["scratch", "MCPs", "courses"]
+
+
 def footer(app):
     """The keys in the bar. It is empty for a moment whenever the bar is
     redrawn, which `settle` doesn't wait for: read it in a `wait_for` (#207)."""
