@@ -507,7 +507,8 @@ read. The command changes nothing, not even a missing `folder`, which
 
 `corral plugin install [claude|codex]` installs the plugin at user level, or
 updates it, from this corral's own files; nothing is downloaded. A `corral`
-marketplace from anywhere else, a local checkout too, is replaced. One already
+marketplace from anywhere else, a local checkout too, is replaced, even one Codex
+can't load because its folder is gone (`corral plugin` gives that as `error`). One already
 `current` is left alone. With no name it does both, skipping (`action: "skipped"`)
 a harness that isn't installed; a named one that isn't is `not-installed` and
 exits 1. `--json` gives one `{name, action, commands, before, after, error, note}`

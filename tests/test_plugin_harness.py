@@ -224,6 +224,32 @@ def test_another_source_is_replaced(stubs, capsys, tmp_path, folder, where, vers
         assert stubs.reads(name) == text(plugin.SHIPPED)
 
 
+def test_a_marketplace_codex_cant_load_is_replaced(stubs, capsys, tmp_path, folder):
+    gone = checkout(tmp_path)
+    stubs.install("codex", source=str(gone), plugin="0.1.0")
+    shutil.rmtree(gone)
+    row = plugin_json(capsys)["codex"]
+    assert str(gone) in row["error"]
+    assert "corral plugin install codex" in row["error"]
+    code, res = install_json(capsys, "codex", "--dry-run")
+    assert (code, res["codex"]["action"], stubs.changes("codex")) == (0, "planned", [])
+
+    # Stopped after the removal, it is finished by a second run.
+    stubs.set("codex", fail=["add"])
+    assert install_json(capsys, "codex")[0] == 1
+    stubs.set("codex", fail=[])
+    code, res = install_json(capsys, "codex")
+    assert (code, res["codex"]["after"]) == (0, __version__)
+    assert [c[1:3] for c in stubs.changes("codex")] == [
+        ["marketplace", "remove"],
+        ["marketplace", "add"],
+        ["marketplace", "add"],
+        ["add", "corral@corral"],
+    ]
+    assert stubs.state("codex")["market"]["source"] == str(folder)
+    assert plugin_json(capsys)["codex"]["current"]
+
+
 def test_a_disabled_plugin_stays_so_in_claude_code_only(stubs, capsys):
     for name in ("claude", "codex"):
         stubs.install(name, source=REPO, ref="v0.1.0", plugin="0.1.0", enabled=False)

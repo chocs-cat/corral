@@ -735,7 +735,8 @@ After you upgrade corral, it updates the plugin without asking, and a plugin
 installed from GitHub, as earlier versions of corral did, moves over to
 corral's own copy; corral says so in one line. It leaves alone:
 
-- a `corral` marketplace added from a local checkout;
+- a `corral` marketplace added from a local checkout, even one that is gone (corral
+  then says that it couldn't read Codex's plugins);
 - a plugin you disabled in Codex, whose commands can't update it without turning
   it on (in Claude Code it is updated and stays disabled);
 - the plugin another corral installed, such as when you try a checkout, as long
@@ -753,7 +754,7 @@ corral neither offers, installs nor updates the plugin.
 
 `corral plugin install` installs or updates it now, whatever the setting, in
 both (or only the one you name), and replaces a `corral` marketplace from
-anywhere else. `corral plugin` shows, for each, whether the plugin is
+anywhere else, including one Codex can no longer load. `corral plugin` shows, for each, whether the plugin is
 installed, at which version and where from.
 
 ## Develop
