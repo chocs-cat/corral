@@ -1051,3 +1051,16 @@ when its main checkout is in the list, along with the projects inside it.
 
 Nesting worktrees under their main repo was turned down: it adds rows for
 something that is usually gone soon.
+
+## DEC-45: What the mouse does in the TUI (2026-12)
+
+- **A double click opens a project.** One click only selects its row, whatever
+  the column, so a stray click can't start agents. A click on the selected row
+  opening it, as before, and leaving opening to the keys were turned down. (#170)
+- **A click on the fold marker** (`▸`, `▾`) folds or unfolds, and never opens.
+  (#170)
+- **The log never has the focus.** The project list keeps the keys, and the wheel
+  still scrolls the log. A log that can be focused, with its focus shown and the
+  way out documented, was turned down. (#173)
+- **Only the left button** presses a key in a key bar or a button, as in a
+  dialog's key hints: terminals use the others to paste or for a menu. (#190)

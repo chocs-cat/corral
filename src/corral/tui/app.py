@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
 
+from rich.style import Style
 from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
@@ -62,6 +63,7 @@ from corral.tui.dialogs import (
     StopPicker,
 )
 from corral.tui.keys import KeysBar, KeysPanel
+from corral.tui.mouse import left_only
 from corral.tui.settings import SettingsScreen
 from corral.tui.upgrades import UpgradeScreen
 
@@ -88,6 +90,7 @@ RESCAN_SECONDS = 30.0
 RELEASE_SECONDS = 5.0  # between reads of what is known of corral's releases
 MARK = " ↑ "  # before a newer release, in the header
 BRANCH_WIDTH = 18
+FOLD = "fold"  # in the style of a fold marker, for a click to know it by
 
 
 @dataclass
@@ -130,7 +133,12 @@ DOING = {
 
 
 class ProjectTable(DataTable):
-    """DataTable whose left/right fold the tree instead of moving columns."""
+    """DataTable whose left/right fold the tree instead of moving columns.
+
+    With the mouse, a click selects the row, whatever the column, a double click
+    opens its project, and a click on a fold marker folds or unfolds (DEC-45)."""
+
+    clicked: str | None = None  # the project a second click would open
 
     BINDINGS = [
         Binding("right,l", "expand", "Expand", tooltip="Unfold the row, or go to its first child"),
@@ -151,6 +159,23 @@ class ProjectTable(DataTable):
     def action_toggle_fold(self) -> None:
         self.corral.toggle_current()
 
+    def on_click(self, event: Click) -> None:
+        # Instead of DataTable's own handler, which selects a cell clicked twice.
+        event.prevent_default()
+        event.stop()
+        # By project, not by place: a refresh between two clicks can move rows.
+        before, self.clicked = self.clicked, None
+        row = event.style.meta.get("row", -1)
+        if not left_only(event) or not self.is_valid_row_index(row):
+            return
+        self.move_cursor(row=row)
+        if event.style.meta.get(FOLD):
+            self.corral.toggle_current()
+        elif event.chain > 1 and before == self.corral.current_rel():
+            self.action_select_cursor()
+        else:
+            self.clicked = self.corral.current_rel()
+
 
 class FilterBox(Input):
     """The filter: enter or ↓ goes to the list, which shows what it found."""
@@ -159,6 +184,10 @@ class FilterBox(Input):
         Binding("enter", "submit", "List", key_display="enter", tooltip="Go to the list"),
         Binding("down", "submit", "List", show=False),
     ]
+
+
+class Log(RichLog, can_focus=False):
+    """The log: the wheel scrolls it, and the project list keeps the keys (DEC-45)."""
 
 
 class FixedHeader(Header):
@@ -304,7 +333,7 @@ class CorralApp(App):
         with Horizontal(id="main"):
             yield ProjectTable(id="projects", cursor_type="row", zebra_stripes=True)
             yield Static(id="details")
-        yield RichLog(id="log", markup=False, highlight=False, wrap=True, max_lines=2000)
+        yield Log(id="log", markup=False, highlight=False, wrap=True, max_lines=2000)
         yield KeysBar(self.main_keys(), self.useful_actions, self.filter_keys)
 
     def on_mount(self) -> None:
@@ -918,7 +947,8 @@ class CorralApp(App):
             has_kids = bool(self.shown_children(p.rel))
             folded = has_kids and not (filtering or p.rel in self.expanded)
             if has_kids:
-                name.append("▸ " if folded else "▾ ", style="dim")
+                marker = Style(dim=True, meta={FOLD: True})
+                name.append("▸ " if folded else "▾ ", style=marker)
             elif not prefix:
                 name.append("  ")
             style = "bold" if s.ws else ("" if p.is_repo else "italic")

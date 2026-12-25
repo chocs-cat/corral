@@ -461,8 +461,13 @@ The bar at the bottom shows the main keys, plus those that do something on the
 selected row: Stop with running agents, Close WS on an open workspace, and so
 on, as far as they fit. `?` lists every key; they all work whether or not the
 bar shows them. While you type a filter, the bar shows only the keys that work
-there. The keys named at the foot of a dialog can be clicked too, with the left
-mouse button.
+there. The keys in the bar and at the foot of a dialog can be clicked too.
+
+In the project list, a click selects a project, a double click opens it, and a
+click on `▸` or `▾` unfolds or folds it. The wheel scrolls the log, which never
+takes the keys from the list. Only the left mouse button opens or folds a
+project, or presses a key or a button, so a paste or a menu click in the
+terminal doesn't.
 
 While corral asks you to confirm something, its messages wait until you have
 answered. If you open another dialog or screen before the question for `x` or

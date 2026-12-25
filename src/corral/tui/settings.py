@@ -23,10 +23,8 @@ from textual.events import Click
 from textual.screen import ModalScreen, Screen
 from textual.suggester import Suggester
 from textual.widgets import (
-    Button,
     DataTable,
     DirectoryTree,
-    Footer,
     Input,
     Label,
     OptionList,
@@ -59,6 +57,7 @@ from corral.config import (
 from corral.herdr import AGENT_KINDS, Herdr
 from corral.tui.connect import Change, change_herdr
 from corral.tui.dialogs import AgentPicker, Confirm, DialogBody, EditorFoot, KeyHints
+from corral.tui.mouse import Button, Footer
 from corral.tui.upgrades import harness_status
 
 if TYPE_CHECKING:
