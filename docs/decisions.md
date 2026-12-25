@@ -1199,3 +1199,15 @@ for that agent, and nothing in corral said when one was missing or out of date.
   their own for the lists, such as `config model add`, were the alternative. (#9)
 - `set` checks and saves as the settings screen does (DEC-6), and a root override
   never reaches the file (DEC-5).
+
+## DEC-57: CI runs without the uv cache (2026-12)
+
+`setup-uv` can keep uv's downloads between runs. Over 164 jobs in 41 pull
+request runs, a job that found the cache downloaded the same packages as one
+that didn't and installed them no faster, because the action drops prebuilt
+wheels from what it saves. Restoring it took about a second, and saving it up
+to two.
+
+- **Every job in `ci.yml` sets `enable-cache: false`.** Saving the cache on
+  `master` so that pull requests find it, or keeping it as it was, were the
+  alternatives. (#198)
