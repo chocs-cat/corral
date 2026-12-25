@@ -207,6 +207,8 @@ class OthersPlan:
     workspace: str  # the Control Center
     workspaces: list[Workspace] = field(default_factory=list)
     agents: list[Agent] = field(default_factory=list)
+    # Those of `agents` the question before this one didn't list.
+    unlisted: list[Agent] = field(default_factory=list)
 
 
 @dataclass
@@ -2417,6 +2419,29 @@ def plan_close_others(h: Herdr, ws: str | None = None) -> OthersPlan:
     ids = {w.id for w in others}
     agents = [a for a in snap.agents if a.workspace_id in ids and a.status != "exited"]
     return OthersPlan(ws, others, agents)
+
+
+def recheck_close_others(h: Herdr, asked: OthersPlan) -> OthersPlan:
+    """Read herdr again once the user said yes to `asked` (DEC-35). The plan
+    covers only workspaces `asked` named, less those gone since; `unlisted`
+    has the agents running in them that `asked` didn't list, and while there
+    are any, the user has to be asked again. Refuses as plan_close_others
+    does."""
+
+    def key(a: Agent) -> tuple[str, str, str]:
+        # herdr can start another agent in the same pane
+        return a.pane_id, a.kind, a.name
+
+    plan = plan_close_others(h, asked.workspace)
+    named = {w.id for w in asked.workspaces}
+    listed = {key(a) for a in asked.agents}
+    agents = [a for a in plan.agents if a.workspace_id in named]
+    return OthersPlan(
+        plan.workspace,
+        [w for w in plan.workspaces if w.id in named],
+        agents,
+        [a for a in agents if key(a) not in listed],
+    )
 
 
 def close_others(h: Herdr, plan: OthersPlan, *, report: Report = _quiet) -> OthersResult:

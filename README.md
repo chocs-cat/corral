@@ -428,7 +428,8 @@ Inside herdr, the TUI in Control Center does the closing half: its
 close-others action (`X`) closes every other workspace, other Control Centers
 included. It always asks first, and when agents in those workspaces are
 still running it lists each with its status; yes stops them all and then
-closes, no changes nothing. Anywhere but Control Center it is refused.
+closes, no changes nothing. If another agent has started in one of them by the
+time you say yes, it asks again, listing that one too. Anywhere but Control Center it is refused.
 
 ### Projects and labels
 

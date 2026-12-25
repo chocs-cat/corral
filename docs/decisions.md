@@ -749,6 +749,11 @@ The TUI has an action for it:
   as `stop` does) and then closes the workspaces; no changes nothing.
   Choosing agents one by one, with their workspaces left open, was turned
   down.
+- **A yes covers only the agents it listed.** On yes corral reads herdr
+  again. When an agent the question didn't list now runs in one of the named
+  workspaces, it asks again, listing that agent too, until a yes covers them
+  all. Stopping it unannounced, and keeping its workspace open without
+  asking, were the alternatives. (#151)
 - **Failures don't stop the rest.** An agent that fails to stop keeps its
   workspace open; a workspace that fails to close is reported; everything
   else still goes. It closes only the workspaces it named when it asked.
