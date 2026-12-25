@@ -110,9 +110,9 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
    `tests/test_plugin.py` fails otherwise.
 3. Merging that PR tags `vX.Y.Z` and creates the GitHub release. The
    `publish` job then builds the package and uploads it to PyPI, and the
-   `formula` workflow writes the Homebrew formula, pushes it to
-   [chocs-cat/homebrew-tap](https://github.com/chocs-cat/homebrew-tap), and
-   installs, audits and tests it from there on Linux.
+   `formula` workflow writes the Homebrew formula, installs, audits and tests
+   it on Linux, and, if that passes, pushes it to
+   [chocs-cat/homebrew-tap](https://github.com/chocs-cat/homebrew-tap).
 
 Don't edit versions or `CHANGELOG.md` by hand. To force a specific version,
 add a `Release-As: 1.0.0` footer to a commit.
@@ -153,8 +153,10 @@ version. Locally, point `--root` at a checkout of its tag, which the lock comes
 from:
 `uv run --script scripts/formula.py X.Y.Z --root ../corral-vX.Y.Z > corral-herdr.rb`.
 
-The workflow checks the formula on Linux only (DEC-38): `brew install`,
-`brew audit --strict`, the installed version and `brew test`. Nothing checks it
+Before it pushes the formula, the workflow checks it from a tap made on the
+runner: `brew install`, `brew audit --strict`, the installed version and
+`brew test`. A formula that fails is never pushed, and the tap keeps the
+previous one. The check is on Linux only (DEC-38). Nothing checks the formula
 on macOS any more, so a formula that fails to install or run only there isn't
 caught by a release. To check one on a Mac by hand:
 `brew install chocs-cat/tap/corral-herdr && brew test chocs-cat/tap/corral-herdr`.
