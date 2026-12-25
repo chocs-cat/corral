@@ -54,6 +54,10 @@ class Workspace:
     focused: bool = False
     # Display only, and lost when herdr restarts: the values reported by name.
     tokens: Mapping[str, str] = field(default_factory=dict, hash=False)
+    # The repository whose worktrees herdr groups it with, "" for none, and
+    # whether it is one of the linked worktrees or a main workspace.
+    repo: str = ""
+    linked: bool = False
 
 
 @dataclass(frozen=True)
@@ -189,6 +193,20 @@ def _agent(a: dict) -> Agent:
         a.get("name") or "",
         a.get("cwd") or "",
         a.get("completion_seq"),
+    )
+
+
+def _workspace(w: dict) -> Workspace:
+    tree = w.get("worktree") or {}
+    return Workspace(
+        w["workspace_id"],
+        w.get("label") or "",
+        w.get("agent_status") or "",
+        w.get("tab_count") or 0,
+        bool(w.get("focused")),
+        w.get("tokens") or {},
+        tree.get("repo_key") or "",
+        tree.get("is_linked_worktree") is True,
     )
 
 
@@ -364,17 +382,7 @@ class Herdr:
     # reads
 
     def workspaces(self) -> list[Workspace]:
-        return [
-            Workspace(
-                w["workspace_id"],
-                w.get("label") or "",
-                w.get("agent_status") or "",
-                w.get("tab_count") or 0,
-                bool(w.get("focused")),
-                w.get("tokens") or {},
-            )
-            for w in self.call("workspace", "list").get("workspaces", [])
-        ]
+        return [_workspace(w) for w in self.call("workspace", "list").get("workspaces", [])]
 
     def tabs(self) -> list[Tab]:
         return [

@@ -262,6 +262,11 @@ same session, which herdr can tell when its integration for that agent is
 installed (`herdr integration status`). An agent kept open and given more work
 counts as unfinished again.
 
+herdr doesn't close a repository's main workspace while its linked worktrees
+(`herdr worktree create`) have open workspaces. `corral close` then fails, closes
+nothing you didn't name, and says which ones they are, with `--dry-run` too. Name
+them as well, in any order, and it closes them first.
+
 `corral stop` and `corral close` stop and close whatever you name. With
 `--only-mine`, which the orchestrator skill always passes, they refuse what the
 records don't show the calling session opened: an agent that isn't in its crew
@@ -457,7 +462,9 @@ close-others action (`X`) closes every other workspace, other Control Centers
 included. It always asks first, and when agents in those workspaces are
 still running it lists each with its status; yes stops them all and then
 closes, no changes nothing. If another agent has started in one of them by the
-time you say yes, it asks again, listing that one too. Anywhere but Control Center it is refused.
+time you say yes, it asks again, listing that one too. A repository's main
+workspace that has to stay open, because a worktree's workspace is still open,
+keeps its agents running. Anywhere but Control Center it is refused.
 
 ### Projects and labels
 

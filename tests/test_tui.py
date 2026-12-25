@@ -817,6 +817,23 @@ async def test_close_others_only_in_control_center(herdr, cfg, monkeypatch):
         assert blog in herdr.ws
 
 
+async def test_close_says_why_a_main_workspace_cant_close_and_asks_nothing(herdr, cfg, monkeypatch):
+    main = ops.up(herdr, cfg, cfg.root / "courses").workspace
+    tree, _, _ = herdr.create_workspace("/", "wt1")
+    herdr.group(main, tree)
+    app = CorralApp(cfg, herdr)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(message))
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        await pilot.press("x")
+        await wait_for(pilot, lambda: any(f"{tree} 'wt1'" in n for n in notes))
+        await settle(pilot, app)
+        assert not isinstance(app.screen, Confirm)
+    assert list(herdr.ws) == [main, tree]
+
+
 async def test_close_others_asks_naming_agents_then_closes(herdr, cfg, monkeypatch):
     cc, _, _ = herdr.create_workspace("/home", config.CONTROL_CENTER)
     courses = ops.up(herdr, cfg, cfg.root / "courses").workspace

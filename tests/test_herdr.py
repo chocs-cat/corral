@@ -129,6 +129,22 @@ def test_success_returns_result(stub):
     assert stub.calls() == [["workspace", "list"]]
 
 
+def test_a_workspace_says_which_repository_it_is_grouped_under(stub):
+    tree = {"repo_key": "/api/.git", "is_linked_worktree": True}
+    main = {**tree, "is_linked_worktree": False}
+    listed = [
+        {"workspace_id": "w1", "worktree": main},
+        {"workspace_id": "w2", "worktree": tree},
+        {"workspace_id": "w3"},
+    ]
+    stub({"stdout": ok({"workspaces": listed})})
+    assert [(w.repo, w.linked) for w in Herdr().workspaces()] == [
+        ("/api/.git", False),
+        ("/api/.git", True),
+        ("", False),
+    ]
+
+
 def test_own_tab_asks_herdr_for_the_calling_pane(stub):
     stub({"stdout": ok({"pane": {"pane_id": "w1:p2", "tab_id": "w1:t3"}})})
     assert Herdr().own_tab() == "w1:t3"

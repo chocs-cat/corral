@@ -322,6 +322,12 @@ are running in unless `--include-self` is passed. Don't close anything the
 user didn't ask you to close. Their own sessions, possibly including yours,
 live in these workspaces.
 
+A repository's main workspace can't close while its linked worktrees (`herdr
+worktree create`) have open workspaces: it is `failed`, in a dry run too, and
+`error` names them (`its repository's worktrees have open workspaces: w7
+'fix-login'`). Tell the user which they are; close them only if the user asks.
+Named in the same command, in any order, they close first.
+
 `--only-mine`, on both, is for a session that heads a crew. It refuses
 (`action: "refused"`, the reason in `error`, exit `1`) any target the crew
 records don't show this session opened: an agent that isn't its worker or was put

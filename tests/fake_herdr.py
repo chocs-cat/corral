@@ -113,20 +113,27 @@ class FakeHerdr:
             raise fail("", self.integration_error)
         self.integrations_[kind] = Integration("current", "v11", self.integrations_[kind].path)
 
+    def workspaces(self) -> list[Workspace]:
+        if self.unavailable:
+            raise fail("herdr_unavailable", "herdr is not running")
+        return [
+            Workspace(
+                i,
+                w["label"],
+                "idle",
+                sum(1 for t in self.tabs.values() if t["ws"] == i),
+                tokens=dict(w["tokens"]),
+                repo=w.get("repo", ""),
+                linked=w.get("linked", False),
+            )
+            for i, w in self.ws.items()
+        ]
+
     def snapshot(self) -> Snapshot:
         if self.unavailable:
             raise fail("herdr_unavailable", "herdr is not running")
         return Snapshot(
-            [
-                Workspace(
-                    i,
-                    w["label"],
-                    "idle",
-                    sum(1 for t in self.tabs.values() if t["ws"] == i),
-                    tokens=dict(w["tokens"]),
-                )
-                for i, w in self.ws.items()
-            ],
+            self.workspaces(),
             [Tab(i, t["ws"], t["label"]) for i, t in self.tabs.items()],
             [self._pane_info(i) for i in self.panes],
             [
@@ -212,6 +219,13 @@ class FakeHerdr:
             ended = status in ("idle", "done") and a["status"] in ("working", "blocked")
             a["seq"] = next(self._ids) if ended else None
             a["status"] = status
+
+    def group(self, main: str, *worktrees: str) -> None:
+        """Make `worktrees` the workspaces of linked worktrees of `main`'s
+        repository, as `herdr worktree create` does."""
+        self.ws[main].update(repo=f"/{main}/.git", linked=False)
+        for ws in worktrees:
+            self.ws[ws].update(repo=f"/{main}/.git", linked=True)
 
     def move_pane(self, pane: str, ws: str) -> str:
         """Move a pane to a new tab of `ws`: a new id, the same terminal."""
@@ -370,7 +384,16 @@ class FakeHerdr:
             self.agents.pop(pid, None)
 
     def close_workspace(self, ws: str) -> None:
-        self._need("workspace", self.ws, ws)
+        w = self._need("workspace", self.ws, ws)
+        if w.get("repo") and not w["linked"]:
+            # herdr 0.9.5 refuses only a repository's last main workspace.
+            rest = [o for i, o in self.ws.items() if i != ws and o.get("repo") == w["repo"]]
+            if rest and all(o["linked"] for o in rest):
+                raise fail(
+                    "workspace_group_close_required",
+                    "workspace has linked worktree workspaces; use --group "
+                    "(close_group=true in the API) to close the group",
+                )
         self.ws.pop(ws)
         for t in [t for t, v in self.tabs.items() if v["ws"] == ws]:
             self.close_tab(t)
