@@ -1273,6 +1273,15 @@ LONG = "fix the login\n\nThen:\n" + "- look at every issue\n" * 100
         ("opus/high", " /corral:orchestrator", "x" * 600, ""),
         # Only the skill can tell this isn't the word: the file has it all.
         ("opus/high", " /corral:orchestrator", "close old issues\nand PRs", "close "),
+        (
+            "opus/high",
+            " /corral:orchestrator",
+            "unattended upgrades fail on Debian\nfix them",
+            "unattended ",
+        ),
+        # Only the words the goal starts with are on the line.
+        ("opus/high", " /corral:orchestrator", "keep fix it\nunattended close", "keep "),
+        ("opus/high", " /corral:orchestrator", "fix it\nunattended\nkeep going", ""),
     ],
 )
 def test_a_long_orchestrator_goal_goes_in_a_file(
