@@ -456,8 +456,9 @@ def run(
 
 
 def forget_typing() -> None:
-    """Drop what was typed while an installer ran: a key meant for it, or for
-    nothing, would answer the next question or act in the restarted TUI."""
+    """Drop what was typed while an installer or a lookup ran: a key meant for
+    it, or for nothing, would answer the next question or act in the restarted
+    TUI."""
     with contextlib.suppress(OSError, ValueError, AttributeError, termios.error):
         termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
 

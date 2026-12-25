@@ -256,6 +256,15 @@ def _ask(question: str) -> bool:
     return sys.stdin.readline().strip().lower() in ("y", "yes")
 
 
+def _answer_unprompted(prompt: str) -> str:
+    """The answer, in lower case, to a question the user's command didn't ask
+    for. What was typed before it showed can't be meant for it, so that is
+    dropped first."""
+    selfupgrade.forget_typing()
+    print(prompt, end="", file=sys.stderr, flush=True)
+    return sys.stdin.readline().strip().lower()
+
+
 def _yes_or_ask(ctx: Ctx, question: str) -> Callable[[], bool] | None:
     """How a command with --yes gets its yes; None when it can't ask."""
     if ctx.args.yes:
@@ -578,7 +587,10 @@ def cmd_harnesses(ctx: Ctx) -> int:
         print("`corral harnesses integrate` installs or updates it.")
         return EXIT_OK
     results = ops.install_integrations(
-        ctx.herdr, wanting, confirm=lambda: _ask(INTEGRATE_QUESTION), report=ctx.report
+        ctx.herdr,
+        wanting,
+        confirm=lambda: _answer_unprompted(f"{INTEGRATE_QUESTION} [y/N] ") in ("y", "yes"),
+        report=ctx.report,
     )
     return EXIT_FAILED if any(r.action == "failed" for r in results) else EXIT_OK
 
