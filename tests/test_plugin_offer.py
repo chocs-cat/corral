@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from corral import __version__, cli, config, plugin
+from corral import __version__, cli, config, plugin, sidebar
 from tests.harness_stub import checkout, make, own_files, run_as, text
 
 REPO = "chocs-cat/corral"
@@ -172,6 +172,14 @@ def test_an_unreadable_cache_makes_a_look_due(tmp_path, monkeypatch, text):
     plugin.look_file().parent.mkdir(parents=True)
     plugin.look_file().write_text(text)
     assert plugin.look_due(1000.0)
+
+
+def test_a_state_folder_of_an_unknown_user_doesnt_stop_the_command(stubs, term, monkeypatch):
+    missing_both(stubs)
+    monkeypatch.setenv("XDG_STATE_HOME", "~nosuchuser-zz")
+    assert plugin.look_due()
+    assert term("config", "path")[0] == 0
+    assert plugin.look_due()
 
 
 def test_the_cache_defaults_under_the_home_state_dir(home):
@@ -410,6 +418,66 @@ def test_a_corral_on_path_by_another_name_is_the_same_one(stubs, term, look, tmp
     link.symlink_to(first)
     monkeypatch.setattr(sys, "argv", [str(link)])
     assert len(look()) == 2
+
+
+@pytest.mark.parametrize("route", ["brewed", "uv", "pipx"])
+@pytest.mark.parametrize("recorded", ["command", "module", "safe-module"])
+def test_an_install_is_one_corral_however_it_was_started(
+    machine, request, monkeypatch, tmp_path, route, recorded
+):
+    at = request.getfixturevalue(route)
+    command = tmp_path / "on-path" / "corral"
+    command.parent.mkdir()
+    command.symlink_to(at.detect().ask[0])
+    at.python.parent.mkdir(exist_ok=True)
+    at.python.symlink_to(sys.executable)
+    monkeypatch.setattr(sys, "executable", str(at.python))
+    was = {
+        "command": [str(command)],
+        "module": [str(at.python), "-m", "corral"],
+        "safe-module": [str(at.python), "-P", "-m", "corral"],
+    }[recorded]
+    monkeypatch.setattr(sys, "argv", ["/x/corral/__main__.py"])
+    assert sidebar.own_command(sys.argv[0]) == [at.detect().ask[0]]
+    assert sidebar.is_this_corral(was)
+    monkeypatch.setattr(sys, "argv", [str(command)])
+    assert sidebar.is_this_corral(was)
+
+
+def test_an_interpreter_on_record_is_its_environments_corral(tmp_path, monkeypatch):
+    """What it links to doesn't count, nor another Python in the same folder."""
+
+    def python(folder: str, name: str = "python", to: str = sys.executable) -> str:
+        path = tmp_path / folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(to)
+        return str(path)
+
+    def ours(recorded: str) -> bool:
+        return sidebar.is_this_corral([recorded, "-m", "corral"])
+
+    monkeypatch.setattr(sys, "argv", ["/x/corral/__main__.py"])
+    monkeypatch.setattr(sys, "executable", python("env/bin"))
+    assert sidebar.own_command(sys.argv[0]) == [sys.executable, "-P", "-m", "corral"]
+    assert ours(python("env/bin", "python3"))
+    assert not ours(python("env/bin", "python9", "/bin/sh"))
+    assert not ours(python("other/bin"))
+    keg = "Cellar/corral-herdr/{}/libexec/bin"
+    monkeypatch.setattr(sys, "executable", python(keg.format("0.21.0")))
+    assert ours(python(keg.format("0.20.0"), to="/bin/sh"))  # the one before an upgrade
+
+
+def test_a_record_by_the_interpreter_still_counts(stubs, term, look, tmp_path, monkeypatch):
+    """As corral up to 0.20.0 wrote it when started as `python -m corral`."""
+    mine = own_files(tmp_path, monkeypatch)
+    run_as(tmp_path, monkeypatch, "first")
+    installed(stubs)
+    record = tmp_path / "state" / "corral" / "agent-plugin.json"
+    data = json.loads(record.read_text())
+    record.write_text(json.dumps(data | {"keeper": [sys.executable, "-m", "corral"]}))
+    (mine / SKILL).write_text("new text")
+    assert len(look()) == 2
+    assert json.loads(record.read_text())["keeper"] == data["keeper"]
 
 
 def test_what_another_corral_did_meanwhile_isnt_done_again(stubs, term, tmp_path, monkeypatch):

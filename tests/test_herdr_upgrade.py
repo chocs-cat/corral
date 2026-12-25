@@ -3,6 +3,7 @@ earlier one added or the user placed, the plugin's file, and what a look finds.
 The real wrapper with a stub `herdr`, on temporary files."""
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -369,6 +370,36 @@ def test_another_corrals_plugin_is_left_alone(
     if which == "corral":  # until that one is gone
         other.unlink()
         assert look() == ops.HerdrLook(refresh=True, update=True)
+
+
+def test_a_plugin_file_with_the_interpreter_is_brought_up_to_date(
+    look, install, home, settings, tmp_path, monkeypatch
+):
+    """As corral up to 0.20.0 wrote it when started as `python -m corral`,
+    which could run a `corral` folder where herdr was started."""
+    install("--yes")
+    file, now = manifest(home), manifest(home).read_text()
+    runs = sidebar.read_manifest(now)
+    assert runs
+    file.write_text(
+        sidebar.manifest([sys.executable, "-m", "corral"], Path(runs.state_home), settings)
+    )
+    assert look() == ops.HerdrLook(refresh=True)
+    assert ops.herdr_refresh(Herdr(), settings)
+    assert file.read_text() == now
+
+
+def test_another_name_of_the_same_command_is_current(look, install, tmp_path, monkeypatch):
+    """Or two names in use would keep rewriting the file."""
+    exe, link = tmp_path / "tool" / "corral", tmp_path / "on-path" / "corral"
+    for path in (exe, link):
+        path.parent.mkdir()
+    exe.write_text("")
+    link.symlink_to(exe)
+    monkeypatch.setattr(sys, "argv", [str(link)])
+    install("--yes")
+    monkeypatch.setattr(sys, "argv", [str(exe)])
+    assert look() == NOTHING
 
 
 def test_a_plugin_file_that_says_something_else_is_left_alone(look, install, home):

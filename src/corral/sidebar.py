@@ -22,7 +22,7 @@ from pathlib import Path
 
 import tomlkit
 
-from corral import __version__, labels
+from corral import __version__, labels, selfupgrade
 from corral.config import Config, expand_user
 from corral.crew import Crew, Worker
 from corral.herdr import Agent, Pane, Snapshot
@@ -474,12 +474,46 @@ MANIFEST = "herdr-plugin.toml"
 
 
 def own_command(argv0: str) -> list[str]:
-    """What runs this corral from anywhere. Links aren't followed: an upgrade
-    moves what Homebrew's and uv's point to."""
+    """What runs this corral from anywhere: its command, also when it was started
+    as `python -m corral`, or its interpreter for an install corral knows no
+    command of. Links aren't followed: an upgrade moves what Homebrew's and uv's
+    point to."""
     path = Path(argv0)
     if path.name == "corral" and path.is_file():
         return [str(path.absolute())]
-    return [sys.executable, "-m", "corral"]
+    command = Path(next(iter(selfupgrade.detect().ask), ""))
+    if command.name == "corral" and command.is_file():
+        return [str(command)]
+    # -P: not a `corral` folder in the current directory.
+    return [sys.executable, "-P", "-m", "corral"]
+
+
+def is_this_corral(recorded: list[str]) -> bool:
+    """Whether a command from `own_command`, this version's or an earlier one's,
+    runs the corral that is running (DEC-33, DEC-42)."""
+    me = own_command(sys.argv[0])
+    if recorded == me:
+        return True
+    if len(recorded) == len(me) == 1:  # it may be on PATH by two names
+        return os.path.realpath(recorded[0]) == os.path.realpath(me[0])
+    # Up to 0.20.0 any install could be on record as `<python> -m corral`.
+    if recorded[1:] in (["-m", "corral"], ["-P", "-m", "corral"]):
+        return _same_environment(recorded[0], sys.executable)
+    return False
+
+
+def _same_environment(a: str, b: str) -> bool:
+    """Whether two interpreters are one environment's. What they link to can't
+    tell: different environments' can be links to the same one."""
+
+    def folder(python: str) -> tuple[str, int]:
+        found = os.path.realpath(Path(python).parent)
+        # Every version of a Homebrew install is in a folder of its own.
+        return re.subn(rf"/Cellar/{selfupgrade.PACKAGE}/[^/]+/", "/", found)
+
+    (in_a, keg), (in_b, _) = folder(a), folder(b)
+    # A folder such as /usr/bin may have several Pythons, each with its packages.
+    return in_a == in_b and (bool(keg) or os.path.realpath(a) == os.path.realpath(b))
 
 
 def command_gone(corral: list[str]) -> bool:

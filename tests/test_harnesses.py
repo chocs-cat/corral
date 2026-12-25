@@ -104,6 +104,8 @@ def test_latest_asks_where_the_upgrade_comes_from(machine, monkeypatch, tmp_path
     assert latest(CLAUDE, "/home/me/.local/share/claude/versions/2") == "2.1.295"
     (tmp_path / "settings.json").write_text('{"autoUpdatesChannel": "stable"}')
     assert latest(CLAUDE, "/home/me/.local/share/claude/versions/2") == "2.1.286"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "~nosuchuser-zz")
+    assert latest(CLAUDE, "/home/me/.local/share/claude/versions/2") == "2.1.295"
 
 
 def test_is_newer():

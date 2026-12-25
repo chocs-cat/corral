@@ -236,6 +236,7 @@ def home(tmp_path: Path, monkeypatch) -> Path:
     h = tmp_path / "home"
     h.mkdir()
     monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("SHELL", "/bin/sh")  # the commands to run by hand go by it
     # The default config path is then under it: the TUI's rescan reads the
     # file, so it must never be the machine's own.
     monkeypatch.delenv("CORRAL_CONFIG", raising=False)
