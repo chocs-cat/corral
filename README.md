@@ -190,6 +190,15 @@ model opens a new one, and `corral stop --all` leaves the orchestrator
 running and says so. When two agent tabs share a name, `corral stop` refuses
 it; give the pane id.
 
+The orchestrator's goal can be as long as you like
+(`--prompt " /corral:orchestrator unattended $(cat brief.md)"`). An agent
+doesn't run a command that arrives in a long or multi-line text, so if there is
+a line break or more than 500 characters, corral writes the goal to a file in
+`~/.local/state/corral/goals` (`$XDG_STATE_HOME/corral/goals`) that only you can
+read, and sends one line that points to it. The orchestrator deletes the file
+at the end of its run, unless an agent is still open; corral deletes any older
+than 30 days when it writes the next one.
+
 ### An orchestrator's crew
 
 A session that has run `corral name-orchestrator`, as the

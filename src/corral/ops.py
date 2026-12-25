@@ -23,9 +23,10 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
-from corral import config, crew, herdr_config, labels, sidebar, tools
+from corral import config, crew, goals, herdr_config, labels, sidebar, tools
 from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
 from corral.crew import Crew, CrewError
+from corral.goals import GoalError
 from corral.herdr import Agent, Herdr, HerdrError, Pane, Snapshot, Workspace
 from corral.herdr_config import EditError
 from corral.projects import Tree, agent_tabs, find_workspace, label_for, match_workspaces, scan
@@ -340,7 +341,8 @@ def prompt_tabs(
     focused (have), failed, planned or without an agent get nothing. A
     herdr error for one tab marks it not prompted and moves on. The agents
     share one wait of `timeout_ms`, the one each had to start (DEC-48).
-    Submits and returns: the agent's turn is not waited for (DEC-34)."""
+    Submits and returns: the agent's turn is not waited for (DEC-34). A long
+    goal for an orchestrator goes in a file, one for each tab (DEC-50)."""
     deadline = time.monotonic() + timeout_ms / 1000
     for r in results:
         if r.action != "added" or not r.agent:
@@ -350,8 +352,8 @@ def prompt_tabs(
         try:
             why = wait_ready(h, r.pane or r.agent, deadline)
             if not why:
-                h.agent_prompt(r.pane or r.agent, text)
-        except HerdrError as e:
+                h.agent_prompt(r.pane or r.agent, orchestrator_line(text, report))
+        except (HerdrError, GoalError) as e:
             why = str(e)
         if why:
             r.prompt_error = why
@@ -388,6 +390,24 @@ def command_prompt(kind: str, command: str) -> str:
         words[0] = ORCHESTRATOR_COMMANDS.get(kind, words[0])
         command = " ".join(words)
     return f" {command}" if command.startswith("/") else command
+
+
+def orchestrator_line(prompt: str, report: Report = _quiet) -> str:
+    """What to send for `prompt`: as it is, unless it starts the orchestrator
+    skill and an agent CLI would take it for a paste, in which it runs no
+    command. Then the goal goes to a file, and one short line runs the command
+    and points to it (DEC-50). GoalError when the file can't be written."""
+    command, *rest = prompt.split(maxsplit=1)
+    if command not in ORCHESTRATOR_COMMANDS.values() or goals.fits(prompt):
+        return prompt
+    lead = f" {command}" if command.startswith("/") else command  # as command_prompt
+    goal = rest[0].rstrip() if rest else ""
+    line = f"{lead} {goal}".rstrip()
+    if goals.fits(line):  # only the space around it was too much
+        return line
+    path = goals.store(goal)
+    report(f"  goal   {path}")
+    return f"{lead} {goals.pointer(goal, path)}"
 
 
 def name_orchestrator(h: Herdr, cfg: Config, *, report: Report = _quiet) -> NameResult:

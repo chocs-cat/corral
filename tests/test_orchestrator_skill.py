@@ -4,10 +4,11 @@ CLI as it is now, so renaming a command or a flag fails here (DEC-34, DEC-40).""
 import argparse
 import re
 import shlex
+from pathlib import Path
 
 import pytest
 
-from corral import cli, plugin
+from corral import cli, goals, plugin
 
 SKILL = plugin.SHIPPED / "skills" / "orchestrator" / "SKILL.md"
 FENCE = re.compile(r"^```sh\n(.*?)^```", re.M | re.S)
@@ -101,3 +102,12 @@ def test_every_agent_gets_the_rules_file():
     exception = folded.partition("One exception, though it is outside the project: ")[2]
     assert "this run's rules file, and an agent may read it." in exception[:120]
     assert "except to read the rules file" in folded  # attended
+
+
+def test_the_skill_knows_a_goal_in_a_file():
+    # DEC-50: corral's line has these words, and the skill must look for them.
+    text = SKILL.read_text(encoding="utf-8")
+    assert f"`{goals.POINTER.strip()}`" in text
+    example = goals.pointer("unattended keep fix it", Path("/full/path/to/goal.md"))
+    assert f"\n    {example}\n" in text
+    assert "/corral/goals/`" in text
