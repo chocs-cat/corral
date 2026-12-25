@@ -523,11 +523,17 @@ than you made, the user may be using the workspace: don't close it; finish your
 own agents in it instead. corral also refuses after a herdr restart, and when an
 agent split a pane of its own: leave the workspace open then too.
 
+Do this before `corral crew end`: once a run has ended with no agent open,
+corral forgets what it opened and refuses. Attended, ask the user about the
+workspaces first. If they ask you to close one later, tell them corral refuses
+by then and give them the command: `corral close w7`.
+
 ### Ending the run
 
 When the run is over (the goal is reached, the user calls it off, or only work
-that waits on the user is left), tell corral, once, just before your final
-report. A progress report in between is not the end:
+that waits on the user is left), and any workspace the user wants closed is
+closed, tell corral, once, just before your final report. A progress report in
+between is not the end:
 
 ```sh
 corral crew end --json

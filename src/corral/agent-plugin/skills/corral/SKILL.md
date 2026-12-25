@@ -328,9 +328,10 @@ records don't show this session opened: an agent that isn't its worker or was pu
 in with `crew add`, a workspace it didn't create, and one it created that holds
 any other pane or agent, even one split beside a worker. It refuses as well when
 the records can't tell (after a herdr restart, or when they can't be read) and in
-a session that heads no crew; outside a herdr pane it exits `2`. Several targets
-are judged one by one, and with `stop --all` each agent is. Never repeat a refused
-command without the flag: leave the target open and tell the user.
+a session that heads no crew, or whose crew was forgotten after `corral crew
+end`; outside a herdr pane it exits `2`. Several targets are judged one by one,
+and with `stop --all` each agent is. Never repeat a refused command without the
+flag: leave the target open and tell the user.
 
 ## Starting fresh
 
