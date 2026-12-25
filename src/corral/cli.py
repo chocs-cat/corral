@@ -870,6 +870,12 @@ def _config_file(ctx: Ctx) -> Path:
     return config.config_file(ctx.args.config)
 
 
+def _setting(ctx: Ctx, key: str) -> bool:
+    """Whether this run is `corral config set KEY`: the settings were loaded
+    before it, so what KEY controls must not go by the old value."""
+    return ctx.args.func is cmd_config_set and ctx.args.key == key
+
+
 def _plugin_look_wanted(ctx: Ctx) -> bool:
     """Whether this run looks at the plugin before its command (DEC-33 "How
     often the CLI looks"): interactive, not --json, not a plugin command or
@@ -882,6 +888,7 @@ def _plugin_look_wanted(ctx: Ctx) -> bool:
         and ctx.args.command not in ("herdr", "upgrade")
         and ctx.args.func not in (cmd_plugin, cmd_plugin_install, cmd_tui)
         and ctx.cfg.plugin_install
+        and not _setting(ctx, "plugin.install")
         and plugin.look_due()
     )
 
@@ -963,6 +970,7 @@ def _herdr_look_wanted(ctx: Ctx) -> bool:
         and ctx.args.command not in ("herdr", "plugin", "upgrade")
         and ctx.args.func is not cmd_tui
         and ctx.cfg.herdr_offer
+        and not _setting(ctx, "herdr.offer")
         and plugin.look_due(what="herdr")
     )
 
@@ -1035,6 +1043,7 @@ def _release_note_wanted(ctx: Ctx) -> bool:
         and ctx.args.command not in ("herdr", "upgrade")
         and ctx.args.func is not cmd_tui
         and ctx.cfg.upgrade_check
+        and not _setting(ctx, "upgrade.check")
     )
 
 

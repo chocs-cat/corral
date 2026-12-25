@@ -173,3 +173,23 @@ def test_init_overwrites_with_force_on_either_side(run, conf, argv):
     assert conf.read_text() == before
     assert run("config", *argv) == 0
     assert "# corral configuration" in conf.read_text()
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "looks"),
+    [
+        ("plugin.install", "false", ["herdr", "release"]),
+        ("herdr.offer", "false", ["plugin", "release"]),
+        ("upgrade.check", "false", ["plugin", "herdr"]),
+        ("scan_depth", "4", ["plugin", "herdr", "release"]),
+    ],
+)
+def test_turning_an_offer_off_skips_it_in_that_run(run, conf, monkeypatch, key, value, looks):
+    ran = []
+    monkeypatch.setattr(cli, "_may_offer", lambda ctx: True)
+    monkeypatch.setattr(cli.plugin, "look_due", lambda what="plugin": True)
+    monkeypatch.setattr(cli, "_plugin_look", lambda ctx: ran.append("plugin"))
+    monkeypatch.setattr(cli, "_herdr_look", lambda ctx: ran.append("herdr"))
+    monkeypatch.setattr(cli, "_release_note", lambda ctx: ran.append("release"))
+    assert run("config", "set", key, value) == 0
+    assert ran == looks
