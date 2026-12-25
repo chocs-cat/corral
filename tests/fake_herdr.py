@@ -14,7 +14,16 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
-from corral.herdr import Agent, HerdrError, Pane, Snapshot, Tab, Workspace, parse_response
+from corral.herdr import (
+    Agent,
+    HerdrError,
+    Integration,
+    Pane,
+    Snapshot,
+    Tab,
+    Workspace,
+    parse_response,
+)
 
 
 def fail(code: str, message: str) -> HerdrError:
@@ -52,6 +61,9 @@ class FakeHerdr:
         self.socket_path = "/fake/herdr.sock"  # which herdr session this is
         self.moved: dict[str, str] = {}  # a moved pane's old id -> its new one
         self.integrated = True  # herdr's integrations report agents' sessions
+        # Its integrations by agent kind, and what installing one fails with.
+        self.integrations_: dict[str, Integration] = {}
+        self.integration_error = ""
         self.given: set[str] = set()  # every workspace, tab and pane id so far
         self.free: list[str] = []  # those a restart made free again
         self.linked: dict[str, bool] = {}  # herdr plugins, and whether each is enabled
@@ -91,6 +103,15 @@ class FakeHerdr:
 
     def agent_kinds(self) -> list[str]:
         return ["claude", "codex", "gemini"]
+
+    def integrations(self) -> dict[str, Integration]:
+        return dict(self.integrations_)
+
+    def install_integration(self, kind: str) -> None:
+        self.calls.append(("install_integration", kind))
+        if self.integration_error:
+            raise fail("", self.integration_error)
+        self.integrations_[kind] = Integration("current", "v11", self.integrations_[kind].path)
 
     def snapshot(self) -> Snapshot:
         if self.unavailable:

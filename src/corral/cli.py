@@ -16,7 +16,8 @@
     corral favorite [--remove] TARGET...   mark or unmark favorite projects
     corral models               the models and their effort levels
     corral tools [install]      the utility tab's programs; install yazi/lazygit
-    corral harnesses [upgrade]  Claude Code and Codex: versions; upgrade them
+    corral harnesses [upgrade|integrate]  Claude Code and Codex: versions; upgrade
+                                them; install herdr's integration for them
     corral plugin [install]     corral's agent plugin in Claude Code and Codex
     corral upgrade              upgrade corral itself, the way it was installed
     corral config path|init|show
@@ -57,7 +58,7 @@ from corral import (
 )
 from corral.config import Config, ConfigError
 from corral.crew import CrewError
-from corral.herdr import Herdr, HerdrError
+from corral.herdr import Herdr, HerdrError, Integration
 from corral.herdr_config import EditError
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_HERDR = 0, 1, 2, 3
@@ -74,6 +75,7 @@ class Ctx:
         )
         self.herdr = Herdr()
         self.argv: list[str] = []  # as typed, for the TUI's restart
+        self.asked = False  # corral asked something unprompted: once a command at most
 
     def report(self, line: str, error: bool = False) -> None:
         # In --json mode stdout is reserved for the result.
@@ -249,16 +251,33 @@ def cmd_herdr_print(ctx: Ctx) -> int:
     return EXIT_OK
 
 
+def _ask(question: str) -> bool:
+    print(f"{question} [y/N] ", end="", file=sys.stderr, flush=True)
+    return sys.stdin.readline().strip().lower() in ("y", "yes")
+
+
+def _answer_unprompted(prompt: str) -> str:
+    """The answer, in lower case, to a question the user's command didn't ask
+    for. What was typed before it showed can't be meant for it, so that is
+    dropped first."""
+    selfupgrade.forget_typing()
+    print(prompt, end="", file=sys.stderr, flush=True)
+    return sys.stdin.readline().strip().lower()
+
+
+def _yes_or_ask(ctx: Ctx, question: str) -> Callable[[], bool] | None:
+    """How a command with --yes gets its yes; None when it can't ask."""
+    if ctx.args.yes:
+        return lambda: True
+    # The change is shown on stdout, so that has to be a terminal too.
+    return (lambda: _ask(question)) if _on_terminal() and not ctx.json else None
+
+
 def _herdr_change(
     ctx: Ctx, question: str, change: Callable[..., ops.HerdrChange], *args, **kw
 ) -> int:
-    def ask() -> bool:
-        print(f"{question} [y/N] ", end="", file=sys.stderr, flush=True)
-        return sys.stdin.readline().strip().lower() in ("y", "yes")
-
     a = ctx.args
-    # The change is shown on stdout, so that has to be a terminal too.
-    confirm = (lambda: True) if a.yes else ask if _on_terminal() and not ctx.json else None
+    confirm = _yes_or_ask(ctx, question)
     code = EXIT_FAILED
     try:
         res = change(ctx.herdr, *args, **kw, confirm=confirm, dry_run=a.dry_run, report=ctx.report)
@@ -527,10 +546,20 @@ def cmd_tools_install(ctx: Ctx) -> int:
 
 def cmd_harnesses(ctx: Ctx) -> int:
     rows = harnesses.status(ctx.cfg, check_latest=True)
+    found = ops.integrations(ctx.herdr)
     if ctx.json:
-        out = [{**_plain(h), "installed": h.installed, "outdated": h.outdated} for h in rows]
+        out = [
+            {
+                **_plain(h),
+                "installed": h.installed,
+                "outdated": h.outdated,
+                "integration": found[h.name].state if h.name in found else None,
+            }
+            for h in rows
+        ]
         print(json.dumps({"harnesses": out}, indent=2, ensure_ascii=False))
         return EXIT_OK
+    wanting = [name for name, i in found.items() if i.state != "current"]
     for h in rows:
         print(f"{h.name} — {h.title}")
         if not h.installed:
@@ -546,7 +575,48 @@ def cmd_harnesses(ctx: Ctx) -> int:
         print(f"  {config.tilde(Path(h.path or ''))} · {h.via}")
         how = "your command" if h.custom else "upgrade"
         print(f"  {how}: {shlex.join(h.command or [])}")
-    return EXIT_OK
+        if h.name in wanting:
+            print(f"  herdr's integration: {integration_text(found[h.name])}")
+    if not wanting:
+        return EXIT_OK
+    print(
+        "\nWithout a current integration, herdr may not resume an agent's conversation after its "
+        "server restarts."
+    )
+    if ctx.asked or not _may_offer(ctx):
+        print("`corral harnesses integrate` installs or updates it.")
+        return EXIT_OK
+    results = ops.install_integrations(
+        ctx.herdr,
+        wanting,
+        confirm=lambda: _answer_unprompted(f"{INTEGRATE_QUESTION} [y/N] ") in ("y", "yes"),
+        report=ctx.report,
+    )
+    return EXIT_FAILED if any(r.action == "failed" for r in results) else EXIT_OK
+
+
+INTEGRATE_QUESTION = "Have herdr do this?"
+
+
+def integration_text(found: Integration) -> str:
+    return f"outdated ({found.versions})" if found.state == "outdated" else "not installed"
+
+
+def cmd_harnesses_integrate(ctx: Ctx) -> int:
+    a = ctx.args
+    results = ops.install_integrations(
+        ctx.herdr,
+        a.name,
+        confirm=_yes_or_ask(ctx, INTEGRATE_QUESTION),
+        dry_run=a.dry_run,
+        report=ctx.report,
+    )
+    if not results:
+        ctx.report("nothing to do: neither claude nor codex is installed")
+    ctx.emit(results)
+    if any(r.action == "unknown" for r in results):
+        return EXIT_USAGE
+    return EXIT_OK if all(r.ok for r in results) else EXIT_FAILED
 
 
 def cmd_harnesses_upgrade(ctx: Ctx) -> int:
@@ -886,6 +956,7 @@ def _herdr_look(ctx: Ctx) -> None:
 def _herdr_ask(ctx: Ctx, path: Path, update: bool, say: Callable[[object], None]) -> None:
     shown: list[str] = []
     answer: str | None = None
+    ctx.asked = True
 
     def report(line: str, error: bool = False) -> None:
         if answer is None:
@@ -1410,7 +1481,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="List the agent CLIs corral starts -- Claude Code (claude) and Codex "
         "(codex) -- with their versions, how each was installed and the command that "
         "upgrades it, and the latest version out (from Homebrew's API or the npm "
-        "registry). `corral harnesses upgrade` upgrades them.",
+        "registry). `corral harnesses upgrade` upgrades them. It also says when herdr's "
+        "integration for one is missing or out of date, without which herdr can't resume its "
+        "conversations after a restart, and at a terminal offers to install it. Not when "
+        "herdr's config has `resume_agents_on_restore = false`.",
     )
     hs.set_defaults(func=cmd_harnesses)
     hs_sub = hs.add_subparsers(dest="harnesses_command", metavar="COMMAND")
@@ -1426,6 +1500,18 @@ def build_parser() -> argparse.ArgumentParser:
     hu.add_argument("name", nargs="*", help="claude, codex (default: the installed ones)")
     hu.add_argument("-n", "--dry-run", action="store_true", help="print the commands only")
     hu.set_defaults(func=cmd_harnesses_upgrade)
+    hg = hs_sub.add_parser(
+        "integrate",
+        parents=[common, changes],
+        help="install herdr's integration for claude and/or codex",
+        description="Install or update herdr's integration for each harness, with `herdr "
+        "integration install`: a hook that reports the agent's session to herdr, which can then "
+        "resume its conversation after a restart. It changes the harness's settings, so it shows "
+        "what it does and asks first; without a terminal, or with --json, it needs --yes. One "
+        "that is up to date is left alone. It works whatever herdr's resume_agents_on_restore.",
+    )
+    hg.add_argument("name", nargs="*", help="claude, codex (default: the installed ones)")
+    hg.set_defaults(func=cmd_harnesses_integrate)
 
     pg = sub.add_parser(
         "plugin",
@@ -1502,15 +1588,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ctx = Ctx(args)
         ctx.argv = sys.argv[1:] if argv is None else argv
-        asked = False
         if _plugin_look_wanted(ctx):
             try:
-                asked = _plugin_look(ctx)
+                ctx.asked = _plugin_look(ctx)
             except Exception as e:  # the command runs on whatever happens here
-                asked = True  # it may have been asked
+                ctx.asked = True  # it may have been asked
                 print(f"corral: couldn't look at its plugin: {e}", file=sys.stderr)
         # One question at most: herdr's then waits for the next command.
-        if not asked and _herdr_look_wanted(ctx):
+        if not ctx.asked and _herdr_look_wanted(ctx):
             try:
                 _herdr_look(ctx)
             except Exception as e:

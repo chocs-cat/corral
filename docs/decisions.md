@@ -1177,3 +1177,16 @@ an instruction. The crew records (DEC-40) let corral check it.
   refused,** though the session created it.
 - **When the records can't tell, it refuses,** such as after a herdr restart.
   (#145)
+
+## DEC-55: corral offers herdr's integrations, and asks first (2026-12)
+
+herdr resumes an agent's conversation after a restart only with its integration
+for that agent, and nothing in corral said when one was missing or out of date.
+
+- **`corral harnesses` and the TUI's upgrades screen report it,** for Claude Code
+  and Codex, **and offer to install it.** Installing changes the harness's
+  settings, so corral always asks first. Only reporting it was the alternative.
+- **A `--json` or non-terminal run never asks, and installs nothing** without an
+  explicit command and `--yes`, as with `corral herdr install`.
+- **corral says nothing about it when the user turned `resume_agents_on_restore`
+  off.** (#144)

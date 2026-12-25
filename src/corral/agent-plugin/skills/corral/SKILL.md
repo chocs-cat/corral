@@ -40,7 +40,7 @@ corral ls --open --json     # only projects that have a workspace
 corral ls --favorites --json  # only the user's favorite projects
 corral models --json        # model keys, tools, effort levels
 corral tools --json         # the utility tab's programs: installed?, how to install
-corral harnesses --json     # Claude Code and Codex: installed and latest version, upgrade command
+corral harnesses --json     # Claude Code and Codex: installed and latest version, upgrade command, herdr's integration
 corral plugin --json        # corral's agent plugin in each: installed?, version, marketplace
 ```
 
@@ -501,6 +501,18 @@ in `corral harnesses --json`; `latest` is null when it couldn't check). Run it
 with `--dry-run` first to show the commands and versions, and ask before
 upgrading: it changes software on the user's machine. Agents already running keep their
 version until restarted.
+
+In `corral harnesses --json`, `integration` is herdr's integration for that
+harness, the hook that lets herdr resume its conversations after a restart:
+`current`, `outdated` or `missing`; null when the harness isn't installed, herdr
+can't say, or the user turned resuming off (`resume_agents_on_restore`), when
+you shouldn't bring it up. `corral harnesses integrate [claude|codex]` installs
+or updates it. It changes the harness's settings: show the user what `--dry-run`
+prints, and pass `--yes` only once they agree. `--json` gives one
+`{name, action, command, before, after, error}` per harness, `action` one of
+`installed`, `current`, `planned`, `needs-yes` (without `--yes` it changes
+nothing and exits 1), `cancelled`, `not-installed`, `unknown`, `failed`. Agents
+already running need it from their next start.
 
 `corral upgrade` upgrades corral itself to its newest release, with the tool
 that installed it: Homebrew, uv, pipx or pip. As with the harnesses, run it with

@@ -5,6 +5,7 @@ import pytest
 
 from corral import cli, config, harnesses
 from corral.config import Config, ConfigError, HarnessSettings
+from tests.fake_herdr import FakeHerdr
 
 CLAUDE, CODEX = harnesses.HARNESSES
 
@@ -203,6 +204,7 @@ def test_save_writes_only_what_differs(tmp_path):
 
 
 def test_cli(machine, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "Herdr", FakeHerdr)
     monkeypatch.setenv("CORRAL_CONFIG", str(tmp_path / "none.toml"))
     machine["codex"] = ("/x/Caskroom/codex/1.0/codex", "1.0")
     machine.online[CODEX_CASK] = {"version": "1.1"}

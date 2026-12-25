@@ -23,11 +23,11 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
-from corral import config, crew, goals, herdr_config, labels, sidebar, tools
+from corral import config, crew, goals, harnesses, herdr_config, labels, sidebar, tools
 from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
 from corral.crew import Crew, CrewError
 from corral.goals import GoalError
-from corral.herdr import Agent, Herdr, HerdrError, Pane, Snapshot, Workspace
+from corral.herdr import Agent, Herdr, HerdrError, Integration, Pane, Snapshot, Workspace
 from corral.herdr_config import EditError
 from corral.projects import Tree, agent_tabs, find_workspace, label_for, match_workspaces, scan
 
@@ -1122,6 +1122,143 @@ def _same_folder(root: str | None, target: Path) -> bool:
 
 
 Confirm = Callable[[], bool]
+
+
+# --- herdr's integrations for the harnesses (DEC-55) -------------------------------
+
+
+@dataclass
+class IntegrationResult:
+    """Installing herdr's integration for a harness, or updating it."""
+
+    name: str
+    # installed | current (nothing to do) | planned | needs-yes (it couldn't
+    # ask) | cancelled | not-installed (the harness) | unknown | failed
+    action: str
+    command: list[str] | None = None
+    before: str | None = None  # current | outdated | missing
+    after: str | None = None  # the same, once it ran
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.action in ("installed", "current", "planned")
+
+
+def _resumes_agents() -> bool:
+    """Whether herdr is set to resume agents' conversations after a restart,
+    which is what its integrations are for here. It is unless its config says
+    no; one that can't be read counts as a no, as the user may have said so."""
+    path = sidebar.herdr_config()
+    if path is None:
+        return False
+    try:
+        session = herdr_config.parse(path.read_bytes()).get("session")
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return not isinstance(session, dict) or session.get("resume_agents_on_restore") is not False
+
+
+def integrations(h: Herdr) -> dict[str, Integration]:
+    """herdr's integration for each installed harness, to report. Empty when
+    the user turned resuming agents off, or herdr can't say."""
+    if not _resumes_agents():
+        return {}
+    try:
+        found = h.integrations()
+    except HerdrError:
+        return {}
+    names = [x.name for x in harnesses.HARNESSES if shutil.which(x.name)]
+    return {name: found[name] for name in names if name in found}
+
+
+def integration_command(h: Herdr, name: str) -> list[str]:
+    return [h.binary, "integration", "install", name]
+
+
+def integration_change(h: Herdr, name: str, found: Integration) -> str:
+    """What installing or updating an integration does, for the user to agree to."""
+    harness = harnesses.known(name)
+    title = harness.title if harness else name
+    does = "updates its hook in" if found.state == "outdated" else "adds a hook to"
+    where = f" ({config.tilde(Path(found.path))})" if found.path else ""
+    return f"{shlex.join(integration_command(h, name))}\n    {does} {title}'s settings{where}"
+
+
+def install_integrations(
+    h: Herdr,
+    names: Sequence[str] = (),
+    *,
+    confirm: Confirm | None,
+    dry_run: bool = False,
+    report: Report = _quiet,
+) -> list[IntegrationResult]:
+    """Install or update herdr's integration for the named harnesses, by
+    default the installed ones, once `confirm` agrees to what `report` showed;
+    None when nobody can be asked. It writes the harness's settings, so it
+    never runs unasked (DEC-55). Raises HerdrError when herdr can't say what
+    is installed."""
+    found = h.integrations()
+    names = names or [x.name for x in harnesses.HARNESSES if shutil.which(x.name)]
+    results = []
+    for name in dict.fromkeys(names):
+        r = IntegrationResult(name, "planned")
+        results.append(r)
+        if not harnesses.known(name):
+            r.action = "unknown"
+            r.error = f"corral doesn't start {name} (only {', '.join(config.HARNESS_NAMES)})"
+        elif not shutil.which(name):
+            r.action, r.error = "not-installed", f"{name} is not installed"
+        elif name not in found:
+            r.action, r.error = "failed", f"this herdr lists no integration for {name}"
+        else:
+            r.before = found[name].state
+            if r.before == "current":
+                r.action = "current"
+                report(f"{name}: herdr's integration is up to date")
+            else:
+                r.command = integration_command(h, name)
+                report(f"{name}: {integration_change(h, name, found[name])}")
+        if r.error:
+            report(f"FAILED {name}: {r.error}", error=True)
+    planned = [r for r in results if r.action == "planned"]
+    if not planned:
+        return results
+    if dry_run:
+        report("dry run; nothing changed")
+        return results
+    if confirm is None or not confirm():
+        for r in planned:
+            r.action = "needs-yes" if confirm is None else "cancelled"
+        why = "can't ask here, so rerun with --yes to do this" if confirm is None else "cancelled"
+        report(f"nothing changed: {why}", error=True)
+        return results
+    for r in planned:
+        _install_integration(h, r)
+        if r.ok:
+            report(
+                f"{r.name}: herdr's integration is installed; agents already running need it "
+                "from their next start"
+            )
+        else:
+            report(f"FAILED {r.name}: {r.error}", error=True)
+    return results
+
+
+def _install_integration(h: Herdr, r: IntegrationResult) -> None:
+    try:
+        h.install_integration(r.name)
+        now = h.integrations().get(r.name)
+    except HerdrError as e:
+        r.action, r.error = "failed", e.message
+        return
+    r.after = now.state if now else None
+    if r.after == "current":
+        r.action = "installed"
+    else:
+        r.action, r.error = "failed", f"herdr still says that it is {r.after or 'unknown'}"
 
 
 def _find_herdr_config() -> herdr_config.Found:

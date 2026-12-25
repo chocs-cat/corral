@@ -1,7 +1,8 @@
 """The upgrades screen (`U` in the project list): the installed and latest
 versions of corral (corral.selfupgrade), Claude Code and Codex
 (corral.harnesses), and upgrading them. The harnesses' commands can be set in
-the settings screen's Harnesses tab.
+the settings screen's Harnesses tab. When herdr's integration for a harness is
+missing or out of date it says so, and installs it on a yes (DEC-55).
 
 After its own upgrade corral restarts (DEC-43): the app exits with the install
 that was upgraded, and the CLI starts that. Its files may be gone by then, as
@@ -28,8 +29,9 @@ from textual.content import Content
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Label, Static
 
-from corral import __version__, config, harnesses, notice, selfupgrade
+from corral import __version__, config, harnesses, notice, ops, selfupgrade
 from corral.config import Config
+from corral.herdr import HerdrError, Integration
 from corral.tui.dialogs import Confirm, DialogBody, KeyHints
 from corral.tui.mouse import Button, Footer
 
@@ -173,9 +175,11 @@ class UpgradeScreen(Screen[None]):
     UpgradeScreen .note.harnesses { margin-top: 2; margin-bottom: 0; }
     UpgradeScreen .section { margin-top: 1; text-style: bold; }
     UpgradeScreen .row { height: auto; }
+    UpgradeScreen .row.hidden { display: none; }
     UpgradeScreen .row > Label.field { width: 12; }
     UpgradeScreen .row > Static { width: 1fr; height: auto; }
     UpgradeScreen .upgrade-row { margin-top: 1; height: auto; }
+    UpgradeScreen .upgrade-row > Button { margin-right: 1; }
     UpgradeScreen .upgrade-row > Button.hidden { display: none; }
     UpgradeScreen #upgrade-buttons { height: auto; margin-top: 2; }
     UpgradeScreen #upgrade-buttons > Button { margin-right: 1; }
@@ -185,6 +189,7 @@ class UpgradeScreen(Screen[None]):
         super().__init__()
         self.cfg = cfg
         self.info: dict[str, harnesses.HarnessStatus] = {}
+        self.integrations: dict[str, Integration] = {}  # those to report, from herdr
         self.checked = False  # whether info has the latest versions
         self.install = selfupgrade.detect()
         self.mine: selfupgrade.UpgradeResult | None = None  # corral's; None: not checked
@@ -234,12 +239,21 @@ class UpgradeScreen(Screen[None]):
                 with Horizontal(classes="row"):
                     yield Label("Command", classes="field")
                     yield Static(id=f"u-{h.name}-command")
+                with Horizontal(classes="row hidden", id=f"u-{h.name}-herdr"):
+                    yield Label("In herdr", classes="field")
+                    yield Static(id=f"u-{h.name}-integration")
                 with Horizontal(classes="upgrade-row"):
                     yield Button(
                         "Upgrade",
                         id=f"u-{h.name}-upgrade",
                         name=h.name,
                         classes="harness-upgrade hidden",
+                    )
+                    yield Button(
+                        "Install herdr's integration",
+                        id=f"u-{h.name}-integrate",
+                        name=h.name,
+                        classes="harness-integrate hidden",
                     )
             with Horizontal(id="upgrade-buttons"):
                 yield Button("Upgrade all", variant="primary", id="upgrade-all")
@@ -257,6 +271,7 @@ class UpgradeScreen(Screen[None]):
         self.mine = None
         self.check()
         self.check_corral()
+        self.check_integrations()
 
     @work(exclusive=True, group="upgrades-check-corral")
     async def check_corral(self) -> None:
@@ -276,6 +291,29 @@ class UpgradeScreen(Screen[None]):
         button.set_class(mine.action != "planned", "hidden")
         button.label = Content(f"Upgrade corral to {mine.latest}")
         return mine
+
+    @work(exclusive=True, group="upgrades-check-herdr")
+    async def check_integrations(self) -> None:
+        """Show the integrations that are missing or out of date, if any."""
+        found = await asyncio.to_thread(ops.integrations, self.corral.herdr)
+        self.integrations = {n: i for n, i in found.items() if i.state != "current"}
+        for h in harnesses.HARNESSES:
+            i = self.integrations.get(h.name)
+            self.query_one(f"#u-{h.name}-herdr").set_class(i is None, "hidden")
+            button = self.query_one(f"#u-{h.name}-integrate", Button)
+            button.set_class(i is None, "hidden")
+            if i is None:
+                continue
+            outdated = i.state == "outdated"
+            state = f"integration outdated ({i.versions})" if outdated else "no integration"
+            cant = "may not" if outdated else "can't"
+            self.query_one(f"#u-{h.name}-integration", Static).update(
+                Text.assemble(
+                    (f"✗ {state}", "yellow"),
+                    (f"  herdr {cant} resume its conversations after a restart", "dim"),
+                )
+            )
+            button.label = f"{'Update' if outdated else 'Install'} herdr's integration"
 
     @work(exclusive=True, group="upgrades-check")
     async def check(self) -> None:
@@ -493,6 +531,56 @@ class UpgradeScreen(Screen[None]):
                     timeout=10,
                     markup=False,
                 )
+
+    # herdr's integrations
+
+    @on(Button.Pressed, ".harness-integrate")
+    def integrate_pressed(self, event: Button.Pressed) -> None:
+        self.integrate(event.button.name or "")
+
+    @work(exclusive=True, group="upgrades-run")
+    async def integrate(self, name: str) -> None:
+        """Install or update herdr's integration for a harness, on a yes."""
+        found = self.integrations.get(name)
+        if found is None or self.corral.still_installing():
+            return
+        change = ops.integration_change(self.corral.herdr, name, found)
+        verb = "Update" if found.state == "outdated" else "Install"
+        if not await self.app.push_screen_wait(
+            Confirm(
+                f"{verb} herdr's integration for {title_of(name)}?",
+                f"corral will run\n\n{change}\n\nherdr can then resume its conversations after "
+                "a restart. Agents already running need it from their next start.",
+            )
+        ):
+            return
+        if self.corral.still_installing():  # it began while this was asked
+            return
+        # The app's, as the outcome has to be said even if the screen closes.
+        self.app.run_worker(self.carry_out_integration(name), group="upgrades-run")
+
+    async def carry_out_integration(self, name: str) -> None:
+        herdr, title = self.corral.herdr, title_of(name)
+
+        def run() -> str:
+            try:
+                (r,) = ops.install_integrations(herdr, [name], confirm=lambda: True)
+            except HerdrError as e:
+                return e.message
+            return r.error
+
+        if error := await self.corral.run_installer(run):
+            self.notify(
+                error,
+                title=f"herdr's integration for {title} was not installed",
+                severity="error",
+                timeout=10,
+                markup=False,
+            )
+        else:
+            self.notify(f"herdr's integration for {title} is installed", markup=False)
+        if self in self.app.screen_stack:
+            self.check_integrations()
 
     # leaving
 
