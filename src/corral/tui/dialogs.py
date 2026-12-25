@@ -26,13 +26,13 @@ from textual.content import Content
 from textual.events import Click, Key
 from textual.screen import ModalScreen, ScreenResultType
 from textual.style import Style
-from textual.widgets import Label, OptionList, SelectionList, Static
+from textual.widgets import Label, Static
 from textual.widgets.option_list import Option
 
 from corral import labels, ops
 from corral.config import Config, ModelSpec
 from corral.projects import AgentTab
-from corral.tui.mouse import Button, left_only
+from corral.tui.mouse import Button, OptionList, SelectionList, left_only
 
 if TYPE_CHECKING:
     from corral.tui.app import CorralApp

@@ -5,12 +5,13 @@ import asyncio
 import pytest
 from textual.events import Click, MouseScrollUp
 from textual.geometry import Offset
-from textual.widgets import DataTable
+from textual.widgets import DataTable, OptionList, SelectionList, Switch
 from textual.widgets._footer import FooterKey
 
-from corral.tui.app import CorralApp, Log, ProjectTable
+from corral import ops
+from corral.tui.app import AgentPicker, CommandPicker, CorralApp, Log, ProjectTable, StopPicker
 from corral.tui.mouse import Button
-from corral.tui.settings import SettingsScreen
+from corral.tui.settings import SettingsScreen, SwitchLabel
 from tests.tui_helpers import LIMIT_S, focus_on, open_filter, settle, wait_for
 
 SIZE = (150, 40)
@@ -127,3 +128,56 @@ async def test_only_the_left_button_presses_keys_and_buttons(herdr, cfg, button)
         assert app.screen is settings
         assert await pilot.click("#cancel")
         await wait_for(pilot, lambda: len(app.screen_stack) == 1)
+
+
+@pytest.mark.parametrize("button", [MIDDLE, RIGHT])
+async def test_only_the_left_button_picks_in_a_dialogs_list(herdr, cfg, button):
+    app = CorralApp(cfg, herdr)
+    ops.up(herdr, cfg, cfg.root / "courses")
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        for key, dialog, picker in (
+            ("a", AgentPicker, "#efforts"),
+            ("c", CommandPicker, "#commands"),
+            ("s", StopPicker, "#agents"),
+        ):
+            await pilot.press(key)
+            await wait_for(pilot, lambda dialog=dialog: isinstance(app.screen, dialog))
+            await settle(pilot, app)
+            screen = app.screen
+            at = (3, 1)  # inside its border
+            box = screen.query_one(picker, OptionList)
+            await wait_for(pilot, lambda box=box: bool(box.region) and box.option_count > 0)
+            assert await pilot.click(box, offset=at, button=button)
+            await settle(pilot, app)
+            assert app.screen is screen
+            if isinstance(box, SelectionList):
+                assert box.selected == []
+            assert await pilot.click(box, offset=at)
+            if isinstance(box, SelectionList):
+                await wait_for(pilot, lambda box=box: len(box.selected) == 1)
+            else:
+                await wait_for(pilot, lambda screen=screen: app.screen is not screen)
+            while len(app.screen_stack) > 1:
+                app.screen.dismiss(None)
+                await settle(pilot, app)
+
+
+@pytest.mark.parametrize("button", [MIDDLE, RIGHT])
+async def test_only_the_left_button_flips_a_switch(herdr, cfg, button):
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot, app)
+        await pilot.press("comma")
+        await wait_for(pilot, lambda: isinstance(app.screen, SettingsScreen))
+        await settle(pilot, app)
+        switch = app.screen.query_one("#nested-folders", Switch)
+        [label] = [w for w in app.screen.query(SwitchLabel) if w.parent is switch.parent]
+        for target in (switch, label):
+            before = switch.value
+            assert await pilot.click(target, button=button)
+            await settle(pilot, app)
+            assert switch.value is before
+            assert await pilot.click(target)
+            await wait_for(pilot, lambda before=before: switch.value is not before)

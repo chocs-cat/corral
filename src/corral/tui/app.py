@@ -14,7 +14,7 @@ from collections.abc import Callable, Generator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import cast
+from typing import TypeVar, cast
 
 from rich.style import Style
 from rich.text import Text
@@ -25,7 +25,7 @@ from textual.containers import Horizontal
 from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
-from textual.events import Click
+from textual.events import Click, Key
 from textual.notifications import Notification, Notify
 from textual.widgets import (
     DataTable,
@@ -64,8 +64,8 @@ from corral.tui.dialogs import (
 )
 from corral.tui.keys import KeysBar, KeysPanel
 from corral.tui.mouse import left_only
-from corral.tui.settings import SettingsScreen
-from corral.tui.upgrades import UpgradeScreen
+from corral.tui.settings import QuitQuestion, SettingsScreen
+from corral.tui.upgrades import STILL_UPGRADING, Standstill, UpgradeScreen
 
 __all__ = [
     "AgentPicker",
@@ -90,6 +90,7 @@ RESCAN_SECONDS = 30.0
 RELEASE_SECONDS = 5.0  # between reads of what is known of corral's releases
 MARK = " ↑ "  # before a newer release, in the header
 BRANCH_WIDTH = 18
+T = TypeVar("T")
 FOLD = "fold"  # in the style of a fold marker, for a click to know it by
 
 
@@ -254,8 +255,13 @@ class CorralApp(App):
         ),
         Binding("K,shift+up", "move_favorite(-1)", "Move up", tooltip="Move a favorite up"),
         Binding("J,shift+down", "move_favorite(1)", "Move down", tooltip="Move a favorite down"),
+        # priority: acted on before the next key is handed to what has the focus
         Binding(
-            "slash", "filter", "Filter", tooltip="Filter the list by path; enter or ↓ goes to it"
+            "slash",
+            "filter",
+            "Filter",
+            tooltip="Filter the list by path; enter or ↓ goes to it",
+            priority=True,
         ),
         Binding("g", "rescan", "Refresh", tooltip="Refresh the projects and their workspaces"),
         Binding(
@@ -268,7 +274,8 @@ class CorralApp(App):
         Binding("question_mark", "keys", "Keys", tooltip="Show this list"),
         Binding("comma", "settings", "Settings", tooltip="Change corral's settings"),
         Binding("escape", "clear_filter", "Clear filter", tooltip="Clear the filter"),
-        Binding("q", "quit", "Quit", tooltip="Quit corral"),
+        # Not "quit", which Textual's own ctrl+q runs, on every screen (DEC-46).
+        Binding("q", "quit_here", "Quit", tooltip="Quit corral; ctrl+q does on any screen"),
     ]
 
     def __init__(
@@ -316,6 +323,7 @@ class CorralApp(App):
         self.standstill = False
         self.look_cut = False  # the looks ended early for it
         self.threads = Threads()
+        self.installs: set[Future] = set()  # installers running in the background
 
     # layout
 
@@ -379,15 +387,17 @@ class CorralApp(App):
     MAIN_SCREEN_ACTIONS = frozenset(
         {"open", "add_agent", "add_command", "utility", "stop", "close_ws", "close_others",
          "reveal", "favorite", "move_favorite", "filter", "rescan", "clear_filter", "upgrades",
-         "keys", "settings", "quit"}
+         "keys", "settings", "quit_here"}
     )  # fmt: skip
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         # False: disabled. What the keys bar shows is useful_actions' business.
         if action in self.MAIN_SCREEN_ACTIONS and len(self.screen_stack) > 1:
             return False
-        if action == "command_palette" and self.standstill:  # it can quit
+        if action == "command_palette" and self.standstill:
             return False
+        if action == "filter":  # in the filter, / is a letter
+            return not self.typing()
         if action == "move_favorite":
             with contextlib.suppress(NoMatches):  # before the list is mounted
                 return self.current_rel() in self.favs
@@ -597,7 +607,9 @@ class CorralApp(App):
             self.herdr_look_state = "waiting"
             if await self.may_ask(lambda: self.cfg.herdr_offer):
                 self.herdr_look_state = "asking"
-                answer = await self.push_screen_wait(HerdrOffer(change, look.update))
+                # Not push_screen_wait, as in ask_to_close: a dialog could open first.
+                offer = HerdrOffer(change, look.update)
+                answer = await asyncio.shield(self.push_screen(offer, wait_for_dismiss=True))
             return answer == "install"
 
         def install(confirm: ops.Confirm, report: ops.Report) -> ops.HerdrChange:
@@ -722,6 +734,46 @@ class CorralApp(App):
         if self.look_cut:
             self.look_cut = False
             self.look_around()
+
+    # quitting (DEC-46)
+
+    async def run_installer(self, run: Callable[[], T]) -> T:
+        """Run an installer in a thread. corral doesn't quit before it ends, even
+        when the screen that started it, and so the caller, is gone."""
+        call = self.threads.submit(run)
+        self.installs.add(call)
+        call.add_done_callback(self.installs.discard)
+        return await asyncio.wrap_future(call)
+
+    def cant_quit(self) -> str:
+        """Why corral can't quit now; "" when it can."""
+        for s in self.screen_stack:
+            if isinstance(s, Standstill):
+                return s.cant_quit()
+        return STILL_UPGRADING if self.installs else ""
+
+    async def action_quit(self) -> None:
+        """Quit from any screen, asking first when that would lose edited
+        settings, but never while something is being upgraded."""
+        if why := self.cant_quit():
+            self.notify(why, severity="warning")
+        elif any(isinstance(s, QuitQuestion) for s in self.screen_stack):
+            return  # the key again: it is being asked
+        elif any(isinstance(s, SettingsScreen) and s.unsaved() for s in self.screen_stack):
+            self.push_screen(QuitQuestion(), lambda yes: self.exit() if yes else None)
+        else:
+            self.exit()
+
+    def action_help_quit(self) -> None:
+        self.notify("Press ctrl+q to quit corral", title="Do you want to quit?")
+
+    def on_key(self, event: Key) -> None:
+        # The app's ctrl+c, like all its keys without priority, stops at a dialog.
+        if event.key == "ctrl+c" and self.screen.is_modal:
+            self.action_help_quit()
+
+    async def action_quit_here(self) -> None:
+        await self.action_quit()
 
     # settings
 
@@ -1114,7 +1166,7 @@ class CorralApp(App):
         box = self.query_one("#filter", Input)
         box.add_class("visible")
         self.refresh_bindings()
-        box.focus()
+        self.screen.set_focus(box)  # now: box.focus() would let the next key go to the list
 
     @on(Input.Changed, "#filter")
     def filter_changed(self, event: Input.Changed) -> None:

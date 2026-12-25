@@ -9,6 +9,7 @@ from itertools import pairwise
 
 import pytest
 from textual.binding import Binding
+from textual.events import Key
 from textual.widgets import DataTable, Input, RichLog
 from textual.widgets._footer import FooterKey
 from textual.widgets._header import HeaderTitle
@@ -336,6 +337,20 @@ async def test_workers_outliving_the_widgets_do_not_crash(herdr, cfg):
         app.update_details()
         app.action_refresh()
         await settle(pilot, app)
+
+
+async def test_letters_typed_right_after_the_slash_all_go_to_the_filter(herdr, cfg):
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        # At once, as from a fast typist: `pilot.press` waits between keys.
+        for key, char in [("slash", "/"), *((c, c) for c in "shop"), ("slash", "/"), ("a", "a")]:
+            app.post_message(Key(key, char))
+        await wait_for(pilot, lambda: app.filter_text == "shop/a")
+        await settle(pilot, app)
+        assert len(app.screen_stack) == 1
+        assert app.favs == []
+        assert herdr.ws == {}
 
 
 async def test_main_screen_keys_do_nothing_behind_a_dialog(herdr, cfg):

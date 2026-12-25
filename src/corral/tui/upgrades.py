@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from corral.tui.app import CorralApp
 
 WAIT_POLL_S = 0.05
+STILL_UPGRADING = "corral is still installing or upgrading something -- quit when it is done"
 
 
 def harness_status(st: harnesses.HarnessStatus, checking: bool = False) -> Text:
@@ -109,6 +110,14 @@ class Standstill(ModalScreen[None]):
 
     def say(self, text: str) -> None:
         self.query_one("#standstill-text", Static).update(text)
+
+    def cant_quit(self) -> str:
+        """Why corral can't quit now, and what to do instead (DEC-46)."""
+        if self.waiting:
+            return "corral is about to upgrade itself -- press esc to cancel that first"
+        if self.query_one(".restart").display:
+            return "corral was upgraded -- press enter to restart it"
+        return STILL_UPGRADING
 
     def wait_for(self, doing: list[str]) -> None:
         self.say(
@@ -433,14 +442,14 @@ class UpgradeScreen(Screen[None]):
                         input(f"\n{errors}\nPress Enter to {what}. ")
                 return results, done
         except SuspendNotSupported:
-            results = [
-                await asyncio.to_thread(
-                    harnesses.upgrade, name, self.cfg.harnesses.get(name), capture=True
-                )
-                for name in names
-            ]
-            if mine:
-                done = await asyncio.to_thread(selfupgrade.run, self.install, mine, capture=True)
+
+            def run() -> tuple[list[harnesses.UpgradeResult], selfupgrade.UpgradeResult | None]:
+                settings = self.cfg.harnesses
+                results = [harnesses.upgrade(n, settings.get(n), capture=True) for n in names]
+                return results, selfupgrade.run(self.install, mine, capture=True) if mine else None
+
+            # One call for them all, so that corral can't quit between two.
+            results, done = await self.corral.run_installer(run)
             if still and done and done.ok and (errors := failures(results, done)):
                 await still.show_first(errors)
             return results, done

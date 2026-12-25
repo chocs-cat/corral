@@ -466,8 +466,8 @@ there. The keys in the bar and at the foot of a dialog can be clicked too.
 In the project list, a click selects a project, a double click opens it, and a
 click on `▸` or `▾` unfolds or folds it. The wheel scrolls the log, which never
 takes the keys from the list. Only the left mouse button opens or folds a
-project, or presses a key or a button, so a paste or a menu click in the
-terminal doesn't.
+project, presses a key or a button, picks in a dialog's list or flips a switch,
+so a paste or a menu click in the terminal doesn't.
 
 While corral asks you to confirm something, its messages wait until you have
 answered. If you open another dialog or screen before the question for `x` or
@@ -487,7 +487,8 @@ answered. If you open another dialog or screen before the question for `x` or
 | `K` `J` (shift+↑ ↓) | move a favorite up or down in the favorites section |
 | `→` `←` space | unfold / fold / toggle the tree |
 | `/` | filter the list by path: enter or `↓` goes to the list, esc clears the filter |
-| `g` `q` | refresh, quit |
+| `g` | refresh |
+| `q` | quit; `ctrl+q` does so from any screen, and asks first when Settings has unsaved changes. corral doesn't quit while it is installing or upgrading something |
 | `?` | list every key |
 | `U` | upgrades: corral's, Claude Code's and Codex's versions, and upgrading them |
 | `,` | settings |

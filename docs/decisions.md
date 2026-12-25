@@ -1064,3 +1064,17 @@ something that is usually gone soon.
   way out documented, was turned down. (#173)
 - **Only the left button** presses a key in a key bar or a button, as in a
   dialog's key hints: terminals use the others to paste or for a menu. (#190)
+  The same goes for picking in a dialog's list and flipping a switch. (#257)
+
+## DEC-46: Ctrl+Q quits the TUI from any screen (2026-12)
+
+- **`ctrl+q` quits wherever it is pressed,** in Settings, Upgrades or a dialog
+  too. It is the usual way out of a Textual app and hard to press by accident.
+  Having it say to go back to the project list first was turned down. (#174)
+- **It asks first when Settings has unsaved changes,** those in an editor open
+  over it included.
+- **`q` stays a key of the project list** and does nothing on other screens,
+  where it may be typed.
+- **It never cuts off an upgrade.** While corral installs or upgrades something,
+  or is about to upgrade itself (DEC-43), it says why it doesn't quit. This
+  goes for `q` too.
