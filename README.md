@@ -172,9 +172,11 @@ command (`corral --root ~/Work ls`).
 `--prompt TEXT` on `up` and `tab` gives each agent tab the command opens
 the text as its first prompt, once its agent is ready, and returns without
 waiting for the agent's answer. A tab only focused gets nothing. An agent
-waiting at the folder-trust prompt, or not ready within 30 seconds, isn't
-prompted, and the command exits `1`. A prompt starting with `/` is refused,
-as herdr refuses it: send a slash command with a leading space (`" /compact"`).
+waiting at the folder-trust prompt, or not ready in time, isn't prompted, and
+the command exits `1`. `--timeout MS` sets how long an agent gets to start, and
+then to be ready for the prompt (default: `agent_timeout_ms`, 60 seconds). A
+prompt starting with `/` is refused, as herdr refuses it: send a slash command
+with a leading space (`" /compact"`).
 Text starting with `-` goes as `--prompt=TEXT` (`--prompt="-v is verbose"`),
 or it's read as an option.
 
@@ -514,8 +516,7 @@ is sent in the form the agent you pick reads, `/corral:orchestrator` or
 tab gets the orchestrator's name. Any other command goes as you wrote it.
 
 When the command can't be delivered (the agent waits at the folder-trust
-prompt, or isn't ready within 30 seconds), the TUI says so and the tab stays
-open.
+prompt, or isn't ready in time), the TUI says so and the tab stays open.
 
 ## Configure
 
@@ -553,6 +554,8 @@ orchestrator_tab = "💎"             # an orchestrator session's tab name; "" =
 favorite_commands = ["/corral:orchestrator", "/review"]  # offered by a and c in the TUI
 hide_models = ["5.6-sol"]           # built-in models you don't want offered
 favorites = ["~/Code/shop/api", "~"]  # favorite projects, in order
+agent_timeout_ms = 60000            # for an agent to start, then to be ready for a prompt
+shell_timeout_ms = 90000            # for a new tab's shell to reach its prompt
 
 [[utility.panes]]                   # the utility tab, built in this order
 name = "top"
@@ -604,10 +607,15 @@ group = false                       # keep herdr's own order in its agents list;
 pr_toasts = true                    # herdr announces each new pull request; default false
 ```
 
-`scan_depth` goes from 0 to 10, `refresh_seconds` from 0.5 to 3600 and
-`agent_timeout_ms` from 1000 to 300000 (1 to 300 seconds). corral still starts
-with a value outside its range; the settings screen shows it, and saves once
-it's corrected.
+`scan_depth` goes from 0 to 10, `refresh_seconds` from 0.5 to 3600, and
+`agent_timeout_ms` and `shell_timeout_ms` from 1000 to 300000 (1 to 300
+seconds). corral still starts with a value outside its range; the settings
+screen shows it, and saves once it's corrected.
+
+An agent can start only once its tab's shell is at its prompt. When an agent
+tab fails because the shell wasn't there in time, look for something slow in
+your shell's startup files (`pyenv rehash` can wait a minute for its lock), or
+raise `shell_timeout_ms`.
 
 ### The utility tab's layout
 

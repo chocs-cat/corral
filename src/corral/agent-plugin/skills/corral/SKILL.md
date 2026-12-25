@@ -98,6 +98,9 @@ The utility tab is `failed` when a pane's command didn't launch, with `error`
 naming the command and why (exit 1); the workspace, the tab and the pane stay
 open, so don't build it again. A program that isn't installed, or a git-only
 pane outside a git repo, is a plain shell and not a failure.
+An agent tab `failed` with `agent_pane_busy` means its shell wasn't at its
+prompt within `shell_timeout_ms` (90 seconds by default; `--timeout` doesn't
+change it): tell the user their shell starts slowly.
 `up`'s own `action` is `created`, `focused`, `planned` (`--dry-run`) or
 `failed`, with `error` saying why: the path names a `~user` that doesn't exist
 (exit 1). A path that isn't a directory is a usage error (exit 2).
@@ -120,9 +123,10 @@ In the result, `prompted` is `true` for each tab that got the prompt. An
 added agent tab that didn't has `prompted: false` and the reason in
 `prompt_error`: its agent is `blocked` (almost always the workspace-trust
 prompt, below; nothing is typed into it), it exited, or it wasn't ready
-within 30 seconds. Then the command exits `1`; the tab and its agent stay
-open, and you can prompt the agent later yourself with `herdr agent prompt
-<pane> "…"`. A prompt starting with `/` is refused before anything starts
+in time (`--timeout MS`, which also covers the agent's start; default
+`agent_timeout_ms`, 60 seconds). Then the command exits `1`; the tab and its
+agent stay open, and you can prompt the agent later yourself with `herdr agent
+prompt <pane> "…"`. A prompt starting with `/` is refused before anything starts
 (exit `2`), because herdr refuses it: send a slash command with a leading
 space, `" /compact"`. Text starting with `-` must be written
 `--prompt=TEXT` (`--prompt="-v is the verbose flag"`); with a space the CLI
@@ -389,10 +393,13 @@ one that reads as `<Model>•<effort>` exits 2. `favorite_commands` (top-level
 too) lists the first prompts the TUI offers for a new agent (`a` and `c`
 there), in order, `["/corral:orchestrator"]` without the setting and `[]` for
 none; each is one line of text, and anything else exits 2. The CLI doesn't use
-it: pass `--prompt`. `[crew] finished` (`"close"`, or `"keep"`) says whether
-`corral crew finish` closes the worker's tab, `group` whether herdr's agents
-list keeps crews together, and `pr_toasts` whether herdr announces a new pull
-request. People can also change every setting from the TUI's settings screen
+it: pass `--prompt`. `agent_timeout_ms` is how long an agent gets to start, and
+then to be ready for its prompt (`--timeout` overrides it), and
+`shell_timeout_ms` how long a new tab's shell gets to reach its prompt; both
+are top-level, from 1000 to 300000. `[crew] finished` (`"close"`, or `"keep"`)
+says whether `corral crew finish` closes the worker's tab, `group` whether
+herdr's agents list keeps crews together, and `pr_toasts` whether herdr
+announces a new pull request. People can also change every setting from the TUI's settings screen
 (press `,`), so point a user there rather than hand-editing the file for them
 unless they ask.
 

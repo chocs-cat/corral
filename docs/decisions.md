@@ -1094,3 +1094,13 @@ shells that is a subshell, `(cd / && …)`, which fish doesn't have.
 - **When `$SHELL` is fish, corral shows `sh -c 'cd / && …'` instead.** Showing
   that to everyone was turned down: it would work in every shell, but it is
   harder to read. (#235)
+
+## DEC-48: How long corral waits for a new tab's shell and agent (2026-12)
+
+- **The wait for a new pane's shell is a setting,** `shell_timeout_ms`: an agent
+  can't start before the shell is at its prompt, and some shells take over a
+  minute. When it runs out, the error says that the shell is what was slow. A
+  longer fixed wait was the alternative. (#65)
+- **`--timeout` covers the wait before the first prompt too** (DEC-34), instead
+  of a fixed 30 seconds. An option or a config key of its own was turned down.
+  (#122)

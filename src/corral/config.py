@@ -531,6 +531,7 @@ class Config:
     favorite_commands: tuple[str, ...] = ("/corral:orchestrator",)  # () = none (DEC-37)
     refresh_seconds: float = 3.0
     agent_timeout_ms: int = 60000
+    shell_timeout_ms: int = 90000  # for a new pane's shell to be at its prompt (DEC-48)
     utility: Utility = field(default_factory=Utility)
     control_center: ControlCenter = ControlCenter()
     harnesses: dict[str, HarnessSettings] = field(default_factory=_default_harnesses)
@@ -829,6 +830,8 @@ def from_dict(data: dict) -> Config:
         cfg.refresh_seconds = float(_expect(data, "refresh_seconds", (int, float)))
     if "agent_timeout_ms" in data:
         cfg.agent_timeout_ms = _expect(data, "agent_timeout_ms", int)
+    if "shell_timeout_ms" in data:
+        cfg.shell_timeout_ms = _expect(data, "shell_timeout_ms", int)
 
     if "utility" in data:
         cfg.utility = _utility(_expect(data, "utility", dict))
@@ -1043,6 +1046,7 @@ def to_data(cfg: Config) -> dict:
         "favorite_commands": list(cfg.favorite_commands),
         "refresh_seconds": float(cfg.refresh_seconds),
         "agent_timeout_ms": cfg.agent_timeout_ms,
+        "shell_timeout_ms": cfg.shell_timeout_ms,
         "utility": {"enabled": u.enabled, "panes": [_pane_data(p) for p in u.panes]},
         "harnesses": {name: {"command": h.command} for name, h in sorted(cfg.harnesses.items())},
         "models": [_model_data(m) for m in cfg.custom_models],
@@ -1959,9 +1963,16 @@ favorite_commands = ["/corral:orchestrator"]
 # Hide the ones you don't want:
 # hide_models = ["5.6-sol", "terra"]
 
-# How often the TUI polls herdr, and how long to wait for an agent to start.
+# How often the TUI polls herdr.
 refresh_seconds = 3.0
+
+# How long to wait for a new agent to start, and then to be ready for its
+# first prompt. Overridden by --timeout.
 agent_timeout_ms = 60000
+
+# How long a new tab's shell gets to reach its prompt before its agent can
+# start. Raise it if your shell starts slowly.
+shell_timeout_ms = 90000
 
 # Favorite projects, in the order they are shown: absolute or ~ paths of
 # folders corral lists (a project, a nested one, a parent folder or ~).
