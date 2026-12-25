@@ -1418,7 +1418,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="install or update corral's plugin in claude and/or codex",
         description="Install corral's plugin at user level through each harness's own "
         "plugin commands, from the files this corral ships; nothing is downloaded. A corral "
-        "marketplace from elsewhere (a local checkout too) is replaced, and the plugin updated. "
+        "marketplace from elsewhere (a local checkout too, even one that is gone) is replaced, "
+        "and the plugin updated. "
         "Claude Code keeps a disabled plugin disabled; Codex turns it on. "
         "One that already has this corral's files is left alone. With no names, does both, "
         "skipping one not installed. It works whatever the config's [plugin] install.",

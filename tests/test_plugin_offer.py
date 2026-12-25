@@ -137,6 +137,15 @@ def test_unreadable_plugin_state_is_said(stubs):
     assert "exited with status 1" in d.status.error
 
 
+def test_a_marketplace_codex_cant_load_is_left_alone(stubs, term, capsys, tmp_path):
+    gone = checkout(tmp_path)
+    stubs.install("codex", source=str(gone), plugin="0.1.0")
+    shutil.rmtree(gone)
+    assert term("config", "path")[:2] == (0, 0)
+    assert "`corral plugin install codex` replaces" in capsys.readouterr().err
+    assert stubs.changes("codex") == []
+
+
 # --- how often the CLI looks ------------------------------------------------------
 
 

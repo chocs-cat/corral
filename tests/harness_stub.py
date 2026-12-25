@@ -9,7 +9,8 @@ What differs between the two, and corral relies on: Claude Code reads a folder
 marketplace in place, and Codex keeps a copy; Claude Code re-points a
 marketplace added from elsewhere, and Codex refuses; Codex lists nothing at all
 while its marketplace's folder is missing, and no plugin while the marketplace
-is removed; and both turn a disabled plugin on when told to install it."""
+is removed; and both turn a disabled plugin on when told to install it. Codex
+can take minutes to list every marketplace's plugins (#134): the stub refuses."""
 
 from __future__ import annotations
 
@@ -105,6 +106,8 @@ if args[:1] == ["list"]:
                 row |= {{"readFromFolder": m["source"], "folderVersion": version()}}
             rows.append(row)
         done(0, json.dumps(rows))
+    if args[1:3] != ["--marketplace", "corral"]:
+        die("still downloading catalogs")
     rows = [] if not plugin or not m else [{{"pluginId": "corral@corral", "installed": True,
         "version": plugin["version"], "enabled": plugin["enabled"]}}]
     done(0, json.dumps({{"installed": rows, "available": []}}))

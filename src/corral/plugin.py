@@ -245,11 +245,11 @@ class PluginStatus:
     ours: bool = False  # the marketplace is corral's folder
     in_place: bool = False  # the harness reads the folder instead of a copy
     registered: str | None = None  # the version the harness has noted at its last update
+    broken: bool = False  # the error is that it can't load its corral marketplace
 
     def as_json(self) -> dict:
-        return {
-            k: v for k, v in asdict(self).items() if k not in ("ours", "in_place", "registered")
-        }
+        hidden = ("ours", "in_place", "registered", "broken")
+        return {k: v for k, v in asdict(self).items() if k not in hidden}
 
 
 def _run(argv: list[str], timeout: float = LIST_TIMEOUT_S) -> subprocess.CompletedProcess[str]:
@@ -321,9 +321,11 @@ def _claude(exe: str, st: PluginStatus) -> None:
 
 
 def _codex(exe: str, st: PluginStatus) -> None:
-    """Fill in the corral marketplace and the plugin of Codex."""
+    """Fill in the corral marketplace and the plugin of Codex. It is asked for
+    corral's marketplace alone: listing them all can download catalogs for
+    minutes (#134). Without that marketplace it lists no plugin, either way."""
     markets = _json([exe, "plugin", "marketplace", "list", "--json"])
-    plugins = _json([exe, "plugin", "list", "--json"])
+    plugins = _json([exe, "plugin", "list", "--marketplace", MARKETPLACE, "--json"])
     try:
         market = next((m for m in markets["marketplaces"] if m.get("name") == MARKETPLACE), None)
         plugin = next((p for p in plugins["installed"] if p.get("pluginId") == PLUGIN_ID), None)
@@ -364,6 +366,9 @@ def status_of(name: str) -> PluginStatus:
         st = PluginStatus(name, h.title, True, error=str(e))
         if _names_missing_folder(st.error):
             st.error += "; `corral plugin install` writes corral's folder again"
+        elif name == "codex" and f"- `{MARKETPLACE}` at " in st.error:
+            st.broken = True
+            st.error += "; `corral plugin install codex` replaces that marketplace"
     return st
 
 
@@ -454,13 +459,23 @@ def install(name: str, *, named: bool = True, dry_run: bool = False) -> InstallR
         with _turn():
             # The folder comes first: without it Codex can't be read.
             wrote = _take_over()
-            return _bring(status_of(name), wrote)
+            return _bring(_replacing(status_of(name)), wrote)
     except PluginError as e:
         return InstallResult(name, "failed", error=str(e))
 
 
+def _replacing(st: PluginStatus) -> PluginStatus:
+    """The state to install over where Codex can't load its corral marketplace,
+    such as a checkout that is gone: one to replace, like any other that isn't
+    corral's folder. Only for `corral plugin install`: the automatic path
+    leaves it alone (DEC-33). Codex doesn't say whether it has the plugin."""
+    if st.broken:
+        st.error, st.source = "", "a marketplace Codex can't load"
+    return st
+
+
 def _planned(name: str) -> InstallResult:
-    st = status_of(name)
+    st = _replacing(status_of(name))
     if st.current:
         return InstallResult(name, "current", [], st.registered, st.plugin_version)
     if st.error:
@@ -483,7 +498,8 @@ def _bring(st: PluginStatus, wrote: bool) -> InstallResult:
         return InstallResult(name, action, [], before, st.plugin_version, note=_note(st, st))
     todo, key, rec = steps(st), _key(name), _load()
     rec.taken.pop(key, None)
-    if st.plugin_installed and any("remove" in argv for argv in todo) and key not in rec.unfinished:
+    replaces = any("remove" in argv for argv in todo)
+    if replaces and (st.plugin_installed or st.broken) and key not in rec.unfinished:
         rec.unfinished.append(key)
     _save(rec)
     for i, argv in enumerate(todo):

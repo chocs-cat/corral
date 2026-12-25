@@ -628,7 +628,10 @@ harness:
   Asking first was turned down: the plugin would grow stale until the answer.
 - The `corral` marketplace's source is any other local path (a contributor's
   checkout): it leaves that harness alone, neither offering nor refreshing.
-  Only `corral plugin install` replaces it.
+  Only `corral plugin install` replaces it. The same goes for a `corral`
+  marketplace Codex can't load, such as a checkout that was deleted: Codex then
+  lists nothing, so the automatic path says so and names the command. Having it
+  remove the marketplace itself was turned down. (#230)
 - The plugin is disabled: it stays disabled, whatever corral does to it. Where
   a harness's commands can't update it without turning it on, as in Codex, the
   automatic path leaves it alone until the user turns it on.
