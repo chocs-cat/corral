@@ -101,6 +101,10 @@ pane outside a git repo, is a plain shell and not a failure.
 An agent tab `failed` with `agent_pane_busy` means its shell wasn't at its
 prompt within `shell_timeout_ms` (90 seconds by default; `--timeout` doesn't
 change it): tell the user their shell starts slowly.
+With a slow shell or agent, `up` and `tab` can take several minutes, longer
+with several agents. If your own command tool has a time limit, set it to
+allow that: corral cut off part-way leaves a tab whose agent may not have its
+prompt.
 `up`'s own `action` is `created`, `focused`, `planned` (`--dry-run`) or
 `failed`, with `error` saying why: the path names a `~user` that doesn't exist
 (exit 1). A path that isn't a directory is a usage error (exit 2).
@@ -611,5 +615,6 @@ Two findings it doesn't mention:
   reports `agent_status: unknown` for plain shells, so it can't tell you a pane
   has no agent.
 - A pane created moments ago isn't at its prompt yet: `agent start` fails with
-  `agent_pane_busy`. Retry for a second. `--timeout` doesn't help, because it
-  governs agent detection afterwards.
+  `agent_pane_busy`. Retry until its shell has started: usually a second, but
+  a slow one can take over a minute. herdr's `--timeout` doesn't help, because
+  it governs agent detection afterwards.
