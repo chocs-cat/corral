@@ -82,7 +82,8 @@ upgrade the TUI restarts as the new version, in the same terminal and with the
 same options; your agents and workspaces aren't touched. If the TUI is still
 working on something, such as opening a project, the upgrade waits for that and
 says so. *Upgrade all* does corral last. When the upgrade fails, the TUI says
-why and stays open.
+why and stays open. It installs or upgrades one thing at a time: while an upgrade
+or a tool's install runs in the background, it doesn't start another.
 
 corral also looks for a newer release by itself, once a day and in the
 background, where it can upgrade your install. When one is out, the TUI says so

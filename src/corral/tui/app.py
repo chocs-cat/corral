@@ -65,7 +65,7 @@ from corral.tui.dialogs import (
 from corral.tui.keys import KeysBar, KeysPanel
 from corral.tui.mouse import left_only
 from corral.tui.settings import QuitQuestion, SettingsScreen
-from corral.tui.upgrades import STILL_UPGRADING, Standstill, UpgradeScreen
+from corral.tui.upgrades import ONE_AT_A_TIME, STILL_UPGRADING, Standstill, UpgradeScreen
 
 __all__ = [
     "AgentPicker",
@@ -745,6 +745,13 @@ class CorralApp(App):
         call.add_done_callback(self.installs.discard)
         return await asyncio.wrap_future(call)
 
+    def still_installing(self) -> bool:
+        """Whether an installer runs in the background, saying so if it does: two
+        at once could change the same install."""
+        if self.installs:
+            self.notify(ONE_AT_A_TIME, severity="warning")
+        return bool(self.installs)
+
     def cant_quit(self) -> str:
         """Why corral can't quit now; "" when it can."""
         for s in self.screen_stack:
@@ -760,8 +767,15 @@ class CorralApp(App):
         elif any(isinstance(s, QuitQuestion) for s in self.screen_stack):
             return  # the key again: it is being asked
         elif any(isinstance(s, SettingsScreen) and s.unsaved() for s in self.screen_stack):
-            self.push_screen(QuitQuestion(), lambda yes: self.exit() if yes else None)
+            self.push_screen(QuitQuestion(), self.quit_unsaved)
         else:
+            self.exit()
+
+    def quit_unsaved(self, yes: bool | None) -> None:
+        """Quit without saving, unless an installer began while that was asked."""
+        if yes and (why := self.cant_quit()):
+            self.notify(why, severity="warning")
+        elif yes:
             self.exit()
 
     def action_help_quit(self) -> None:

@@ -1077,4 +1077,4 @@ something that is usually gone soon.
   where it may be typed.
 - **It never cuts off an upgrade.** While corral installs or upgrades something,
   or is about to upgrade itself (DEC-43), it says why it doesn't quit. This
-  goes for `q` too.
+  goes for `q` too, and for a yes to quitting without saving.

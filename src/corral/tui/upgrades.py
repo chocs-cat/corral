@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
 WAIT_POLL_S = 0.05
 STILL_UPGRADING = "corral is still installing or upgrading something -- quit when it is done"
+ONE_AT_A_TIME = "corral is still installing or upgrading something -- try again when it is done"
 
 
 def harness_status(st: harnesses.HarnessStatus, checking: bool = False) -> Text:
@@ -342,6 +343,8 @@ class UpgradeScreen(Screen[None]):
     async def upgrade(self, names: list[str], corral: bool = False) -> None:
         """Upgrade the named harnesses, then corral if asked; what is already on
         the latest version is left alone."""
+        if self.corral.still_installing():
+            return
         plans = [
             await asyncio.to_thread(harnesses.upgrade, n, self.cfg.harnesses.get(n), dry_run=True)
             for n in names
@@ -371,7 +374,13 @@ class UpgradeScreen(Screen[None]):
             )
         ):
             return
-        to_run = [p.name for p in planned]
+        if self.corral.still_installing():  # it began while this was asked
+            return
+        # The app's, as the outcome has to be said even if the screen closes.
+        self.app.run_worker(self.carry_out([p.name for p in planned], mine), group="upgrades-run")
+
+    async def carry_out(self, to_run: list[str], mine: selfupgrade.UpgradeResult | None) -> None:
+        """Run the confirmed upgrades and say what came of them."""
         if mine:
             results = await self.upgrade_and_restart(to_run, mine)
         else:
@@ -381,8 +390,11 @@ class UpgradeScreen(Screen[None]):
         self.report(results)
         if any(r.action == "upgraded" for r in results):
             # A new version may offer other models.
-            self.cfg.builtin_models = await asyncio.to_thread(config.builtin_models)
-        self.action_check()
+            # The app's settings may have been saved, so replaced, meanwhile.
+            models = await asyncio.to_thread(config.builtin_models)
+            self.cfg.builtin_models = self.corral.cfg.builtin_models = models
+        if self in self.app.screen_stack:
+            self.action_check()
 
     async def upgrade_and_restart(
         self, names: list[str], mine: selfupgrade.UpgradeResult

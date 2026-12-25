@@ -229,14 +229,18 @@ async def test_it_waits_for_work_and_starts_none(make_app, uv, machine, held, he
 
 
 async def test_the_wait_can_be_cancelled(make_app, uv, machine, held):
+    """With esc, as ctrl+q says instead of quitting (DEC-46)."""
     app = make_app()
-    async with app.run_test(size=(160, 60)) as pilot:
+    async with app.run_test(size=(160, 60), notifications=True) as pilot:
         await wait_for(pilot, lambda: app.scanned)
         await pilot.press("o")
         await wait_for(pilot, held[0].is_set)
         await upgrades(pilot, app)
         await confirm(pilot, app)
         await wait_for(pilot, lambda: isinstance(app.screen, Standstill))
+        await pilot.press("ctrl+q")
+        await wait_for(pilot, lambda: any("press esc" in n.message for n in app._notifications))
+        assert not app._exit
         await pilot.press("escape")
         await wait_for(pilot, lambda: isinstance(app.screen, UpgradeScreen))
         assert not app.standstill

@@ -1514,12 +1514,10 @@ class SettingsScreen(Screen[Config | None]):
     @on(Button.Pressed, ".tool-install")
     @work(exclusive=True, group="settings-install")
     async def install_tool(self, event: Button.Pressed) -> None:
-        # Where the app can't suspend, the install runs in the background and
-        # the screen can close meanwhile; then there is nothing to update.
-        with contextlib.suppress(NoMatches):
-            await self._install_tool(event.button.name or "")
-
-    async def _install_tool(self, name: str) -> None:
+        name = event.button.name or ""
+        app = cast("CorralApp", self.app)
+        if app.still_installing():
+            return
         tool, st = tools.known(name), tools.status_of(name)
         if not tool or st.installed or not st.install:
             self.update_tools()
@@ -1534,11 +1532,13 @@ class SettingsScreen(Screen[Config | None]):
             )
         ):
             return
+        if app.still_installing():  # it began while this was asked
+            return
+        # The app's, as the outcome has to be said even if the screen closes.
+        app.run_worker(self.carry_out_install(name), group="settings-install")
+
+    async def carry_out_install(self, name: str) -> None:
         res = await self.run_install(name)
-        self.update_tools()
-        for i in range(len(self.util_layout)):
-            self.update_util_status(i)
-        self.render_control()
         if res.action == "installed":
             self.notify(f"{name} installed: {config.tilde(Path(res.path or ''))}", markup=False)
         elif res.action != "have":
@@ -1549,6 +1549,13 @@ class SettingsScreen(Screen[Config | None]):
                 timeout=10,
                 markup=False,
             )
+        # Where the app can't suspend, the install ran in the background and
+        # the screen may have closed meanwhile; then there is nothing to update.
+        with contextlib.suppress(NoMatches):
+            self.update_tools()
+            for i in range(len(self.util_layout)):
+                self.update_util_status(i)
+            self.render_control()
 
     async def run_install(self, name: str) -> tools.InstallResult:
         """Hand the terminal to the installer (it may ask for a password or
