@@ -55,6 +55,7 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 # Parallel by default (#126): the TUI tests spend most of their time in
 # Textual's idle waits, so workers overlap well.
 addopts = "-n auto"
