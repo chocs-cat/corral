@@ -1,7 +1,8 @@
 name: Formula
 
-# Write the Homebrew formula for a version on PyPI, push it to
-# chocs-cat/homebrew-tap, then install it from the tap on Linux and test it.
+# Write the Homebrew formula for a version on PyPI, install and test it on
+# Linux from a tap made on the runner, and only then push it to
+# chocs-cat/homebrew-tap: that is what `brew install` and `corral upgrade` get.
 # The release workflow calls this after publishing; run it by hand to redo a
 # version's formula. Pushing needs the TAP_TOKEN secret (an organization
 # secret): a fine-grained token with Contents read/write on
@@ -24,7 +25,11 @@ permissions:
   contents: read
 
 jobs:
-  tap:
+  # Runs the formula's code, so it never sees TAP_TOKEN: the push is a job of
+  # its own.
+  check:
+    # Linux, never GitHub's macOS runners (DEC-38). The formula is the same on
+    # both, but a failure only macOS would have isn't seen here.
     runs-on: ubuntu-latest
     steps:
       # The script from this workflow's commit; the resources from the
@@ -42,6 +47,45 @@ jobs:
           > "$RUNNER_TEMP/corral-herdr.rb"
         env:
           VERSION: ${{ inputs.version }}
+      - name: Install and test it from a local tap
+        # Took 3 to 4 when pip built every resource from source; their wheels
+        # save most of that. A resource without a pure-Python wheel is still
+        # built.
+        timeout-minutes: 10
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          # The Ubuntu image has Homebrew but leaves it off PATH.
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          # Named like the real tap, so the README's command is what runs. Not
+          # `brew tap-new`: that turns on developer mode, and `brew install`
+          # would then update to an unreleased Homebrew.
+          tap="$(brew --repository chocs-cat/tap)"
+          mkdir -p "$tap/Formula"
+          cp "$RUNNER_TEMP/corral-herdr.rb" "$tap/Formula/"
+          # Install first: installing by full name trusts the formula, which
+          # Homebrew needs before it audits one.
+          brew install chocs-cat/tap/corral-herdr
+          brew audit --strict chocs-cat/tap/corral-herdr
+          test "$(corral --version)" = "corral $VERSION"
+          brew test chocs-cat/tap/corral-herdr
+      # The push gets this very file, not one written again.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: formula
+          path: ${{ runner.temp }}/corral-herdr.rb
+          if-no-files-found: error
+          overwrite: true  # when every job is run again
+
+  push:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: formula
+          path: ${{ runner.temp }}
       - uses: actions/checkout@v7
         with:
           repository: chocs-cat/homebrew-tap
@@ -69,26 +113,3 @@ jobs:
             sleep 10
           done
           exit 1
-
-  install:
-    needs: tap
-    # Linux, never GitHub's macOS runners (DEC-38). The formula is the same on
-    # both, but a failure only macOS would have isn't seen here.
-    runs-on: ubuntu-latest
-    # Took 3 to 4 when pip built every resource from source; their wheels save
-    # most of that. A resource without a pure-Python wheel is still built.
-    timeout-minutes: 10
-    steps:
-      - name: Install from the tap and test it
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          # The Ubuntu image has Homebrew but leaves it off PATH.
-          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-          # The README's command, first: installing by full name taps the repo
-          # and trusts the formula, which Homebrew needs before it audits one.
-          brew install chocs-cat/tap/corral-herdr
-          brew audit --strict chocs-cat/tap/corral-herdr
-          test "$(corral --version)" = "corral $VERSION"
-          brew test chocs-cat/tap/corral-herdr
