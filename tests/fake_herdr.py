@@ -74,6 +74,9 @@ class FakeHerdr:
     def available(self) -> bool:
         return not self.unavailable
 
+    def unreachable(self) -> HerdrError:
+        return fail("herdr_unavailable", "herdr is not running")
+
     def start_server(self, timeout: float = 10.0) -> bool:
         if self.available():
             return True

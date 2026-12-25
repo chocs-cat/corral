@@ -300,6 +300,48 @@ def test_available_reads_server_running(stub, response, expected):
     assert stub.calls() == [["status", "--json"]]
 
 
+REFUSED = {"exit": 1, "stderr": 'Error: Os { code: 1, message: "Operation not permitted" }\n'}
+
+
+def test_unreachable_tells_a_refused_socket_from_a_server_that_is_down(stub, monkeypatch):
+    """A sandboxed agent is refused the socket, and nothing says that herdr is
+    down (#222)."""
+
+    def why(response: dict, connect: type[OSError]) -> str:
+        class Socket(socket.socket):
+            def connect(self, address):
+                raise connect
+
+        monkeypatch.setattr("corral.herdr.socket.socket", Socket)
+        stub(response)
+        h = Herdr()
+        assert not h.available()
+        e = h.unreachable()
+        assert e.code == "herdr_unavailable"
+        return e.message
+
+    monkeypatch.setenv("HERDR_SOCKET_PATH", "/run/h.sock")
+    refused = why(REFUSED, PermissionError)
+    assert "/run/h.sock" in refused
+    assert "sandbox" in refused
+    assert "start herdr" not in refused
+    for gone in (FileNotFoundError, ConnectionRefusedError):
+        down = why(status(False), gone)
+        assert "start herdr" in down
+        assert "sandbox" not in down
+    # No socket to try: herdr's own words, and neither cause ruled out.
+    monkeypatch.delenv("HERDR_SOCKET_PATH")
+    unsure = why(REFUSED, PermissionError)
+    assert "Operation not permitted" in unsure
+    assert "sandbox" in unsure
+
+
+def test_unreachable_without_herdr(monkeypatch):
+    h = Herdr("/no/such/herdr")
+    assert not h.available()
+    assert h.unreachable().message == "/no/such/herdr is not on PATH"
+
+
 def test_available_false_on_timeout(stub, monkeypatch):
     def timeout(*args, **kwargs):
         raise subprocess.TimeoutExpired(args[0], 10)

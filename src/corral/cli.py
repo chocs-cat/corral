@@ -86,10 +86,7 @@ class Ctx:
 
     def need_herdr(self) -> None:
         if not self.herdr.available():
-            raise HerdrError(
-                "herdr_unavailable",
-                "herdr is not on PATH or its server is not reachable -- start herdr",
-            )
+            raise self.herdr.unreachable()
 
 
 def _plain(obj):
