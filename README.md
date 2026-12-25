@@ -374,7 +374,8 @@ terminal: it shows the exact change and asks. Install, not now (asked again next
 time), or don't ask again, which saves `offer = false` under `[herdr]`. Nothing
 is written without a yes, and a `--json` or piped run never asks. In the TUI, the keys for install
 and don't ask again count only after a second without typing, as the question
-opens by itself. A command looks at most once a day and after an upgrade, and
+opens by itself; a command drops what you typed before its question showed. A
+command looks at most once a day and after an upgrade, and
 corral asks one thing at a time: if it has just offered its [agent
 plugin](#agent-skill), herdr's turn is the next start or command.
 
@@ -788,7 +789,8 @@ The `corral` plugin gives coding agents two skills:
 
 corral installs the plugin for you. When the TUI starts, or a command runs at a
 terminal, corral offers it to each of Claude Code and Codex that lacks it:
-install, not now (asked again next time), or don't ask again. It is
+install, not now (asked again next time), or don't ask again. A command drops
+what you typed before its question showed. The plugin is
 installed at user level with the harness's own plugin commands. The plugin
 ships with corral, which installs it from its own copy in
 `~/.local/share/corral/agent-plugin` (under `$XDG_DATA_HOME` if set), so the
