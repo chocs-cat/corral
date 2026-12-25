@@ -1324,9 +1324,56 @@ MODEL_LIST = _ListForm(("models",), "key", {"args": []}, ("efforts",))
 PANE_LIST = _ListForm(
     ("utility", "panes"),
     "name",
-    {"focus": False, "git_only": False},
+    {"command": "", "focus": False, "git_only": False},
     ("split", "direction", "percent"),
 )
+
+
+# Follows "models" in the headers of each later run of [[models]] while `save`
+# edits a file where other tables split the list: tomlkit would merge the runs.
+RUN_MARK = "-corral-run-"
+# A header, with its first key when that is "models". What may look like one,
+# a string or a comment, is matched first, to skip it.
+HEADER = re.compile(
+    r"""\"{3}(?:\\.|[^\\])*?\"{3}|'{3}.*?'{3}|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|\#[^\n]*"""
+    r"""|^(?P<open>[ \t]*\[\[?[ \t]*)"""
+    r"""(?:(?P<key>models|"models"|'models')(?=[ \t]*(?P<end>[.\]])))?""",
+    re.DOTALL | re.MULTILINE,
+)
+
+
+def _parse(text: str):
+    """The document for a TOML text. When other tables split [[models]], each
+    later run is an array of its own, named with RUN_MARK, so that it stays in
+    its place; _dumps takes the marks out."""
+    doc = tomlkit.parse(text)
+    if RUN_MARK in text or tomlkit.dumps(doc) == text:
+        return doc
+    run, inside = 0, False
+
+    def mark(m: re.Match) -> str:
+        nonlocal run, inside
+        if m["open"] is None:
+            return m[0]
+        was_inside, inside = inside, m["key"] is not None
+        if not inside:
+            return m[0]
+        # A [models.x] apart from its entry starts no run: tomlkit moves it.
+        run += m["end"] == "]" and not was_inside
+        return m[0] if run <= 1 else m[0].replace("models", f"models{RUN_MARK}{run}")
+
+    marked = HEADER.sub(mark, text)
+    split = tomlkit.parse(marked)
+    return split if tomlkit.dumps(split) == marked else doc
+
+
+def _dumps(doc) -> str:
+    return re.sub(rf"{RUN_MARK}\d+", "", tomlkit.dumps(doc))
+
+
+def _is_list(k, key: str) -> bool:
+    """Whether a body's key `k` is the array of tables `key`, or a run of it."""
+    return k is not None and k.key.partition(RUN_MARK)[0] == key
 
 
 @dataclass
@@ -1429,24 +1476,27 @@ def _put_tables(doc, items: list[dict], form: _ListForm) -> None:
     *parents, key = form.path
     parent = doc[parents[0]] if parents else doc
     old = parent.get(key)
+    if isinstance(old, AoT) and not parents:
+        old = [t for k, run in doc.body if _is_list(k, key) for t in run.body]
     if _same_ids(old, items, form.id_key):
         for t, m in zip(list(old), items, strict=True):
             _put_table(t, m, form.default, form.optional)
         return
 
-    # [[utility.panes]] can be split by other tables: then it, and utility,
-    # are in the document more than once.
+    # The list can be split by other tables: then [[utility.panes]], and
+    # utility, are in the document more than once, and so is [[models]], its
+    # later runs under marked names (_parse).
     owners = (
         [(n, item) for n, (k, item) in enumerate(doc.body) if k is not None and k.key == parents[0]]
         if parents
         else [(0, doc)]
     )
     spots = [
-        (outer, owner, n, item)
+        (outer, owner, n, k, item)
         for outer, owner in owners
         if owner is doc or isinstance(owner, Table)
         for n, (k, item) in enumerate(owner.body if owner is doc else owner.value.body)
-        if k is not None and k.key == key and isinstance(item, AoT) and item.body
+        if _is_list(k, key) and isinstance(item, AoT) and item.body
     ]
     if not spots:
         entries = []
@@ -1467,7 +1517,7 @@ def _put_tables(doc, items: list[dict], form: _ListForm) -> None:
         return
 
     entries, follows, heads = [], [], []
-    for outer, owner, n, aot in spots:
+    for outer, owner, n, _, aot in spots:
         head = _comment_above(doc, outer, owner, n)
         heads.append(head)
         above = "".join(body[i][1].as_string() for body, i in head)
@@ -1493,7 +1543,7 @@ def _put_tables(doc, items: list[dict], form: _ListForm) -> None:
     tables, loose = _build_entries(entries, items, form)
     if about_list and tables and tables[0].trivia.indent.lstrip(" \t"):
         tables[0].trivia.indent = "\n" + tables[0].trivia.indent
-    for at, ((_, owner, n, aot), follow) in enumerate(zip(spots, follows, strict=True)):
+    for at, ((_, owner, n, k, aot), follow) in enumerate(zip(spots, follows, strict=True)):
         if at == 0 and tables:
             aot[:] = tables
             end = _end_of(tables[-1].value.body)
@@ -1505,7 +1555,7 @@ def _put_tables(doc, items: list[dict], form: _ListForm) -> None:
             continue
         if at == 0 and loose:
             follow = loose + ("" if follow.startswith("\n") else "\n") + follow
-        del owner[key]
+        del owner[k]
         body = owner.body if owner is doc else owner.value.body
         prev = next((i for _, i in reversed(body[:n]) if not isinstance(i, Null)), None)
         if prev is None or isinstance(prev, Whitespace):
@@ -1822,7 +1872,7 @@ def save(cfg: Config, path: Path) -> None:
         # Not read_text: it would hide the file's line endings.
         raw = path.read_bytes().decode("utf-8") if path.is_file() else DEFAULT_TOML
         text = raw.replace("\r\n", "\n")
-        doc = tomlkit.parse(text)
+        doc = _parse(text)
         in_file = tomllib.loads(text)
     except (OSError, UnicodeDecodeError, TOMLKitError, tomllib.TOMLDecodeError) as e:
         raise ConfigError(f"{path}: {e}") from e
@@ -1872,7 +1922,7 @@ def save(cfg: Config, path: Path) -> None:
         elif _plain(doc[key]) != value:
             doc[key] = value
     new_tabs = _put_control_center(doc, in_file, cfg.control_center.tabs)
-    text = tomlkit.dumps(doc)
+    text = _dumps(doc)
     if new_tabs is not None:
         text = _place_tabs(text, new_tabs)
     try:
