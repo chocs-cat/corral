@@ -315,6 +315,74 @@ def test_close_by_label_and_refusals(herdr, cfg, root, monkeypatch):
     assert a not in herdr.ws
 
 
+def repo_with_worktree(herdr, *agents: tuple[str, str]) -> tuple[str, str]:
+    """A repository's main workspace, listed before its worktree's."""
+    main, tree = old_workspace(herdr, "api", *agents), old_workspace(herdr, "wt1")
+    herdr.group(main, tree)
+    return main, tree
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_close_names_the_worktrees_that_keep_a_main_workspace_open(herdr, dry_run):
+    main, tree = repo_with_worktree(herdr, ("a1", "idle"))
+    lines = []
+    [res] = ops.close(
+        herdr, ["api"], dry_run=dry_run, report=lambda s, error=False: lines.append(s)
+    )
+    assert res.action == "failed"
+    for said in (res.error, *lines):
+        assert f"{tree} 'wt1'" in said
+    assert list(herdr.ws) == [main, tree]
+    assert res.agents == ["a1"]
+    assert len(herdr.agents) == 1
+
+
+def test_close_takes_worktrees_first_whatever_the_order_named(herdr):
+    main, tree = repo_with_worktree(herdr)
+    planned = ops.close(herdr, ["api", "wt1"], dry_run=True)
+    assert [(r.workspace, r.action) for r in planned] == [
+        (main, "would-close"),
+        (tree, "would-close"),
+    ]
+    done = ops.close(herdr, ["api", "wt1"])
+    assert [(r.workspace, r.action) for r in done] == [(main, "closed"), (tree, "closed")]
+    assert not herdr.ws
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_close_fails_a_main_workspace_whose_worktree_is_refused(herdr, monkeypatch, dry_run):
+    main, tree = repo_with_worktree(herdr)
+    monkeypatch.setenv("HERDR_WORKSPACE_ID", tree)
+    res = ops.close(herdr, [main, tree], dry_run=dry_run)
+    assert [r.action for r in res] == ["failed", "refused"]
+    assert list(herdr.ws) == [main, tree]
+
+
+def test_close_one_of_two_main_workspaces_with_a_worktree_open(herdr):
+    main, tree = repo_with_worktree(herdr)
+    second = old_workspace(herdr, "api again")
+    herdr.ws[second].update(repo=herdr.ws[main]["repo"], linked=False)
+    planned = ops.close(herdr, [main, second], dry_run=True)
+    assert [r.action for r in planned] == ["would-close", "failed"]
+    assert [r.action for r in ops.close(herdr, [main, second])] == ["closed", "failed"]
+    assert list(herdr.ws) == [tree, second]
+
+
+def test_close_names_a_worktree_opened_after_it_looked(herdr, monkeypatch):
+    main = old_workspace(herdr, "api")
+    real = herdr.close_workspace
+
+    def late(ws):
+        herdr.group(main, old_workspace(herdr, "wt1"))
+        real(ws)
+
+    monkeypatch.setattr(herdr, "close_workspace", late)
+    [res] = ops.close(herdr, [main])
+    assert res.action == "failed"
+    assert "'wt1'" in res.error
+    assert "--group" not in res.error
+
+
 # --- the file manager (DEC-25) ------------------------------------------------
 
 
@@ -1578,3 +1646,60 @@ def test_close_others_counts_a_workspace_gone_with_its_agents_as_closed(herdr, m
     res = ops.close_others(herdr, plan)
     assert [x.action for x in res.closed] == ["closed"]
     assert res.ok
+
+
+def test_fresh_closes_worktrees_before_their_main_workspace(herdr):
+    repo_with_worktree(herdr, ("a1", "idle"))
+    res = ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI)
+    assert res.action == "reset"
+    assert list(herdr.ws) == [res.workspace]
+
+
+def test_close_others_closes_worktrees_before_their_main_workspace(herdr, monkeypatch):
+    me = control_center(herdr, monkeypatch)
+    repo_with_worktree(herdr, ("a1", "working"))
+    assert ops.close_others(herdr, ops.plan_close_others(herdr)).ok
+    assert list(herdr.ws) == [me]
+
+
+@pytest.mark.parametrize("why", ["opened since", "its agent didn't stop"])
+def test_close_others_keeps_the_agents_of_a_main_workspace_it_cant_close(herdr, monkeypatch, why):
+    me = control_center(herdr, monkeypatch)
+    main = old_workspace(herdr, "api", ("a1", "working"))
+    if why == "opened since":
+        plan = ops.plan_close_others(herdr)
+        tree = old_workspace(herdr, "wt1")
+        herdr.group(main, tree)
+    else:
+        tree = old_workspace(herdr, "wt1", ("t1", "working"))
+        herdr.group(main, tree)
+        plan = ops.plan_close_others(herdr)
+        real = herdr.close_pane
+
+        def close_pane(pane):
+            if herdr.panes[pane]["ws"] == tree:
+                raise fail("pane_busy", "won't close")
+            real(pane)
+
+        monkeypatch.setattr(herdr, "close_pane", close_pane)
+    res = ops.close_others(herdr, plan)
+    assert not res.ok
+    kept = next(c for c in res.closed if c.workspace == main)
+    assert kept.action == "refused"
+    assert f"{tree} 'wt1'" in kept.error
+    assert set(herdr.ws) == {me, main, tree}
+    assert "a1" in {a["name"] for a in herdr.agents.values()}
+
+
+def test_close_others_stops_no_agent_when_it_cant_look(herdr, monkeypatch):
+    control_center(herdr, monkeypatch)
+    old_workspace(herdr, "a", ("a1", "working"))
+    plan = ops.plan_close_others(herdr)
+
+    def unreadable():
+        raise fail("herdr_unavailable", "gone")
+
+    monkeypatch.setattr(herdr, "workspaces", unreadable)
+    res = ops.close_others(herdr, plan)
+    assert [c.action for c in res.closed] == ["failed"]
+    assert len(herdr.agents) == 1

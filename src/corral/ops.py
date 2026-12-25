@@ -2388,6 +2388,38 @@ def stop(
     return out
 
 
+def _worktrees_first(workspaces: list[Workspace]) -> list[Workspace]:
+    """The order to close them in: a linked worktree's before its repository's
+    main one, which herdr doesn't close while they are open."""
+    return sorted(workspaces, key=lambda w: not w.linked)
+
+
+def _kept_open_by(w: Workspace, still_open: list[Workspace]) -> list[Workspace]:
+    """The linked worktrees' workspaces that keep herdr (0.9) from closing `w`:
+    those of its repository, when `w` is the last main workspace it has."""
+    if not w.repo or w.linked:
+        return []
+    others = [o for o in still_open if o.repo == w.repo and o.id != w.id]
+    return others if all(o.linked for o in others) else []
+
+
+def _worktrees_open(worktrees: list[Workspace]) -> str:
+    named = ", ".join(f"{w.id} '{w.label}'" for w in worktrees)
+    return "its repository's worktrees have open workspaces" + (f": {named}" if named else "")
+
+
+def _why_not_closed(h: Herdr, w: Workspace, e: HerdrError) -> str:
+    """What to say about herdr refusing to close `w`. Its own words for a
+    worktree opened since corral looked name an option corral doesn't have."""
+    if e.code != "workspace_group_close_required":
+        return e.message
+    try:
+        now = h.workspaces()
+    except HerdrError:
+        now = []
+    return _worktrees_open(_kept_open_by(next((o for o in now if o.id == w.id), w), now))
+
+
 def close(
     h: Herdr,
     targets: list[str],
@@ -2401,29 +2433,39 @@ def close(
     is a workspace id or an exact label; a label several workspaces share is
     refused. The workspace this runs in is refused unless include_self.
 
+    Linked worktrees' workspaces close before their repository's main one,
+    whatever the order of `targets`; the results are in that order. A main one
+    fails while worktrees not closed here have workspaces: they are named, and
+    never closed unasked.
+
     `only_mine` refuses each workspace the crew records don't show this session
     created, or that holds a pane or agent they don't show it opened (DEC-54)."""
     if not targets:
         raise ConfigError("name a workspace")
     snap, mine, unknown = _look_for_mine(h) if only_mine else (h.snapshot(), None, "")
     me = self_workspace()
-    out = []
+    out: list[CloseResult] = []
+    found: list[tuple[Workspace, CloseResult]] = []
     for target in targets:
         hits = [w for w in snap.workspaces if w.id == target] or [
             w for w in snap.workspaces if w.label == target
         ]
+        res = CloseResult(target)
+        out.append(res)
         if not hits:
             report(f"  FAILED '{target}' — no workspace with that id or label", error=True)
-            out.append(CloseResult(target, action="failed", error="not found"))
-            continue
-        if len(hits) > 1:
+            res.action, res.error = "failed", "not found"
+        elif len(hits) > 1:
             ids = ", ".join(w.id for w in hits)
             report(f"  FAILED '{target}' — label is shared by {ids}; pass an id", error=True)
-            out.append(CloseResult(target, action="failed", error=f"ambiguous: {ids}"))
-            continue
-        w = hits[0]
+            res.action, res.error = "failed", f"ambiguous: {ids}"
+        else:
+            found.append((hits[0], res))
+
+    still_open = list(snap.workspaces)
+    for w, res in sorted(found, key=lambda f: not f[0].linked):
         live = [a.name or a.pane_id for a in snap.agents if a.workspace_id == w.id]
-        res = CloseResult(target, w.id, w.label, w.tab_count, live)
+        res.workspace, res.label, res.tabs, res.agents = w.id, w.label, w.tab_count, live
         detail = f"{w.tab_count} tabs, {len(live)} agent{'s' if len(live) != 1 else ''} running"
         if live:
             detail += ": " + ", ".join(live)
@@ -2437,6 +2479,10 @@ def close(
         elif only_mine and (why := mine.not_its_space(w.id, snap) if mine else unknown):
             report(f"  REFUSED {w.id} '{w.label}' — {why} (--only-mine)", error=True)
             res.action, res.error = "refused", why
+        elif worktrees := _kept_open_by(w, still_open):
+            res.action, res.error = "failed", _worktrees_open(worktrees)
+            verb = "can't close" if dry_run else "FAILED to close"
+            report(f"  {verb} {w.id} '{w.label}': {res.error}", error=True)
         elif dry_run:
             report(f"  would close {w.id} '{w.label}' — {detail}")
             res.action = "would-close"
@@ -2446,9 +2492,10 @@ def close(
                 report(f"  closed {w.id} '{w.label}' — {detail}")
                 res.action = "closed"
             except HerdrError as e:
-                report(f"  FAILED to close {w.id} '{w.label}': {e.message}", error=True)
-                res.action, res.error = "failed", e.message
-        out.append(res)
+                res.action, res.error = "failed", _why_not_closed(h, w, e)
+                report(f"  FAILED to close {w.id} '{w.label}': {res.error}", error=True)
+        if res.ok:
+            still_open = [o for o in still_open if o.id != w.id]
     return out
 
 
@@ -2642,11 +2689,27 @@ def close_others(h: Herdr, plan: OthersPlan, *, report: Report = _quiet) -> Othe
     one's running agents first, as `stop` does, then close it by id. A
     workspace whose agent failed to stop stays open; a failure is reported
     and the rest still go. A workspace that went away with its agents'
-    panes counts as closed."""
+    panes counts as closed.
+
+    Linked worktrees go before their repository's main workspace. herdr is read
+    again before each one's agents are stopped: a main workspace that a worktree
+    still keeps open keeps its agents too."""
     res = OthersResult()
-    for w in plan.workspaces:
+    for w in _worktrees_first(plan.workspaces):
         agents = [a for a in plan.agents if a.workspace_id == w.id]
         names = [a.name or a.pane_id for a in agents]
+        out = CloseResult(w.id, w.id, w.label, w.tab_count, names)
+        res.closed.append(out)
+        try:
+            now = h.workspaces()
+        except HerdrError as e:
+            report(f"  FAILED to close {w.id} '{w.label}': {e.message}", error=True)
+            out.action, out.error = "failed", e.message
+            continue
+        if worktrees := _kept_open_by(next((o for o in now if o.id == w.id), w), now):
+            out.action, out.error = "refused", _worktrees_open(worktrees)
+            report(f"  kept {w.id} '{w.label}' open: {out.error}", error=True)
+            continue
         stuck = False
         for a, name in zip(agents, names, strict=True):
             try:
@@ -2657,7 +2720,6 @@ def close_others(h: Herdr, plan: OthersPlan, *, report: Report = _quiet) -> Othe
                 report(f"  FAILED to stop {name} ({a.pane_id}): {e.message}", error=True)
                 res.stopped.append(StopResult(name, a.pane_id, a.name, "failed", e.message))
                 stuck = True
-        out = CloseResult(w.id, w.id, w.label, w.tab_count, names)
         if stuck:
             report(f"  kept {w.id} '{w.label}' open: an agent in it didn't stop", error=True)
             out.action, out.error = "refused", "an agent didn't stop"
@@ -2671,9 +2733,8 @@ def close_others(h: Herdr, plan: OthersPlan, *, report: Report = _quiet) -> Othe
                     report(f"  closed {w.id} '{w.label}' (it went with its agents)")
                     out.action = "closed"
                 else:
-                    report(f"  FAILED to close {w.id} '{w.label}': {e.message}", error=True)
-                    out.action, out.error = "failed", e.message
-        res.closed.append(out)
+                    out.action, out.error = "failed", _why_not_closed(h, w, e)
+                    report(f"  FAILED to close {w.id} '{w.label}': {out.error}", error=True)
     return res
 
 

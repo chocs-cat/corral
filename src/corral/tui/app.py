@@ -1271,10 +1271,11 @@ class CorralApp(App):
         self.action_refresh()
 
     async def plan(self, fn, *args, **kwargs) -> tuple[bool, str]:
-        """Run an ops.* function as a dry run and collect its report."""
+        """Run an ops.* function that returns a list as a dry run: whether all
+        of it would work, and its report."""
         lines: list[str] = []
         try:
-            await asyncio.to_thread(
+            out = await asyncio.to_thread(
                 fn,
                 self.herdr,
                 *args,
@@ -1284,7 +1285,7 @@ class CorralApp(App):
             )
         except (HerdrError, ConfigError) as e:
             return False, str(e)
-        return True, "\n".join(lines)
+        return all(r.ok for r in out), "\n".join(lines)
 
     def target(self, need_ws: bool = False) -> Project | None:
         p = self.current()
@@ -1474,7 +1475,9 @@ class CorralApp(App):
                 return
             ok, plan = await self.plan(ops.close, [ws.id])
             if not ok:
-                self.log_line(f"  close plan failed: {plan}", error=True)
+                self.notify(
+                    plan.strip(), title=f"Can't close {ws.label}", severity="error", markup=False
+                )
                 return
             if await self.ask_to_close(
                 f"close {ws.id} '{ws.label}'",
