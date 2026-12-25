@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.21.0](https://github.com/chocs-cat/corral/compare/v0.20.0...v0.21.0) (2026-12-25)
+
+
+### Features
+
+* **cli:** read and change one setting with corral config get and set ([#278](https://github.com/chocs-cat/corral/issues/278)) ([57d9868](https://github.com/chocs-cat/corral/commit/57d98688265cbf17297fe7edebd3e9a1a0b38d9b)), refs [#9](https://github.com/chocs-cat/corral/issues/9)
+* let stop and close refuse what the session didn't open, with --only-mine ([#273](https://github.com/chocs-cat/corral/issues/273)) ([c21e607](https://github.com/chocs-cat/corral/commit/c21e6073a87c6f5ec9d1c9b4c0301344776e54ef)), refs [#145](https://github.com/chocs-cat/corral/issues/145)
+* offer herdr's integration for Claude Code and Codex when it is missing or outdated ([#275](https://github.com/chocs-cat/corral/issues/275)) ([d28009a](https://github.com/chocs-cat/corral/commit/d28009a420fe33a628cec03ff2a9c43506b1c02b)), refs [#144](https://github.com/chocs-cat/corral/issues/144)
+* set how long a slow shell gets to start, and let --timeout cover the wait before a prompt ([#262](https://github.com/chocs-cat/corral/issues/262)) ([21139b8](https://github.com/chocs-cat/corral/commit/21139b82263ba485a2bf8ead6a1777a8d53579e0)), refs [#65](https://github.com/chocs-cat/corral/issues/65) [#122](https://github.com/chocs-cat/corral/issues/122)
+
+
+### Bug Fixes
+
+* **cli:** ignore what was typed before the plugin and herdr offers ([#277](https://github.com/chocs-cat/corral/issues/277)) ([e4bfb1f](https://github.com/chocs-cat/corral/commit/e4bfb1f0dea74edcb9532f339b22aafeb91175be)), refs [#276](https://github.com/chocs-cat/corral/issues/276)
+* **cli:** install the plugin in Codex despite a slow listing or a marketplace that is gone ([#260](https://github.com/chocs-cat/corral/issues/260)) ([73b04d3](https://github.com/chocs-cat/corral/commit/73b04d31e283390918df8f410e5f0350fa2773d8)), refs [#134](https://github.com/chocs-cat/corral/issues/134) [#230](https://github.com/chocs-cat/corral/issues/230)
+* **cli:** label a workspace on a symlinked project's path with the link's name ([#264](https://github.com/chocs-cat/corral/issues/264)) ([d93e870](https://github.com/chocs-cat/corral/commit/d93e8708a5b7f570e0101499a07c421dd6c6a3d1)), refs [#79](https://github.com/chocs-cat/corral/issues/79)
+* close worktrees' workspaces before their main one, and say what keeps it open ([#282](https://github.com/chocs-cat/corral/issues/282)) ([556ba29](https://github.com/chocs-cat/corral/commit/556ba29c560c8651d10b9798629253894d84afff)), refs [#279](https://github.com/chocs-cat/corral/issues/279)
+* **config:** keep comments, unknown keys, permissions and line endings when saving ([#251](https://github.com/chocs-cat/corral/issues/251)) ([f6c6857](https://github.com/chocs-cat/corral/commit/f6c6857279d72d1509e1407d65d6d84165e6269c)), refs [#88](https://github.com/chocs-cat/corral/issues/88) [#132](https://github.com/chocs-cat/corral/issues/132) [#182](https://github.com/chocs-cat/corral/issues/182) [#183](https://github.com/chocs-cat/corral/issues/183)
+* **config:** keep split [[models]] in place and add no empty pane command when saving ([#267](https://github.com/chocs-cat/corral/issues/267)) ([04e4b9f](https://github.com/chocs-cat/corral/commit/04e4b9faadd28e2bab7b44507732f1c0a221b378)), refs [#252](https://github.com/chocs-cat/corral/issues/252)
+* install from Homebrew without building every dependency from source ([#285](https://github.com/chocs-cat/corral/issues/285)) ([c2c2c4f](https://github.com/chocs-cat/corral/commit/c2c2c4fd5c28e6a760c62c1107f2de4fb2710e49)), refs [#194](https://github.com/chocs-cat/corral/issues/194)
+* match herdr 0.9.5's agent kinds, and stop saying it refuses a leading slash ([#281](https://github.com/chocs-cat/corral/issues/281)) ([e812eea](https://github.com/chocs-cat/corral/commit/e812eeab2901ba5897ae78aa73e2a9020428f2aa)), refs [#7](https://github.com/chocs-cat/corral/issues/7)
+* record an install by its command, survive an unknown ~user, and print commands fish can run ([#261](https://github.com/chocs-cat/corral/issues/261)) ([f575772](https://github.com/chocs-cat/corral/commit/f57577218438c9b6c649db1654f48dca5ad48fe7)), refs [#186](https://github.com/chocs-cat/corral/issues/186) [#234](https://github.com/chocs-cat/corral/issues/234) [#235](https://github.com/chocs-cat/corral/issues/235)
+* run a pane command that is a shell alias or function, and say when one can't be parsed ([#265](https://github.com/chocs-cat/corral/issues/265)) ([8739bff](https://github.com/chocs-cat/corral/commit/8739bff10350d540115f9e4a09e75a74555004bb)), refs [#93](https://github.com/chocs-cat/corral/issues/93) [#95](https://github.com/chocs-cat/corral/issues/95)
+* start an orchestrator given a long or multi-line goal by handing it over in a file ([#268](https://github.com/chocs-cat/corral/issues/268)) ([d40adf9](https://github.com/chocs-cat/corral/commit/d40adf93935dfe98b5344850b3fc8fe7c3e5c542)), refs [#200](https://github.com/chocs-cat/corral/issues/200)
+* tell a refused herdr socket from a server that is down ([#269](https://github.com/chocs-cat/corral/issues/269)) ([954f5b8](https://github.com/chocs-cat/corral/commit/954f5b8c57491ca5ccac01c920fb780fb1df4214))
+* **tui:** ask again before closing the others when an agent has started since ([#272](https://github.com/chocs-cat/corral/issues/272)) ([9f6e757](https://github.com/chocs-cat/corral/commit/9f6e757877f0ae0acbbf236f40f78696bad89959)), refs [#151](https://github.com/chocs-cat/corral/issues/151)
+* **tui:** move a favorite among those the filter shows ([#271](https://github.com/chocs-cat/corral/issues/271)) ([76726ed](https://github.com/chocs-cat/corral/commit/76726edca7a8556656c08eb77d4376494eb6d7bd)), refs [#107](https://github.com/chocs-cat/corral/issues/107)
+* **tui:** open projects on a double click, fold on the marker, and answer only the left button ([#256](https://github.com/chocs-cat/corral/issues/256)) ([c079bf5](https://github.com/chocs-cat/corral/commit/c079bf5edba7a06dd2fae475f30afb2a61c3357f)), refs [#170](https://github.com/chocs-cat/corral/issues/170) [#173](https://github.com/chocs-cat/corral/issues/173) [#190](https://github.com/chocs-cat/corral/issues/190)
+* **tui:** open settings on out-of-range numbers, save only real edits, ask to discard once ([#254](https://github.com/chocs-cat/corral/issues/254)) ([7a5286e](https://github.com/chocs-cat/corral/commit/7a5286e41be04fcf569e9e5a86a1642810301b5d)), refs [#181](https://github.com/chocs-cat/corral/issues/181) [#184](https://github.com/chocs-cat/corral/issues/184) [#191](https://github.com/chocs-cat/corral/issues/191)
+* **tui:** quit from any screen, keep keys typed after /, and pick only with the left button ([#258](https://github.com/chocs-cat/corral/issues/258)) ([5a84e03](https://github.com/chocs-cat/corral/commit/5a84e030cc12a864cbd9a114c4114f3228529d4b)), refs [#174](https://github.com/chocs-cat/corral/issues/174) [#250](https://github.com/chocs-cat/corral/issues/250) [#255](https://github.com/chocs-cat/corral/issues/255) [#257](https://github.com/chocs-cat/corral/issues/257)
+* **tui:** scroll the details, step back with Escape, and ignore other mouse buttons in Settings ([#270](https://github.com/chocs-cat/corral/issues/270)) ([d49b3ef](https://github.com/chocs-cat/corral/commit/d49b3ef09394c34dc6c4e3a8f53ecc18a2e99bb8))
+
 ## [0.20.0](https://github.com/chocs-cat/corral/compare/v0.19.2...v0.20.0) (2026-12-24)
 
 
