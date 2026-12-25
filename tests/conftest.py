@@ -11,7 +11,18 @@ from pathlib import Path
 
 import pytest
 
-from corral import __version__, cli, config, harnesses, notice, ops, plugin, selfupgrade, sidebar
+from corral import (
+    __version__,
+    cli,
+    config,
+    harnesses,
+    notice,
+    ops,
+    plugin,
+    selfupgrade,
+    sidebar,
+    tools,
+)
 from corral.config import Config, Utility
 from corral.tui import dialogs, settings
 from tests import install_layouts as layouts
@@ -168,6 +179,15 @@ def _no_scan_debounce(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _shell_answers(monkeypatch):
+    """What the shell said is a test's own. A test that sets a real `SHELL`
+    gives it all the time a busy machine may need."""
+    monkeypatch.setattr(tools, "_answers", {})
+    monkeypatch.setattr(tools, "_slow", {})
+    monkeypatch.setattr(tools, "SHELL_ASK_S", 30.0)
+
+
+@pytest.fixture(autouse=True)
 def _no_offer_pause(monkeypatch):
     """An offer's keys count at once, but for the tests about the pause."""
     monkeypatch.setattr(dialogs, "OFFER_PAUSE", 0)
@@ -236,7 +256,9 @@ def home(tmp_path: Path, monkeypatch) -> Path:
     h = tmp_path / "home"
     h.mkdir()
     monkeypatch.setenv("HOME", str(h))
-    monkeypatch.setenv("SHELL", "/bin/sh")  # the commands to run by hand go by it
+    # The commands to run by hand go by its name; it doesn't exist, so that it
+    # can't know a program of the machine's that a test says is missing.
+    monkeypatch.setenv("SHELL", "/no-such-folder/sh")
     # The default config path is then under it: the TUI's rescan reads the
     # file, so it must never be the machine's own.
     monkeypatch.delenv("CORRAL_CONFIG", raising=False)

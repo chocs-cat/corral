@@ -1683,9 +1683,15 @@ def in_git_work_tree(path: str) -> bool:
 
 
 def can_run(command: str, folder: Path, report: Report) -> bool:
-    """Whether a pane starting in `folder` can run a command; reports a
-    program that isn't installed, which leaves a plain shell (DEC-20)."""
-    prog = tools.missing_program(command, folder)
+    """Whether a pane starting in `folder` can run a command; reports one that
+    can't be parsed or whose program isn't installed, which leaves a plain
+    shell (DEC-20). Asks the user's shell about a name not on PATH (DEC-49)."""
+    try:
+        prog = tools.missing_program(command, folder, ask=True)
+    except ValueError:
+        shown = " ".join(command.split())
+        report(f"  skip   {shown} — can't parse this command (plain shell instead)", error=True)
+        return False
     if prog:
         hint = f"; corral tools install {prog}" if tools.known(prog) else ""
         report(f"  skip   {prog} — not installed (plain shell instead{hint})", error=True)

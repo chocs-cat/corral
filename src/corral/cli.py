@@ -472,7 +472,8 @@ PANE_NAMES = {"top": "top", "bottom_left": "bottom-left", "bottom_right": "botto
 
 
 def cmd_tools(ctx: Ctx) -> int:
-    rows = tools.status(ctx.cfg)
+    # An alias or a function of the user's shell isn't a program to install.
+    rows = [t for t in tools.status(ctx.cfg) if t.path or t.summary or not tools.ask_shell(t.name)]
     if ctx.json:
         print(json.dumps({"tools": _plain(rows)}, indent=2, ensure_ascii=False))
         return EXIT_OK
