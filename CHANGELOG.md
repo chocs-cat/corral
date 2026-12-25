@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.22.0](https://github.com/chocs-cat/corral/compare/v0.21.0...v0.22.0) (2026-12-25)
+
+
+### Features
+
+* close a session's own workspaces after its run has ended ([#292](https://github.com/chocs-cat/corral/issues/292)) ([0e26598](https://github.com/chocs-cat/corral/commit/0e265981509f965ba19be8a61e1d4a67e5c2b55c)), refs [#274](https://github.com/chocs-cat/corral/issues/274)
+* show the totals over all crews on Control Center's space ([#289](https://github.com/chocs-cat/corral/issues/289)) ([2a6f3ee](https://github.com/chocs-cat/corral/commit/2a6f3ee0d200e21ca103b4a6e7e26bf522595ca0)), refs [#288](https://github.com/chocs-cat/corral/issues/288)
+
+
+### Bug Fixes
+
+* say plainly why install leaves an older herdr layout alone ([#293](https://github.com/chocs-cat/corral/issues/293)) ([15a2ce4](https://github.com/chocs-cat/corral/commit/15a2ce46758a5c25b85e1df80921594ca4c2ad7e))
+* send a prompt starting with a slash as written ([#291](https://github.com/chocs-cat/corral/issues/291)) ([7bac1df](https://github.com/chocs-cat/corral/commit/7bac1df292d6c79d033d5bc3ddd4fd5cb4de0400)), refs [#280](https://github.com/chocs-cat/corral/issues/280)
+
 ## [0.21.0](https://github.com/chocs-cat/corral/compare/v0.20.0...v0.21.0) (2026-12-25)
 
 
