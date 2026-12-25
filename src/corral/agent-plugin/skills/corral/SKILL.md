@@ -27,7 +27,10 @@ address them by pane id.
 **Use the CLI with `--json`, not the TUI.** Bare `corral` opens an
 interactive TUI meant for the human. Every command takes `--json`: the result
 is JSON on stdout, progress lines go to stderr. Exit codes: `0` ok, `1` some
-target failed, `2` usage or config error, `3` herdr not running.
+target failed, `2` usage or config error, `3` herdr not running or out of reach.
+In a sandboxed agent, as Codex's are by default, `3` with "isn't allowed to
+connect to herdr's socket" doesn't mean that herdr is down: don't start it.
+Whoever opened the agent runs the command instead.
 
 ## Look before acting
 

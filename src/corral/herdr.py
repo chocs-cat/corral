@@ -134,6 +134,20 @@ def parse_response(returncode: int, stdout: str, stderr: str) -> dict:
     return out.get("result", {})
 
 
+def _refused(path: str) -> bool:
+    """Whether the system forbids this process to connect to a socket, which
+    is not the same as nobody listening on it."""
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(SOCKET_TIMEOUT_S)
+            s.connect(path)
+    except PermissionError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def _pane(p: dict) -> Pane:
     s = p.get("agent_session") or {}
     return Pane(
@@ -175,12 +189,14 @@ class Herdr:
     def __init__(self, binary: str = "herdr") -> None:
         self.binary = binary
         self._socket = ""
+        self._status_failure = ""  # why the last `herdr status` said nothing
 
     # plumbing
 
     def _server_status(self) -> dict:
         """The "server" part of `herdr status --json`, {} when herdr can't
         say. The document is top-level, with no "result" wrapper."""
+        self._status_failure = ""
         if not shutil.which(self.binary):
             return {}
         try:
@@ -191,10 +207,13 @@ class Herdr:
                 timeout=10,
                 stdin=subprocess.DEVNULL,
             )
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self._status_failure = str(e)
             return {}
         server = _json_doc(r.stdout).get("server") if r.returncode == 0 else None
         if not isinstance(server, dict):
+            said = r.stderr.strip().splitlines()
+            self._status_failure = said[-1] if said else f"exit {r.returncode}"
             return {}
         self._socket = str(server.get("socket") or "") or self._socket
         return server
@@ -203,6 +222,29 @@ class Herdr:
         """Whether a herdr server is running, by `herdr status --json`'s
         `server.running`: `herdr status` exits 0 either way (#62)."""
         return self._server_status().get("running") is True
+
+    def unreachable(self) -> HerdrError:
+        """Why `available`, just asked, said no, as far as this process can know.
+        Being refused the socket says nothing about the server: an agent's
+        sandbox does that while herdr runs (#222)."""
+        if not shutil.which(self.binary):
+            return HerdrError("herdr_unavailable", f"{self.binary} is not on PATH")
+        # A herdr that is refused doesn't name its socket; a pane's environment does.
+        path = self._socket or os.environ.get("HERDR_SOCKET_PATH")
+        if path and _refused(path):
+            return HerdrError(
+                "herdr_unavailable",
+                f"this process isn't allowed to connect to herdr's socket ({path}), so corral "
+                "can't tell whether herdr is running -- an agent's sandbox, such as Codex's, does "
+                "this: the command has to come from outside it",
+            )
+        if self._status_failure:
+            return HerdrError(
+                "herdr_unavailable",
+                f"herdr couldn't say whether its server is running ({self._status_failure}) "
+                "-- start herdr if it isn't; an agent's sandbox can also cause this",
+            )
+        return HerdrError("herdr_unavailable", "herdr's server isn't running -- start herdr")
 
     def server_version(self) -> str | None:
         """The running server's own version, which an upgrade of herdr leaves

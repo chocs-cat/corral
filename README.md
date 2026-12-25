@@ -168,7 +168,7 @@ corral upgrade                          # upgrade corral itself
 
 Every command takes `--json`: the result goes to stdout as JSON, progress to
 stderr. Exit codes: `0` ok, `1` a target failed, `2` usage/config error, `3`
-herdr not running. `--json`, `--root` and `--config` go before or after the
+herdr not running or out of reach. `--json`, `--root` and `--config` go before or after the
 command (`corral --root ~/Work ls`).
 
 `--prompt TEXT` on `up` and `tab` gives each agent tab the command opens
@@ -228,6 +228,12 @@ corral crew end                         # the run is over
 An agent in the crew can `report` on itself, without a pane id. An empty value
 (`--needs-you ""`) clears one; a question also clears once its agent works
 again.
+
+A Codex agent usually can't: its sandbox keeps commands from herdr's socket, and
+corral then says that it isn't allowed to connect. The orchestrator reports for
+it instead. Codex can allow a single socket, but don't allow herdr's: whatever
+can connect to it can type into any pane, and so run commands outside the
+sandbox.
 
 `finish` closes the agent's tab by default, but not a pane you split beside it.
 `finished = "keep"` under `[crew]` (settings screen: Agents) leaves it open, and

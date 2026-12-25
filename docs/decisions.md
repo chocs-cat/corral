@@ -1126,3 +1126,16 @@ reported it as prompted.
 - **corral handles it.** It writes the goal to a file and sends the orchestrator
   command on one short line that points to it. Refusing or warning about such a
   prompt, and only documenting the limit, were the alternatives. (#200)
+
+## DEC-51: The orchestrator reports for Codex workers (2026-12)
+
+Codex's sandbox keeps a worker's commands from herdr's socket, so `corral crew
+report` fails there while herdr runs.
+
+- **The orchestrator reports a Codex worker's issue and pull request itself,**
+  and the error says that the connection was refused instead of telling the
+  agent to start herdr. A Codex setting that allows the socket was to be
+  documented only if there was a safe one. (#222)
+- There is none for now: Codex can allow one socket by its path, but herdr's
+  gives whoever connects every pane, so a command typed into a plain shell runs
+  outside the sandbox.

@@ -356,7 +356,7 @@ leading space (`" /compact"`).
 
 A different task per agent means one `corral tab` command per agent.
 
-**Agents report their own numbers.** When a task is likely to get an issue or
+**Agents report their own numbers, except on Codex.** When a task is likely to get an issue or
 a pull request you can't name yet, add the command for that, before the line
 about the rules file, to run in the agent's own shell (no pane id: it reports
 on itself), and say to carry on if it fails:
@@ -371,6 +371,12 @@ NUMBER --json` with its number. If that fails, carry on without it. First read
 /full/path/to/rules.md and follow it throughout." Give the line about a pull
 request only to an agent the user has allowed to open one. It never grants
 that: *What stays with the user* still decides.
+
+Never give the command to a Codex agent (`tool` is `codex` in `corral models
+--json`): its sandbox keeps it from herdr, so it would fail, or stop to ask for
+approval. Ask it to name the issue and the pull request in its closing message
+instead, and report them yourself when you read it (*Keep corral's
+record*).
 
 ## When an agent wasn't prompted
 
