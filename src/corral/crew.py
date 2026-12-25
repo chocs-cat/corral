@@ -16,6 +16,12 @@ workspace's ids out again, and corral gives a project's tabs the same names
 each time, so after a restart only the agent's session proves that a pane is
 the recorded one. Without one, matching names keep it listed, as `unproven`:
 corral then never closes it.
+
+A crew that is `over` stays in the file while its orchestrator's pane and a
+workspace it created are open, only so that `--only-mine` can tell what the
+session opened (DEC-54). Nothing else may show it or act on it: `listed` leaves
+it out, and `headed_by` passes over it. From its end on, a crew also loses its
+workspaces once herdr reports another agent session in its orchestrator's pane.
 """
 
 from __future__ import annotations
@@ -171,6 +177,14 @@ class Crew:
     # then proves whose pane it is. Kept here and not in Space, whose fields an
     # older corral reads strictly.
     opened: list[str] = field(default_factory=list)
+    # The ids of `spaces` recorded before a herdr restart, which may be other
+    # workspaces by now: not kept once the crew is over.
+    unsure: list[str] = field(default_factory=list)
+
+    @property
+    def over(self) -> bool:
+        """Whether its run ended and none of its workers is open."""
+        return self.ended and not any(w.open for w in self.workers)
 
     def set_goal(self, text: str, crews: list[Crew]) -> None:
         """Set the run's goal, as the latest of all `crews`'."""
@@ -230,13 +244,39 @@ def new_crew(head: Seat) -> Crew:
     return Crew(uuid.uuid4().hex[:8], head)
 
 
-def headed_by(crews: list[Crew], me: Pane) -> Crew | None:
-    """The crew the session in pane `me` heads."""
+def listed(crews: list[Crew]) -> list[Crew]:
+    """The crews to show: all but those that are over."""
+    return [c for c in crews if not c.over]
 
+
+def _all_headed_by(crews: list[Crew], me: Pane) -> list[Crew]:
     def mine(head: Seat) -> bool:
         return head.pane == me.id or (bool(head.terminal) and head.terminal == me.terminal_id)
 
-    return next((c for c in crews if c.head and mine(c.head)), None)
+    return [c for c in crews if c.head and mine(c.head)]
+
+
+def headed_by(crews: list[Crew], me: Pane) -> Crew | None:
+    """The crew the session in pane `me` heads, not one that is over."""
+    return next(iter(_all_headed_by(listed(crews), me)), None)
+
+
+def opened_by(crews: list[Crew], me: Pane) -> Crew | None:
+    """All that the records show the session in pane `me` opened, in this run
+    and in those that are over, as one crew: a workspace of an earlier run may
+    hold agents of this one. None when it heads no crew, and one with an
+    `unproven` head when herdr restarted and it can't be told whose they are."""
+    mine = _all_headed_by(crews, me)
+    known = [c for c in mine if c.head and not c.head.unproven]
+    if not known:
+        return mine[0] if mine else None
+    return Crew(
+        known[-1].id,
+        known[-1].head,
+        spaces=[s for c in known for s in c.spaces],
+        workers=[w for c in known for w in c.workers],
+        opened=[t for c in known for t in c.opened],
+    )
 
 
 def reconcile(crews: list[Crew], snap: Snapshot) -> None:
@@ -245,8 +285,13 @@ def reconcile(crews: list[Crew], snap: Snapshot) -> None:
     terminals = {p.terminal_id for p in snap.panes}
     restarted = not any(s.terminal in terminals for s in seats)
     for c in crews:
+        session = c.head.session if c.head else ""
         if c.head and not c.head.look(snap):
             c.head = None
+        if c.ended and session and c.head and c.head.session != session:
+            # Another agent, or a new conversation, which didn't create them.
+            # Dropped now, not when the crew is over: it may start the run again.
+            c.spaces = []
         c.opened = [t for t in c.opened if t in terminals]
         # After a restart, an id under another name is another workspace's.
         c.spaces = [
@@ -254,6 +299,7 @@ def reconcile(crews: list[Crew], snap: Snapshot) -> None:
             for s in c.spaces
             if (w := snap.workspace(s.id)) and (w.label == s.label or not restarted)
         ]
+        c.unsure = [s.id for s in c.spaces if restarted or s.id in c.unsure]
         for w in c.workers:
             if not w.open:
                 continue
@@ -273,6 +319,7 @@ def vacate(crews: list[Crew], *, pane: str = "", space: str = "") -> None:
         if c.head and c.head.pane == pane:
             c.head = None
         c.spaces = [s for s in c.spaces if s.id != space]
+        c.unsure = [i for i in c.unsure if i != space]
         for w in c.workers:
             if w.pane == pane:
                 w.open = False
@@ -280,10 +327,16 @@ def vacate(crews: list[Crew], *, pane: str = "", space: str = "") -> None:
 
 def prune(crews: list[Crew]) -> None:
     """Forget workers whose pane is gone, except the finished ones of a run
-    still going, and crews nothing is left of."""
+    still going, and crews nothing is left of. One that is over is kept for the
+    workspaces that are surely its own, while its orchestrator's pane is open."""
     for c in crews:
         c.workers = [w for w in c.workers if w.open or (w.finished and not c.ended)]
-    crews[:] = [c for c in crews if (c.head and not c.ended) or any(w.open for w in c.workers)]
+        if c.over:
+            sure = c.head is not None and not c.head.unproven
+            c.spaces = [s for s in c.spaces if sure and s.id not in c.unsure]
+    crews[:] = [
+        c for c in crews if (c.head and (not c.ended or c.spaces)) or any(w.open for w in c.workers)
+    ]
 
 
 # --- the file ------------------------------------------------------------------
@@ -316,6 +369,7 @@ def _from_data(data: dict) -> list[Crew]:
             spaces=[Space(**s) for s in c["spaces"]],
             workers=[Worker(**w) for w in c["workers"]],
             opened=c.get("opened", []),  # as goal_no
+            unsure=c.get("unsure", []),
         )
         for c in data["crews"]
     ]
