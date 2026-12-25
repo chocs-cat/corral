@@ -62,6 +62,7 @@ def test_the_installer_gets_the_terminals_stdin(machine, uv, capfd):
     assert (code, result["after"]) == (cli.EXIT_OK, NEW)
 
 
+FISH = shutil.which("fish")
 UPDATE, UPGRADE = "brew update", "brew upgrade chocs-cat/tap/corral-herdr"
 
 
@@ -106,10 +107,14 @@ def test_no_installer_runs_in_the_users_folder(machine, project, capfd, request,
 
 
 @pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("shell", ["sh", "fish"])
 @pytest.mark.parametrize("printed", ["the look fails", "dry run"])
 def test_the_printed_commands_leave_the_users_folder(
-    machine, project, use, capfd, request, route, printed
+    machine, project, use, capfd, monkeypatch, request, route, printed, shell
 ):
+    """fish has no `(cd / && …)`; what it gets also runs in sh, for a machine
+    without fish."""
+    monkeypatch.setenv("SHELL", f"/usr/bin/{shell}")
     at = request.getfixturevalue(route)
     if printed == "dry run":
         assert cli.main(["upgrade", "--dry-run"]) == cli.EXIT_OK
@@ -120,7 +125,9 @@ def test_the_printed_commands_leave_the_users_folder(
         lines = [upgrade_json(capfd)[1]["error"].split("To upgrade anyway: ")[1]]
     assert machine.runs == []
     for line in lines:
-        subprocess.run(["/bin/sh", "-c", line], cwd=project, check=True)
+        assert line.startswith("sh -c '" if shell == "fish" else "(")
+        runs_it = (FISH if shell == "fish" else None) or "/bin/sh"
+        subprocess.run([runs_it, "-c", line], cwd=project, check=True)
     assert (machine.top / "version").read_text().strip() == NEW
     assert len(machine.runs) == len(at.detect().commands)
     assert set(machine.folders) == {"/"}

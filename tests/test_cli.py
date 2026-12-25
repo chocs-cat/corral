@@ -321,7 +321,7 @@ def test_tui_command_without_overrides(no_overrides, monkeypatch):
     monkeypatch.setattr(cli.shutil, "which", lambda n: "/bin/corral" if n == "corral" else None)
     assert tui_command() == "corral"
     monkeypatch.setattr(cli.shutil, "which", lambda n: None)
-    assert tui_command() == shlex.join([sys.executable, "-m", "corral"])
+    assert tui_command() == shlex.join([sys.executable, "-P", "-m", "corral"])
 
 
 def test_tui_command_root_and_config_are_absolute(

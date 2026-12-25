@@ -22,7 +22,6 @@ import shutil
 import subprocess
 import urllib.request
 from dataclasses import dataclass
-from pathlib import Path
 from typing import IO
 
 from corral import __version__, config
@@ -112,7 +111,9 @@ def _fetch_json(url: str):
 def claude_channel() -> str:
     """The update channel a native Claude Code install follows: its settings'
     `autoUpdatesChannel`, "latest" unless it says "stable"."""
-    base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
+    base = config.expand_user(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")
+    if base is None:
+        return "latest"
     try:
         data = json.loads((base / "settings.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):

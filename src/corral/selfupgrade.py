@@ -362,8 +362,14 @@ def by_hand(install: Install, *commands: Sequence[str]) -> str:
 
 
 def _from_neutral(line: str) -> str:
-    """A subshell, so that the user's own shell stays where it is."""
-    return f"(cd {NEUTRAL} && {line})"
+    """A subshell, so that the user's own shell stays where it is. fish has none,
+    so it gets another shell to run (DEC-47)."""
+    line = f"cd {NEUTRAL} && {line}"
+    if Path(os.environ.get("SHELL", "")).name != "fish":
+        return f"({line})"
+    # Quoted for fish, where a backslash escapes in single quotes too.
+    quoted = line.replace("\\", "\\\\").replace("'", "\\'")
+    return f"sh -c '{quoted}'"
 
 
 def plan(install: Install) -> UpgradeResult:

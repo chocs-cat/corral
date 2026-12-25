@@ -1040,12 +1040,12 @@ def _show_crews(h: Herdr, cfg: Config, report: Report) -> None:
         report(f"  couldn't update herdr's sidebar — {e}", error=True)
 
 
-def _herdr_plugin(config_file: Path) -> tuple[Path, str]:
+def _herdr_plugin(config_file: Path, corral: list[str] | None = None) -> tuple[Path, str]:
     """The file corral's herdr plugin is in, under the XDG data directory, and
-    what it should say for this corral, its state directory and `config_file`."""
-    text = sidebar.manifest(
-        sidebar.own_command(sys.argv[0]), crew.state_home().absolute(), config_file.absolute()
-    )
+    what it should say for this corral, or the command `corral` for it, its state
+    directory and `config_file`."""
+    corral = corral or sidebar.own_command(sys.argv[0])
+    text = sidebar.manifest(corral, crew.state_home().absolute(), config_file.absolute())
     return config.data_dir() / "herdr-plugin" / sidebar.MANIFEST, text
 
 
@@ -1404,8 +1404,14 @@ def _keeps_plugin(h: Herdr, config_file: Path) -> bool | None:
         runs = sidebar.read_manifest(written)
     except (FileNotFoundError, ValueError):
         return False  # it runs nothing
-    if runs is None or (runs != sidebar.read_manifest(text) and not runs.gone()):
+    mine = sidebar.read_manifest(text)
+    if runs is None or mine is None:
         return None
+    same = replace(runs, corral=mine.corral) == mine and sidebar.is_this_corral(runs.corral)
+    if not same:
+        return False if runs.gone() else None
+    if len(runs.corral) == 1:  # another name of this corral's command is as good
+        text = _herdr_plugin(config_file, runs.corral)[1]
     return written == text
 
 

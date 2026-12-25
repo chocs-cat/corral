@@ -353,7 +353,7 @@ to open the rest. In order, it:
    (a configured tab aside), it reports the result and exits.
 
 The `Corral` tab runs `corral` from PATH, else the running interpreter with
-`-m corral`. It gets `--root` when this run's root was overridden (`--root`
+`-P -m corral`. It gets `--root` when this run's root was overridden (`--root`
 or `$CORRAL_ROOT`) and `--config` when the file was chosen (`--config` or
 `$CORRAL_CONFIG`), since a pane started by an already-running server
 doesn't inherit corral's environment. Quitting the TUI leaves a shell in the
@@ -605,6 +605,9 @@ again. A refresh that failed in a harness is tried again at the next look.
 **One corral keeps it up to date.** As in DEC-42, that is the one that installed
 the plugin. Another, such as a checkout tried once, leaves it alone, unless the
 first is gone; `corral plugin install` hands it to the corral it is run from.
+An install is one corral however it was started: it goes on record by its
+command, also when run as `python -m corral`, or by its interpreter when corral
+knows no command of it. (#234)
 Letting whichever corral runs refresh it was turned down: two would keep
 replacing each other's skills.
 
@@ -1081,3 +1084,13 @@ something that is usually gone soon.
 - **It never cuts off an upgrade.** While corral installs or upgrades something,
   or is about to upgrade itself (DEC-43), it says why it doesn't quit. This
   goes for `q` too, and for a yes to quitting without saving.
+
+## DEC-47: Commands to run by hand are wrapped in `sh -c` only for fish (2026-12)
+
+A command corral shows for upgrading it by hand runs in `/`, so that no
+project's files come into it, and leaves the user's shell where it is. In most
+shells that is a subshell, `(cd / && …)`, which fish doesn't have.
+
+- **When `$SHELL` is fish, corral shows `sh -c 'cd / && …'` instead.** Showing
+  that to everyone was turned down: it would work in every shell, but it is
+  harder to read. (#235)

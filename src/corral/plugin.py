@@ -33,7 +33,7 @@ from pathlib import Path
 from corral import __version__, config
 from corral.crew import CrewError, lock, state_home
 from corral.harnesses import HARNESSES, known
-from corral.sidebar import command_gone, own_command
+from corral.sidebar import command_gone, is_this_corral, own_command
 
 MARKETPLACE = "corral"  # its name, from .claude-plugin/marketplace.json
 PLUGIN = "corral"
@@ -603,12 +603,8 @@ def decide_one(st: PluginStatus) -> Decision:
 def _kept_by_another() -> bool:
     """Whether another corral keeps the plugin up to date, and is still there:
     then this one leaves it alone, unless told to install it."""
-    keeper, me = _load().keeper, own_command(sys.argv[0])
-    if not keeper or keeper == me or command_gone(keeper):
-        return False
-    # One corral may be on PATH by two names. Not so for `python -m corral`:
-    # different environments' interpreters can be links to the same one.
-    return not (len(keeper) == len(me) == 1 and _same_path(keeper[0], me[0]))
+    keeper = _load().keeper
+    return bool(keeper) and not is_this_corral(keeper) and not command_gone(keeper)
 
 
 def decide() -> list[Decision]:
@@ -674,14 +670,10 @@ def _meanwhile(name: str) -> InstallResult:
 LOOK_EVERY_S = 24 * 3600
 
 
-def state_dir() -> Path:
-    base = os.environ.get("XDG_STATE_HOME") or "~/.local/state"
-    return Path(base).expanduser() / "corral"
-
-
 def look_file(what: str = "plugin") -> Path:
-    """The cache of the last look at the agent plugin, or at "herdr" (DEC-42)."""
-    return state_dir() / f"{what}-look.json"
+    """The cache of the last look at the agent plugin, or at "herdr" (DEC-42).
+    CrewError when $XDG_STATE_HOME names an unknown user."""
+    return state_home() / "corral" / f"{what}-look.json"
 
 
 def look_due(now: float | None = None, what: str = "plugin") -> bool:
@@ -691,7 +683,7 @@ def look_due(now: float | None = None, what: str = "plugin") -> bool:
     try:
         last = json.loads(look_file(what).read_text(encoding="utf-8"))
         at, version = float(last["time"]), last["version"]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (CrewError, OSError, ValueError, KeyError, TypeError):
         return True
     return version != __version__ or not 0 <= now - at < LOOK_EVERY_S
 
@@ -700,11 +692,11 @@ def record_look(now: float | None = None, what: str = "plugin") -> None:
     """Note a look. Best effort: a cache that can't be written only means
     the next command looks again."""
     now = time.time() if now is None else now
-    path = look_file(what)
     try:
+        path = look_file(what)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"time": now, "version": __version__}), encoding="utf-8")
-    except OSError:
+    except (CrewError, OSError):
         pass
 
 

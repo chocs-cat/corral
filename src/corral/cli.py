@@ -945,7 +945,7 @@ def _tui_command(ctx: Ctx) -> str:
     pane the server starts doesn't inherit this environment. Paths are
     absolute: the pane starts in ~, not here."""
     a = ctx.args
-    argv = ["corral"] if shutil.which("corral") else [sys.executable, "-m", "corral"]
+    argv = ["corral"] if shutil.which("corral") else [sys.executable, "-P", "-m", "corral"]
     if config.root_override(a.root):
         argv += ["--root", str(ctx.cfg.root.absolute())]
     if a.config or os.environ.get("CORRAL_CONFIG"):
