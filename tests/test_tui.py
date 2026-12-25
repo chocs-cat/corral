@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import math
 import os
 import shutil
 import threading
@@ -15,6 +16,7 @@ from textual.widgets._footer import FooterKey
 from textual.widgets._header import HeaderTitle
 
 from corral import cli, config, ops
+from corral.tui import dialogs
 from corral.tui.app import (
     AgentPicker,
     CommandPicker,
@@ -25,6 +27,7 @@ from corral.tui.app import (
     Log,
     ProjectTable,
 )
+from corral.tui.dialogs import ConfirmAgain
 from corral.tui.keys import GROUPS, KeysBar, KeysPanel
 from tests.fake_herdr import FakeHerdr, fail
 from tests.tui_helpers import LIMIT_S, open_filter, pick_agent, settle, wait_for
@@ -837,6 +840,75 @@ async def test_close_others_asks_naming_agents_then_closes(herdr, cfg, monkeypat
         await pilot.press("y")
         await settle(pilot, app)
         assert list(herdr.ws) == [cc]
+
+
+async def test_close_others_asks_again_about_an_agent_started_meanwhile(herdr, cfg, monkeypatch):
+    cc, _, _ = herdr.create_workspace("/home", config.CONTROL_CENTER)
+    shop = ops.up(herdr, cfg, cfg.root / "shop", no_agent=True).workspace
+    monkeypatch.setenv("HERDR_WORKSPACE_ID", cc)
+
+    def start(name: str) -> None:
+        _, pane = herdr.create_tab(shop, "/", name)
+        herdr.agent_start(name, "claude", pane, 0, [])
+
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+
+        async def asked_again(name: str) -> None:
+            await wait_for(
+                pilot, lambda: isinstance(app.screen, ConfirmAgain) and name in app.screen.body
+            )
+
+        await pilot.press("X")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        start("late1")
+        monkeypatch.setattr(dialogs, "OFFER_PAUSE", 60.0)
+        await pilot.press("y")
+        await asked_again("late1")
+        await pilot.press("y")  # a second y, typed for the first question
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmAgain)
+        await pilot.press("n")
+        await settle(pilot, app)
+        assert set(herdr.ws) == {cc, shop}
+        assert len(herdr.agents) == 1
+
+        monkeypatch.setattr(dialogs, "OFFER_PAUSE", 0)
+        await pilot.press("X")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        for name in ("late2", "late3"):  # as often as it takes
+            start(name)
+            await pilot.press("y")
+            await asked_again(name)
+            again = app.screen
+            assert isinstance(again, ConfirmAgain)
+            await wait_for(pilot, lambda again=again: again.quiet_since < math.inf)  # shown
+        await pilot.press("y")
+        await settle(pilot, app)
+        assert list(herdr.ws) == [cc]
+
+
+async def test_close_others_closes_nothing_when_it_cant_look_again(herdr, cfg, monkeypatch):
+    cc, _, _ = herdr.create_workspace("/home", config.CONTROL_CENTER)
+    shop = ops.up(herdr, cfg, cfg.root / "shop").workspace
+    monkeypatch.setenv("HERDR_WORKSPACE_ID", cc)
+    app = CorralApp(cfg, herdr)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(kw.get("title")))
+
+    def unreadable(*args):
+        raise fail("herdr_error", "no answer")
+
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+        await pilot.press("X")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        monkeypatch.setattr(ops, "recheck_close_others", unreadable)
+        await pilot.press("y")
+        await settle(pilot, app)
+        assert "Can't close the others" in notes
+        assert set(herdr.ws) == {cc, shop}
 
 
 async def test_linked_worktree_is_listed_while_it_has_a_workspace(herdr, cfg, worktree):

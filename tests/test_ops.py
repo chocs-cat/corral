@@ -1509,6 +1509,31 @@ def test_close_others_stops_agents_then_closes_only_what_it_named(herdr, monkeyp
     assert set(herdr.ws) == {me, late}
 
 
+def test_close_others_rechecked_names_agents_started_since(herdr, monkeypatch):
+    me = control_center(herdr, monkeypatch)
+    a = old_workspace(herdr, "a", ("a1", "idle"), ("a2", "exited"))
+    b = old_workspace(herdr, "b", ("b1", "idle"))
+    gone = old_workspace(herdr, "gone")
+    asked = ops.plan_close_others(herdr)
+    a1, b1 = asked.agents
+    assert ops.recheck_close_others(herdr, asked).unlisted == []
+
+    herdr.agents[a1.pane_id]["status"] = "working"  # listed already, whatever it does
+    restarted = next(p for p, x in herdr.agents.items() if x["name"] == "a2")
+    herdr.agents[restarted]["status"] = "idle"
+    del herdr.agents[b1.pane_id]  # b1 ended, and another agent took its pane
+    herdr.agent_start("b2", "claude", b1.pane_id, 0, [])
+    herdr.close_workspace(gone)
+    old_workspace(herdr, "late", ("l1", "idle"))  # never named, so left alone
+
+    plan = ops.recheck_close_others(herdr, asked)
+    assert plan.workspace == me
+    assert [w.id for w in plan.workspaces] == [a, b]
+    assert {x.name for x in plan.agents} == {"a1", "a2", "b2"}
+    assert {x.name for x in plan.unlisted} == {"a2", "b2"}
+    assert ops.recheck_close_others(herdr, plan).unlisted == []
+
+
 def test_close_others_failures_do_not_stop_the_rest(herdr, monkeypatch):
     control_center(herdr, monkeypatch)
     a = old_workspace(herdr, "a", ("a1", "idle"))

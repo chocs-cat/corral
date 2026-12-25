@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from textual import on
 from textual.app import ComposeResult
@@ -356,20 +356,16 @@ class Confirm(Question[bool]):
         self.dismiss(yes)
 
 
-OFFER_PAUSE = 1.0  # seconds without a key before a key can say yes to an offer
+OFFER_PAUSE = 1.0  # seconds without a key before a key can say yes to an unasked question
 
 
-class Offer(Question[str]):
-    """A question that opens by itself, maybe just as someone starts to type:
-    a key that changes something answers it only after a pause in the typing.
-    Goes by when a key was typed, as a busy app handles it later. A click
-    answers at once."""
+class Unasked(Question[ScreenResultType]):
+    """A question that opens by itself, maybe just as someone is typing: a key
+    that changes something (`GUARDED`) answers it only after a pause in the
+    typing. Goes by when a key was typed, as a busy app handles it later. A
+    click answers at once."""
 
-    BINDINGS = [
-        Binding("i,y", "answer('install')", "Install"),
-        Binding("n,escape", "answer('later')", "Not now"),
-        Binding("d", "answer('never')", "Don't ask again"),
-    ]
+    GUARDED: ClassVar[tuple[str, ...]] = ()
 
     quiet_since = math.inf  # the last key, or when the question was first shown
 
@@ -382,11 +378,29 @@ class Offer(Question[str]):
     def on_key(self, event: Key) -> None:
         early = event.time - self.quiet_since < OFFER_PAUSE
         self.quiet_since = max(self.quiet_since, event.time)
-        if early and event.key in ("i", "y", "d"):
+        if early and event.key in self.GUARDED:
             event.stop()  # before it reaches the bindings
             self.query_one(
                 ".dialog"
             ).border_subtitle = f"{event.key} didn't count: wait a second, then press it again"
+
+
+class ConfirmAgain(Unasked[bool], Confirm):
+    """A Confirm that follows from the answer to another one: a `y` pressed
+    twice, or held down, mustn't answer both."""
+
+    GUARDED = ("y",)
+
+
+class Offer(Unasked[str]):
+    """A question corral asks unprompted, about something it could set up."""
+
+    GUARDED = ("i", "y", "d")
+    BINDINGS = [
+        Binding("i,y", "answer('install')", "Install"),
+        Binding("n,escape", "answer('later')", "Not now"),
+        Binding("d", "answer('never')", "Don't ask again"),
+    ]
 
     def action_answer(self, answer: str) -> None:
         self.dismiss(answer)

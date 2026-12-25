@@ -49,7 +49,7 @@ from corral import (
 )
 from corral.config import CONTROL_CENTER, Config, ConfigError
 from corral.crew import CrewError
-from corral.herdr import Herdr, HerdrError, Workspace
+from corral.herdr import Agent, Herdr, HerdrError, Workspace
 from corral.herdr_config import EditError
 from corral.projects import AgentTab, Project, Tree
 from corral.tui.connect import change_herdr
@@ -57,6 +57,7 @@ from corral.tui.dialogs import (
     AgentPicker,
     CommandPicker,
     Confirm,
+    ConfirmAgain,
     HerdrOffer,
     PluginOffer,
     Question,
@@ -1491,25 +1492,41 @@ class CorralApp(App):
 
     @work(group="ops")
     async def action_close_others(self) -> None:
-        """Close every workspace but this Control Center (DEC-35), after one
-        question naming them and any agent still running in them."""
+        """Close every workspace but this Control Center (DEC-35), after a
+        question naming them and any agent still running in them. A yes covers
+        only the agents it listed: when another one runs in them by then, it
+        asks again."""
         if OTHERS in self.busy:
             self.notify("closing the others is still running", severity="warning")
             return
         with self.asking_once() as first:
             if not first:
                 return
-            try:
-                plan = await asyncio.to_thread(ops.plan_close_others, self.herdr, self.self_ws)
-            except (HerdrError, ConfigError) as e:
-                self.notify(str(e), title="Can't close the others", severity="error", markup=False)
-                return
-            if not plan.workspaces:
-                self.notify("No other workspaces to close", markup=False)
-                return
-            question = Confirm(others_question(plan), others_body(plan))
-            if await self.ask_to_close("close others", "X", question):
-                self.run_op(OTHERS, "close others", ops.close_others, plan)
+            asked: ops.OthersPlan | None = None
+            while True:
+                try:
+                    if asked is None:
+                        plan = await asyncio.to_thread(
+                            ops.plan_close_others, self.herdr, self.self_ws
+                        )
+                    else:
+                        plan = await asyncio.to_thread(ops.recheck_close_others, self.herdr, asked)
+                except (HerdrError, ConfigError) as e:
+                    self.notify(
+                        str(e), title="Can't close the others", severity="error", markup=False
+                    )
+                    return
+                if not plan.workspaces:
+                    self.notify("No other workspaces to close", markup=False)
+                    return
+                if asked is not None and not plan.unlisted:
+                    break
+                kind = Confirm if asked is None else ConfirmAgain
+                question = kind(others_question(plan), others_body(plan))
+                if not await self.ask_to_close("close others", "X", question):
+                    return
+                asked = plan
+            self.run_op(OTHERS, "close others", ops.close_others, plan)
 
     def action_reveal(self) -> None:
         # Revealing changes nothing in herdr, so a busy row or one without a
@@ -1591,13 +1608,19 @@ def others_question(plan: ops.OthersPlan) -> Content:
 
 def others_body(plan: ops.OthersPlan) -> str:
     lines = [f"  {w.id} '{w.label}'" for w in plan.workspaces]
-    if plan.agents:
-        label = {w.id: w.label for w in plan.workspaces}
-        lines += ["", "Still running; yes stops every one of them first:"]
-        lines += [
+    label = {w.id: w.label for w in plan.workspaces}
+
+    def listed(agents: list[Agent]) -> list[str]:
+        return [
             f"  {a.name or a.pane_id} in {a.workspace_id} '{label[a.workspace_id]}' — {a.status}"
-            for a in plan.agents
+            for a in agents
         ]
+
+    if plan.unlisted:
+        new = ["Started since you were asked; yes stops these too:", *listed(plan.unlisted), ""]
+        lines = new + lines
+    if rest := [a for a in plan.agents if a not in plan.unlisted]:
+        lines += ["", "Still running; yes stops every one of them first:", *listed(rest)]
     return "\n".join(lines)
 
 
