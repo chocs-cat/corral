@@ -551,6 +551,7 @@ def test_the_printed_layout_shows_every_value_reported(
     lists = tomllib.loads(printed)["ui"]["sidebar"]
 
     herdr.unavailable = False
+    herdr.create_workspace(str(tmp_path), "Control Center")
     reported: set[str] = set()
     on_spaces: set[str] = set()
 
@@ -596,7 +597,7 @@ def test_herdr_accepts_the_printed_layout(run, capsys, tmp_path):
 # sidebar.EARLIER; only a part not released yet may have its last hash replaced.
 RELEASED = {
     "agents": ["5f5351404566"],
-    "spaces": ["44414a15f5c1"],
+    "spaces": ["44414a15f5c1", "c7ce871e20d4"],
     "tab_bar": ["0308542d0165"],
 }
 

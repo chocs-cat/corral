@@ -925,6 +925,9 @@ issue or pull request, and what it is about.
   workers in every project counted as blocked, working, idle (its result not
   recorded yet) and finished; zeros are left out. A space opened by an
   orchestrator says which one it is for. Spaces are never reordered.
+- **Control Center's space** shows the same counts over all crews, and how many
+  questions wait on the user, in red and hidden at zero. Nothing shows when
+  there are no crews, and no other space gets the questions line. (#288)
 - **Tab bar.** One total over all crews, nothing when there are none.
 - **Toasts** say when an orchestrator ends its run, and when one leaves the
   user a question asked in text. herdr already announces dialogs and finished

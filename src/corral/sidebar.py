@@ -23,7 +23,7 @@ from pathlib import Path
 import tomlkit
 
 from corral import __version__, labels, selfupgrade
-from corral.config import Config, expand_user
+from corral.config import CONTROL_CENTER, Config, expand_user
 from corral.crew import Crew, Worker
 from corral.herdr import Agent, Pane, Snapshot
 
@@ -57,6 +57,8 @@ GOAL_DONE = "corral_goal_done"  # the same once the run is over, which is dim
 BLOCKED = "corral_blocked"  # "1 blocked", in red
 BUSY = "corral_busy"  # "2 working · 1 idle"
 DONE = "corral_done"  # "3 finished"
+# On Control Center only, where those three count every crew.
+QUESTIONS = "corral_questions"  # "2 questions for you", in red
 # On one workspace, whichever: the tab bar's total over all crews. The command
 # in the user's tab bar looks for it by this name.
 TOTAL = "corral_total"
@@ -232,18 +234,30 @@ def _count(workers: list[Worker], snap: Snapshot) -> dict[str, str]:
     return {BLOCKED: said["blocked"], BUSY: busy, DONE: said["finished"]}
 
 
+def _everyone(crews: list[Crew]) -> list[Worker]:
+    return [w for c in crews for w in c.workers]
+
+
+def _questions(workers: list[Worker]) -> str:
+    """How many of `workers` have a question for the user, "" for none."""
+    n = len({w.pane for w in workers if w.open and w.question})
+    return f"{n} question{'s' if n > 1 else ''} for you" if n else ""
+
+
 def _total(crews: list[Crew], snap: Snapshot) -> str:
     """How every crew's workers are doing, "" without a crew. Always with 💎,
     whatever the orchestrators' tabs are called: the tab bar's command reads it
     out of herdr's JSON, where another name could need unescaping."""
-    counts = [s for s in _count([w for c in crews for w in c.workers], snap).values() if s]
+    counts = [s for s in _count(_everyone(crews), snap).values() if s]
     return " ".join([ORCHESTRATOR, " · ".join(counts)]) if crews else ""
 
 
 def spaces(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, dict[str, str]]:
     """The values each workspace should have. An orchestrator's space counts
     its workers in every project; two in one space share the counts, and of
-    those still running the goal set last shows. The total stays on the workspace that has it."""
+    those still running the goal set last shows. Control Center counts every
+    crew instead, also with an orchestrator in it, and the questions left for
+    the user. The total stays on the workspace that has it."""
     crews = _present(crews, snap)
     mark = cfg.orchestrator_tab or ORCHESTRATOR
     out: dict[str, dict[str, str]] = {w.id: {} for w in snap.workspaces}
@@ -268,6 +282,10 @@ def spaces(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, dict[str
             values[GOAL_DONE] = f"{FINISHED} {last.goal or 'run over'}"
         else:
             values[GOAL] = last.goal
+    for w in snap.workspaces:
+        if w.label == CONTROL_CENTER:
+            out[w.id] |= _count(_everyone(crews), snap)
+            out[w.id][QUESTIONS] = _questions(_everyone(crews))
     if snap.workspaces:
         holder = next((w for w in snap.workspaces if TOTAL in w.tokens), snap.workspaces[0])
         out[holder.id][TOTAL] = _total(crews, snap)
@@ -377,7 +395,24 @@ def _given(config: object, where: tuple[str, ...]) -> object:
 # in place has no record, so this is how corral tells it from one of their own.
 # When a released part changes, its old text goes here (tests/test_sidebar.py
 # checks that).
-EARLIER: dict[str, tuple[str, ...]] = {}
+EARLIER: dict[str, tuple[str, ...]] = {
+    "spaces": (
+        # up to 0.21.0
+        """\
+[ui.sidebar.spaces]
+row_gap = 1
+rows = [
+  ["state_icon", "$corral_lead", "workspace"],
+  ["branch", "git_status"],
+  [{ token = "$corral_blocked", fg = "#e5484d", bold = true }],
+  ["$corral_busy"],
+  [{ token = "$corral_done", dim = true }],
+  ["$corral_goal", { token = "$corral_goal_done", dim = true }],
+  [{ token = "$corral_for", dim = true }],
+]
+""",
+    ),
+}
 
 
 # For herdr's default sidebar of 26 columns, which leave a line about 21. A
@@ -424,6 +459,7 @@ rows = [
   ["state_icon", "${LEAD}", "workspace"],
   ["branch", "git_status"],
   [{{ token = "${BLOCKED}", fg = "{RED}", bold = true }}],
+  [{{ token = "${QUESTIONS}", fg = "{RED}", bold = true }}],
   ["${BUSY}"],
   [{{ token = "${DONE}", dim = true }}],
   ["${GOAL}", {{ token = "${GOAL_DONE}", dim = true }}],
