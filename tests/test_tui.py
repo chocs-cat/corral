@@ -1,5 +1,6 @@
 """Drive the TUI headlessly against the fake herdr."""
 
+import asyncio
 import json
 import os
 import shutil
@@ -16,7 +17,7 @@ from corral import cli, config, ops
 from corral.tui.app import AgentPicker, CommandPicker, Confirm, CorralApp, FixedHeader, ProjectTable
 from corral.tui.keys import GROUPS, KeysBar, KeysPanel
 from tests.fake_herdr import FakeHerdr, fail
-from tests.tui_helpers import settle, wait_for
+from tests.tui_helpers import LIMIT_S, open_filter, pick_agent, settle, wait_for
 
 B = "•"
 
@@ -98,8 +99,7 @@ async def test_add_agent_twice_suffixes(herdr, cfg):
         app.move_to("courses")
         for _ in range(2):
             await pilot.press("a")
-            await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
-            await pilot.press("enter", "enter")  # sonnet (default) -> medium
+            await pick_agent(pilot, app)  # sonnet (default) -> medium
             await wait_for(pilot, lambda: isinstance(app.screen, CommandPicker))
             await pilot.press("enter")  # "No command" is preselected
             await settle(pilot, app)
@@ -121,8 +121,7 @@ async def test_add_agent_skips_the_command_step_without_commands(herdr, cfg):
         assert any("No favorite commands" in n for n in notes)
         assert len(app.screen_stack) == 1
         await pilot.press("a")
-        await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
-        await pilot.press("enter", "enter")
+        await pick_agent(pilot, app)
         await wait_for(pilot, lambda: bool(herdr.agents))
         assert len(app.screen_stack) == 1
         await settle(pilot, app)
@@ -140,15 +139,13 @@ async def test_both_routes_send_the_command_to_a_new_agent(herdr, cfg, clock, ke
             app.move_to(rel)
             await pilot.press(key)
             if key == "a":
-                await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
-                await pilot.press("enter", "enter")
+                await pick_agent(pilot, app)
                 await wait_for(pilot, lambda: isinstance(app.screen, CommandPicker))
                 await pilot.press("down", "down", "enter")  # past "No command"
             else:
                 await wait_for(pilot, lambda: isinstance(app.screen, CommandPicker))
                 await pilot.press("down", "enter")
-                await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
-                await pilot.press("enter", "enter")
+                await pick_agent(pilot, app)
             await wait_for(pilot, lambda n=n: len(herdr.prompts) == n)
             await settle(pilot, app)
     assert [text for _, text in herdr.prompts] == [" /review [b]"] * 2
@@ -165,8 +162,11 @@ async def test_leaving_either_step_opens_nothing(herdr, cfg, key):
         await settle(pilot, app)
         app.move_to("courses")
         await pilot.press(key)
-        await wait_for(pilot, lambda: len(app.screen_stack) == 2)
-        await pilot.press(*["enter"] * (2 if key == "a" else 1))
+        if key == "a":
+            await pick_agent(pilot, app)
+        else:
+            await wait_for(pilot, lambda: isinstance(app.screen, CommandPicker))
+            await pilot.press("enter")
         second = CommandPicker if key == "a" else AgentPicker
         await wait_for(pilot, lambda: isinstance(app.screen, second))
         await pilot.press("escape")
@@ -185,9 +185,10 @@ async def test_a_command_not_delivered_is_reported_and_the_tab_stays(
     async with app.run_test(size=(80, 24)) as pilot:
         await settle(pilot, app)
         app.move_to("courses")
-        await pilot.press("c", "enter")
-        await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
-        await pilot.press("enter", "enter")
+        await pilot.press("c")
+        await wait_for(pilot, lambda: isinstance(app.screen, CommandPicker))
+        await pilot.press("enter")
+        await pick_agent(pilot, app)
         await wait_for(pilot, lambda: "Command not sent" in [kw.get("title") for _, kw in notes])
         await settle(pilot, app)
     assert "courses, 💎: " in notes[-1][0]
@@ -266,16 +267,27 @@ async def test_filter_keeps_ancestors(herdr, cfg):
     app = CorralApp(cfg, herdr)
     async with app.run_test(size=(150, 40)) as pilot:
         await settle(pilot, app)
-        await pilot.press("slash", *"game", "enter")
+        await open_filter(pilot, app, "game")
+        await pilot.press("enter")
         found = ["Archive", "Archive/2024", "Archive/2024/game-jam"]
         await wait_for(pilot, lambda: rows(app) == found)
         await pilot.press("escape")
         await wait_for(pilot, lambda: "courses" in rows(app))
 
 
-async def click_key(pilot, app, description):
-    key = next(k for k in app.screen.query(FooterKey) if k.description == description)
-    assert await pilot.click(key)
+async def click_key(pilot, app, description, until):
+    """Click the key in the bar until `until()` holds. A redraw of the bar can
+    replace the key while the click is on its way: the click then lands on the
+    new one, or on nothing (#207)."""
+
+    def shown():
+        return [k for k in app.screen.query(FooterKey) if k.description == description and k.region]
+
+    async with asyncio.timeout(LIMIT_S):
+        while not until():
+            if keys := shown():
+                await pilot.click(keys[0])
+            await settle(pilot, app)
 
 
 async def test_the_filter_shows_its_own_keys_and_leads_to_the_list(herdr, cfg):
@@ -284,22 +296,20 @@ async def test_the_filter_shows_its_own_keys_and_leads_to_the_list(herdr, cfg):
         await settle(pilot, app)
         table, box = app.query_one(ProjectTable), app.query_one("#filter", Input)
         typing = {"List", "Clear filter"}
-        await pilot.press("slash", *"game")
+        await open_filter(pilot, app, "game")
         await wait_for(pilot, lambda: footer(app) == typing)
         await pilot.press("down")
         await wait_for(pilot, lambda: footer(app) >= {"Open", "Quit", "Clear filter"})
         assert app.focused is table
         assert rows(app) == ["Archive", "Archive/2024", "Archive/2024/game-jam"]
 
-        await pilot.press("slash")  # both keys answer the mouse too
+        await open_filter(pilot, app)  # both keys answer the mouse too
         await wait_for(pilot, lambda: footer(app) == typing)
-        await click_key(pilot, app, "List")
-        await wait_for(pilot, lambda: app.focused is table)
+        await click_key(pilot, app, "List", until=lambda: app.focused is table)
         assert app.filter_text == "game"
-        await pilot.press("slash")
+        await open_filter(pilot, app)
         await wait_for(pilot, lambda: footer(app) == typing)
-        await click_key(pilot, app, "Clear filter")
-        await wait_for(pilot, lambda: app.focused is table)
+        await click_key(pilot, app, "Clear filter", until=lambda: app.focused is table)
         assert not box.display
         assert "courses" in rows(app)
 
@@ -309,7 +319,7 @@ async def test_enter_closes_an_empty_filter(herdr, cfg):
     async with app.run_test(size=(80, 24)) as pilot:
         await settle(pilot, app)
         box = app.query_one("#filter", Input)
-        await pilot.press("slash")
+        await open_filter(pilot, app)
         assert box.display
         await pilot.press("enter")
         await wait_for(pilot, lambda: app.focused is app.query_one(ProjectTable))
@@ -529,6 +539,8 @@ async def test_favorite_keys_toggle_and_move_and_save(herdr, root, fav_file, cap
 
 
 def footer(app):
+    """The keys in the bar. It is empty for a moment whenever the bar is
+    redrawn, which `settle` doesn't wait for: read it in a `wait_for` (#207)."""
     return {k.description for k in app.screen.query(FooterKey)}
 
 
@@ -536,11 +548,14 @@ def footer(app):
 FIXED = {"Open", "Add agent", "Keys", "Settings", "Quit", "Command"}
 
 
-def assert_bar_fits(app):
+def bar_fits(app):
     bar = app.query_one(KeysBar)
     keys = list(bar.query(FooterKey))
-    assert all(k.region.right <= bar.region.right for k in keys)
-    assert all(a.region.right <= b.region.x for a, b in pairwise(keys))
+    return (
+        all(k.region and k.region.right <= bar.region.right for k in keys)
+        and all(a.region.right <= b.region.x for a, b in pairwise(keys))
+        and bool(keys)
+    )
 
 
 @pytest.mark.parametrize("width", [80, 140])
@@ -563,17 +578,13 @@ async def test_the_bar_shows_what_the_row_can_use_and_fits(herdr, cfg, monkeypat
             want = FIXED | extra
             if rel == "shop" and width == 80:
                 want = want - {"Command"}  # it pushes no other key out
-            await wait_for(pilot, lambda want=want: footer(app) == want)
-            await pilot.pause()
-            assert_bar_fits(app)
+            await wait_for(pilot, lambda want=want: footer(app) == want and bar_fits(app))
         # In Control Center the favorite has more to show than 80 columns hold.
         monkeypatch.setattr(app, "self_ws", cc)
         app.action_refresh()
-        await wait_for(pilot, lambda: "Close others" in footer(app))
-        await pilot.pause()
-        assert footer(app) >= FIXED - {"Command"} | {"Stop", "Close WS"}
+        want = FIXED - {"Command"} | {"Close others", "Stop", "Close WS"}
+        await wait_for(pilot, lambda: footer(app) >= want and bar_fits(app))
         assert ("Fold" in footer(app)) == (width == 140)
-        assert_bar_fits(app)
 
 
 async def test_the_keys_panel_lists_every_key(herdr, cfg):
@@ -615,11 +626,10 @@ async def test_the_bar_shows_the_move_keys_only_on_a_favorite(herdr, root, fav_f
     async with app.run_test(size=(150, 40)) as pilot:
         await settle(pilot, app)
         app.move_to("courses")
-        await wait_for(pilot, lambda: "Open" in footer(app))
-        assert "Move" not in footer(app)
+        await wait_for(pilot, lambda: "Open" in footer(app) and "Move" not in footer(app))
         await press_on(pilot, app, "courses", "f", until=lambda: "Move" in footer(app))
         app.move_to("MCPs")
-        await wait_for(pilot, lambda: "Move" not in footer(app))
+        await wait_for(pilot, lambda: "Open" in footer(app) and "Move" not in footer(app))
 
 
 async def test_a_project_gone_during_a_refresh_leaves_the_list(herdr, cfg, root, monkeypatch):
@@ -634,7 +644,7 @@ async def test_a_project_gone_during_a_refresh_leaves_the_list(herdr, cfg, root,
         def slow_snapshot():
             if not asked.is_set():  # the refresh's: herdr takes its time
                 asked.set()
-                release.wait(10)
+                release.wait(60)
             return snapshot()
 
         monkeypatch.setattr(herdr, "snapshot", slow_snapshot)
@@ -664,7 +674,7 @@ async def test_a_rescan_during_a_favorites_save_keeps_the_new_list(
             cfg = load(path)
             if not read.is_set():  # the rescan's: hold on to what it read
                 read.set()
-                release.wait(10)
+                release.wait(60)
             return cfg
 
         monkeypatch.setattr(config, "load_file", slow_load)
@@ -710,6 +720,7 @@ async def test_close_others_only_in_control_center(herdr, cfg, monkeypatch):
     app = CorralApp(cfg, herdr)
     async with app.run_test(size=(200, 40)) as pilot:
         await settle(pilot, app)
+        await wait_for(pilot, lambda: "Open" in footer(app))
         assert "Close others" not in footer(app)
         await pilot.press("X")
         await settle(pilot, app)
@@ -725,7 +736,7 @@ async def test_close_others_asks_naming_agents_then_closes(herdr, cfg, monkeypat
     app = CorralApp(cfg, herdr)
     async with app.run_test(size=(200, 40)) as pilot:
         await settle(pilot, app)
-        assert "Close others" in footer(app)
+        await wait_for(pilot, lambda: "Close others" in footer(app))
         await pilot.press("X")
         await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
         assert isinstance(app.screen, Confirm)

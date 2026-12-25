@@ -302,7 +302,7 @@ def slow_question(app, monkeypatch, key: str) -> tuple[list[str], threading.Even
 
     def slow(*args, **kwargs):
         asked.append(key)
-        ready.wait(10)
+        ready.wait(60)
         return real(*args, **kwargs)
 
     monkeypatch.setattr(ops, name, slow)

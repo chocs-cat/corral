@@ -33,7 +33,7 @@ from corral.tui.settings import (
 )
 from corral.tui.upgrades import UpgradeScreen
 from tests.fake_herdr import fail
-from tests.tui_helpers import settle, wait_for
+from tests.tui_helpers import pick_agent, settle, wait_for
 
 B = "•"
 
@@ -77,13 +77,7 @@ async def click_again(pilot, screen, selector: str, label: str = "") -> None:
 
 async def model_editor(pilot, app) -> ModelEditor:
     """The model editor just opened, once its fields can be filled in."""
-    await wait_for(
-        pilot,
-        lambda: (
-            isinstance(app.screen, ModelEditor)
-            and any(w.is_mounted for w in app.screen.query("#m-tool"))
-        ),
-    )
+    await wait_for(pilot, lambda: isinstance(app.screen, ModelEditor))
     return app.screen
 
 
@@ -414,8 +408,8 @@ async def test_add_remove_and_reorder_default_agents(app, cfg_path):
         s = await open_settings(pilot, app)
         await show_tab(pilot, s, "tab-agents")
         await pilot.click("#agent-add")
-        await wait_for(pilot, lambda: isinstance(app.screen, AgentPicker))
-        await pilot.press("up", "enter", "down", "enter")  # sonnet is highlighted: opus -> high
+        # sonnet is highlighted: opus -> high
+        await pick_agent(pilot, app, model=("up",), effort=("down",))
         await wait_for(pilot, lambda: app.screen is s)
         assert s.default_agents == ["sonnet/medium", "opus/high"]
         await pilot.click("#agent-up")  # the new one is highlighted
@@ -755,7 +749,7 @@ async def test_closing_the_screen_while_harnesses_are_checked(app, monkeypatch):
 
     def status_of(name, settings=None, *, check_latest=False, **kw):
         started.set()
-        release.wait(10)
+        release.wait(60)
         returned.set()
         return harnesses.HarnessStatus(
             name, name, "https://x", None, None, None, "", None, None, False
@@ -766,7 +760,7 @@ async def test_closing_the_screen_while_harnesses_are_checked(app, monkeypatch):
         # pending check has come back.
         if self.id == "h-codex-status":
             release.set()
-            await asyncio.to_thread(returned.wait, 10)
+            await asyncio.to_thread(returned.wait, 60)
 
     monkeypatch.setattr(harnesses, "status_of", status_of)
     monkeypatch.setattr(Static, "on_unmount", on_unmount, raising=False)
@@ -789,7 +783,7 @@ async def test_upgrade_all_waits_for_the_first_check(app, monkeypatch, harness_c
     def status_of(name, *args, **kw):
         if name == "codex":
             on_codex.set()
-            release.wait(10)
+            release.wait(60)
         return real(name, *args, **kw)
 
     monkeypatch.setattr(harnesses, "status_of", status_of)

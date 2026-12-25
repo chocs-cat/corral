@@ -4,6 +4,8 @@ import asyncio
 
 import pytest
 from textual.app import App
+from textual.screen import Screen
+from textual.widgets import Static
 from textual.worker import WorkerFailed, WorkerState
 
 from tests.tui_helpers import settle, wait_for
@@ -98,3 +100,33 @@ async def test_wait_for_fails_when_the_check_never_holds():
     async with app.run_test() as pilot:
         with pytest.raises(AssertionError, match=r"condition not met within 0\.2 s"):
             await wait_for(pilot, lambda: False, timeout=0.2)
+
+
+class Slow(Screen):
+    """On top at once, but its text is there only once `go` is set."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.go = asyncio.Event()
+
+    async def _compose(self) -> None:
+        await self.go.wait()
+        await super()._compose()
+
+    def compose(self):
+        yield Static(id="text")
+
+    def on_mount(self) -> None:
+        self.query_one("#text", Static).update("ready")
+
+
+async def test_wait_for_doesnt_look_into_a_screen_still_being_built():
+    app = App()
+    async with app.run_test() as pilot:
+        screen = Slow()
+        app.push_screen(screen)
+        assert app.screen is screen
+        assert not screen.query("#text")
+        # not a timer of the app's: the app is waiting for the screen
+        asyncio.get_running_loop().call_later(0.1, screen.go.set)
+        await wait_for(pilot, lambda: str(app.screen.query_one("#text").render()) == "ready")

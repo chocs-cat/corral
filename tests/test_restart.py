@@ -180,7 +180,7 @@ def held(monkeypatch):
 
     def up(*args, **kw):
         began.set()
-        gate.wait(20)
+        gate.wait(60)
         return real(*args, **kw)
 
     monkeypatch.setattr(ops, "up", up)
@@ -253,7 +253,7 @@ async def test_it_waits_for_a_call_whose_worker_is_gone(make_app, uv, machine):
     async with app.run_test(size=(160, 60)) as pilot:
         await upgrades(pilot, app)
         try:
-            app.threads.submit(gate.wait, 20)
+            app.threads.submit(gate.wait, 60)
             await confirm(pilot, app)
             await wait_for(pilot, lambda: waits_for(app, "started before"))
             assert machine.runs == []
