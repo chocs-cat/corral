@@ -883,8 +883,7 @@ def _plugin_look(ctx: Ctx) -> bool:
     if not offered:
         return False
     names = " and ".join(d.title for d in offered)
-    print(PLUGIN_QUESTION.format(names=names, version=__version__), end="", file=say, flush=True)
-    answer = sys.stdin.readline().strip().lower()
+    answer = _answer_unprompted(PLUGIN_QUESTION.format(names=names, version=__version__))
     if answer in ("y", "yes"):
         for d, r in zip(offered, plugin.install_offered(offered), strict=True):
             title = d.title
@@ -969,10 +968,7 @@ def _herdr_ask(ctx: Ctx, path: Path, update: bool, say: Callable[[object], None]
         lines = [HERDR_UPDATE if update else HERDR_OFFER, "", *shown, ""]
         print("\n".join(lines), file=sys.stderr)
         question = "Update it?" if update else "Connect it?"
-        print(
-            f"{question} [y]es, [n]ot now, [d]on't ask again: ", end="", file=sys.stderr, flush=True
-        )
-        answer = sys.stdin.readline().strip().lower()
+        answer = _answer_unprompted(f"{question} [y]es, [n]ot now, [d]on't ask again: ")
         return answer in ("y", "yes")
 
     try:

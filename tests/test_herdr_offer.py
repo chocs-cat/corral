@@ -174,6 +174,16 @@ def test_yes_connects_and_says_where_the_backup_is(term, conf, herdr, settings):
     assert term(answer="y\n")[1] == 0
 
 
+@pytest.mark.parametrize(("early", "late", "connected"), [("y", "", False), ("n", "y", True)])
+def test_only_an_answer_typed_after_the_question_counts(
+    run, typing, settings, conf, herdr, early, late, connected
+):
+    typing(early, "Connect it?", late)
+    assert run("config", "path", "--config", str(settings)) == 0
+    assert bool(herdr.linked) is connected
+    assert (conf.read_bytes() != MINE) is connected
+
+
 def test_not_now_asks_again_at_the_next_look(term):
     assert term(answer="n\n")[1] == 1
     assert term(answer="n\n")[1] == 0
@@ -273,6 +283,13 @@ def test_an_upgrade_refreshes_the_plugin_and_asks_about_the_layout(term, upgrade
     code, asked, said = term(answer="y\n")
     assert (code, asked, "updated its" in said) == (0, 1, False)
     assert layout_states(conf) == ["current"] * 3
+
+
+def test_a_yes_typed_before_the_update_question_doesnt_count(run, typing, settings, upgraded, conf):
+    before = conf.read_bytes()
+    typing("y", "Update it?", "")
+    assert run("config", "path", "--config", str(settings)) == 0
+    assert conf.read_bytes() == before
 
 
 def test_an_older_layout_placed_by_hand_is_named(term, upgraded, conf, monkeypatch):
