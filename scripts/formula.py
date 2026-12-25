@@ -12,9 +12,11 @@ dependency at the version `uv.lock` pins, so Homebrew installs what CI tested.
 `--root` is a checkout of the release's tag (default: the checkout this script
 is in): the lock comes from there, and the script refuses when its
 `pyproject.toml` has another version. The template is this script's own, so a
-fix to it applies when an older version's formula is redone. Each pin's sdist URL
-and hash come from PyPI. A dependency whose markers hold on neither macOS nor
-Linux is left out. Unlike `brew update-python-resources`, this doesn't skip
+fix to it applies when an older version's formula is redone. Each pin's URL and
+hash come from PyPI: its pure-Python wheel, the file CI installed, so Homebrew
+doesn't build it and its build tools from source, or its sdist when it has no
+such wheel. A dependency whose markers hold on neither macOS nor Linux is left
+out. Unlike `brew update-python-resources`, this doesn't skip
 uploads under a day old, so it works right after a release. The release
 workflow runs it after publishing; `--wait` retries while PyPI doesn't have the
 version yet.
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -41,6 +44,9 @@ PACKAGE = "corral-herdr"
 PYTHON = "3.14"  # Homebrew's newest; the formula depends on python@PYTHON
 PYPI = "https://pypi.org/pypi"
 ROOT = Path(__file__).resolve().parent.parent
+# The wheels Homebrew installs as they are: its Virtualenv#pip_install has this
+# test, and builds anything else as a source tree.
+PURE_WHEEL = re.compile(r"[.-]py3[^-]*-none-any\.whl$")
 
 TEMPLATE = """\
 class CorralHerdr < Formula
@@ -93,13 +99,13 @@ RESOURCE = """
 
 
 @dataclass(frozen=True)
-class Sdist:
+class Download:
     name: str
     url: str
     sha256: str
 
 
-def render(package: Sdist, resources: list[Sdist], python: str = PYTHON) -> str:
+def render(package: Download, resources: list[Download], python: str = PYTHON) -> str:
     """The formula's text; resources in the alphabetical order brew audit wants."""
     blocks = "".join(
         RESOURCE.format(name=r.name, url=r.url, sha256=r.sha256)
@@ -108,22 +114,27 @@ def render(package: Sdist, resources: list[Sdist], python: str = PYTHON) -> str:
     return TEMPLATE.format(url=package.url, sha256=package.sha256, python=python, resources=blocks)
 
 
-def sdist(name: str, version: str, *, wait: float = 0) -> Sdist:
-    """A release's sdist on PyPI, retrying for up to `wait` seconds."""
+def release_files(name: str, version: str, *, wait: float = 0) -> list[dict]:
+    """A release's files on PyPI, retrying for up to `wait` seconds."""
     deadline = time.monotonic() + wait
     while True:
         try:
             with urllib.request.urlopen(f"{PYPI}/{name}/{version}/json", timeout=30) as r:
-                release = json.load(r)
-            break
+                return json.load(r)["urls"]
         except urllib.error.HTTPError as e:
             if e.code != 404 or time.monotonic() >= deadline:
                 raise SystemExit(f"formula.py: {name} {version} isn't on PyPI ({e.code})") from e
             time.sleep(10)
-    for f in release["urls"]:
-        if f["packagetype"] == "sdist":
-            return Sdist(canonicalize_name(name), f["url"], f["digests"]["sha256"])
-    raise SystemExit(f"formula.py: {name} {version} has no sdist on PyPI")
+
+
+def pick(name: str, version: str, files: list[dict], *, wheel: bool) -> Download:
+    """The file to install: the sdist, or with `wheel` a pure-Python wheel if there is one."""
+    wheels = [f for f in files if wheel and PURE_WHEEL.search(f["filename"])]
+    sdists = [f for f in files if f["packagetype"] == "sdist"]
+    for f in wheels + sdists:
+        return Download(canonicalize_name(name), f["url"], f["digests"]["sha256"])
+    kind = "pure-Python wheel or sdist" if wheel else "sdist"
+    raise SystemExit(f"formula.py: {name} {version} has no {kind} on PyPI")
 
 
 def checkout_version(root: Path = ROOT) -> str:
@@ -173,13 +184,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if (here := checkout_version(args.root)) != args.version:
         raise SystemExit(f"formula.py: {args.root} is {here}, not {args.version}")
-    package = sdist(PACKAGE, args.version, wait=args.wait)
+    # corral itself stays an sdist: `corral upgrade` reads the version from its name.
+    files = release_files(PACKAGE, args.version, wait=args.wait)
+    package = pick(PACKAGE, args.version, files, wheel=False)
     resources = []
     for req in pins(args.root):
         if not needed(req, args.python):
             continue
         (spec,) = req.specifier
-        resources.append(sdist(req.name, spec.version))
+        files = release_files(req.name, spec.version)
+        resources.append(pick(req.name, spec.version, files, wheel=True))
     sys.stdout.write(render(package, resources, args.python))
     return 0
 

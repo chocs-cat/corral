@@ -28,12 +28,14 @@ formula = _load()
 
 
 def test_render():
-    corral = formula.Sdist("corral-herdr", "https://files/corral_herdr-0.5.1.tar.gz", "a" * 64)
+    corral = formula.Download("corral-herdr", "https://files/corral_herdr-0.5.1.tar.gz", "a" * 64)
     text = formula.render(
         corral,
         [
-            formula.Sdist("textual", "https://files/textual-8.2.8.tar.gz", "c" * 64),
-            formula.Sdist("markdown-it-py", "https://files/markdown_it_py-4.2.0.tar.gz", "b" * 64),
+            formula.Download("textual", "https://files/textual-8.2.8.tar.gz", "c" * 64),
+            formula.Download(
+                "markdown-it-py", "https://files/markdown_it_py-4.2.0.tar.gz", "b" * 64
+            ),
         ],
     )
     assert text.startswith("class CorralHerdr < Formula\n  include Language::Python::Virtualenv\n")
@@ -45,6 +47,37 @@ def test_render():
     assert 'shell_output("#{bin}/corral --version")' in text
     assert 'assert_match "\\"project\\": \\"demo\\"", projects' in text
     assert text.endswith("  end\nend\n")
+
+
+def _file(filename: str) -> dict:
+    kind = "bdist_wheel" if filename.endswith(".whl") else "sdist"
+    return {
+        "filename": filename,
+        "packagetype": kind,
+        "url": f"https://files/{filename}",
+        "digests": {"sha256": "a" * 64},
+    }
+
+
+@pytest.mark.parametrize(
+    ("filenames", "wheel", "picked"),
+    [
+        (["x-1.tar.gz", "x-1-py3-none-any.whl"], True, "x-1-py3-none-any.whl"),
+        (["x-1-py2.py3-none-any.whl", "x-1.tar.gz"], True, "x-1-py2.py3-none-any.whl"),
+        # A wheel for one platform or one Python can't go in the formula.
+        (["x-1-cp314-cp314-macosx_11_0_arm64.whl", "x-1.tar.gz"], True, "x-1.tar.gz"),
+        # corral itself: `corral upgrade` reads the version from the sdist's name.
+        (["x-1-py3-none-any.whl", "x-1.tar.gz"], False, "x-1.tar.gz"),
+    ],
+)
+def test_pick(filenames, wheel, picked):
+    got = formula.pick("x", "1", [_file(f) for f in filenames], wheel=wheel)
+    assert got.url == f"https://files/{picked}"
+
+
+def test_pick_with_nothing_to_install():
+    with pytest.raises(SystemExit, match="x 1 has no pure-Python wheel or sdist"):
+        formula.pick("x", "1", [_file("x-1-cp314-cp314-win_amd64.whl")], wheel=True)
 
 
 def test_platform_markers():

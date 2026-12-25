@@ -75,8 +75,8 @@ jobs:
     # Linux, never GitHub's macOS runners (DEC-38). The formula is the same on
     # both, but a failure only macOS would have isn't seen here.
     runs-on: ubuntu-latest
-    # Takes 3 to 4, most of it pip building each resource, and the build
-    # tools it needs, from source, as Homebrew has it do.
+    # Took 3 to 4 when pip built every resource from source; their wheels save
+    # most of that. A resource without a pure-Python wheel is still built.
     timeout-minutes: 10
     steps:
       - name: Install from the tap and test it
