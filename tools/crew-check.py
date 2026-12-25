@@ -391,7 +391,13 @@ def crew(tmux: str) -> None:
             until("the toast", lambda: s.has(toast))
             until("the count", lambda: s.spaces()[0][2:4], ["2 blocked", "1 working"])
             same(s.style("NEEDS YOU"), {"red", "bold"}, "how the question is drawn")
+            made = herdr("workspace", "create", "--label", "Control Center", "--no-focus")
+            center = ["Control Center", "master", "2 blocked", "1 question for you", "1 working"]
+            until("Control Center's counts", lambda: center in s.spaces())
+            same(s.style("1 question for you"), {"red", "bold"}, "how the count is drawn")
             show(s)
+            with becomes("Control Center goes", lambda: s.has("Control Center"), False):
+                run("herdr", "workspace", "close", made["workspace"]["workspace_id"])
             with becomes("the question goes", lambda: s.has(line), False):
                 agent_is(docs, "working", "Write the docs")
             until("the count", lambda: s.spaces()[0][2:4], ["1 blocked", "2 working"])

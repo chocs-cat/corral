@@ -1,6 +1,6 @@
 """What herdr's spaces list shows of the crews (DEC-41): each orchestrator's
 space with its goal and how its workers are doing, and whose a space is; and
-the tab bar's total over all of them."""
+the total over all of them, on Control Center and in the tab bar."""
 
 import json
 import os
@@ -270,6 +270,67 @@ def test_a_space_outside_crews_shows_nothing(herdr, root, sync):
     herdr.calls.clear()
     assert sync() == 0
     assert not [c for c in herdr.calls if c[0] == "report_workspace"]
+
+
+# --- Control Center ----------------------------------------------------------------
+
+
+def test_control_center_counts_every_crew_and_the_questions(
+    herdr, cfg, root, boss, home_ws, head, run, sync
+):
+    center = herdr.create_workspace(str(root), "Control Center")[0]
+    sync()
+    assert shown(herdr, center) == {}  # a crew, but no workers yet
+    first, second = hire(herdr, cfg, root), hire(herdr, cfg, root)
+    lone = head(session(herdr, root))
+    herdr.turn(hire(herdr, cfg, root, "shop/api"), "working")
+    run("crew", "finish", hire(herdr, cfg, root))
+    counts = {"busy": "1 working · 2 idle", "done": "1 finished"}
+    assert shown(herdr, center) == counts
+
+    head(boss)
+    run("crew", "report", first, "--needs-you", "Shall I push?")
+    asked = {"blocked": "1 blocked", "busy": "1 working · 1 idle", "done": "1 finished"}
+    assert shown(herdr, center) == {**asked, "questions": "1 question for you"}
+    herdr.turn(second, "working", "blocked")  # at a dialog, which is no question
+    sync()
+    asked = {"blocked": "2 blocked", "busy": "1 working", "done": "1 finished"}
+    assert shown(herdr, center) == {**asked, "questions": "1 question for you"}
+    run("crew", "report", second, "--needs-you", "Which one?")
+    assert shown(herdr, center) == {**asked, "questions": "2 questions for you"}
+    others = [shown(herdr, ws) for ws in herdr.ws if ws != center]
+    assert not any("questions" in values for values in others)
+
+    del herdr.agents[lone]  # a crew without an orchestrator counts too
+    sync()
+    assert shown(herdr, center)["busy"] == "1 working"
+    herdr.ws[center]["label"] = "Something else"
+    sync()
+    assert shown(herdr, center) == {}
+
+
+def test_an_orchestrator_in_control_center_keeps_its_mark_and_goal(
+    herdr, cfg, root, boss, home_ws, head, run
+):
+    hire(herdr, cfg, root)
+    center, _, pane = herdr.create_workspace(str(root), "Control Center")
+    herdr.agent_start("center", "claude", pane, 0, [])
+    head(pane)
+    run("crew", "goal", "Release")
+    hire(herdr, cfg, root)
+    assert shown(herdr, center) == {"lead": "💎", "busy": "2 idle", "goal": "Release"}
+    assert shown(herdr, home_ws) == {"lead": "💎", "busy": "1 idle"}
+
+
+def test_control_center_shows_nothing_once_the_crews_are_gone(herdr, cfg, root, boss, run, sync):
+    center = herdr.create_workspace(str(root), "Control Center")[0]
+    pane = hire(herdr, cfg, root)
+    run("crew", "report", pane, "--needs-you", "?")
+    assert shown(herdr, center)
+    herdr.close_pane(pane)
+    herdr.close_pane(boss)
+    sync()
+    assert shown(herdr, center) == {}
 
 
 # --- the tab bar -----------------------------------------------------------------

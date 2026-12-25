@@ -349,6 +349,23 @@ for 💎 chocs-cat/corral
   the goal set last shows; `✓` appears only once all of them are over.
 - An orchestrator whose tab closed, or that exited, marks no space.
 
+Control Center's space, and no other, sums up all crews:
+
+```
+● Control Center
+2 blocked
+1 question for you
+3 working · 1 idle
+4 finished
+```
+
+- The counts are those of an orchestrator's space, over every crew, including
+  agents whose orchestrator is gone. With an orchestrator in Control Center they
+  still cover every crew, beside its goal.
+- `1 question for you` is how many agents have a question left for you. Those
+  count as `blocked` too, as does an agent at a dialog, which isn't a question.
+- With no crew it shows nothing.
+
 The right end of the tab bar has one total over all crews, such as `💎 1 blocked
 · 2 working · 1 idle · 3 finished`, up to 5 seconds late. It also counts agents
 whose orchestrator is gone. With no crew it is empty.
