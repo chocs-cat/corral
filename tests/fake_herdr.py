@@ -433,8 +433,6 @@ class FakeHerdr:
     def agent_prompt(self, target: str, text: str) -> None:
         self.calls.append(("agent_prompt", target, text))
         a = self._agent(target)
-        if text.startswith("/"):
-            raise fail("invalid_request", "prompt text must not start with '/'")
         if a.status == "blocked":
             raise fail("agent_blocked", f"agent {target} is blocked")
         self.prompts.append((target, text))

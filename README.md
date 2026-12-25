@@ -195,7 +195,7 @@ waiting for the agent's answer. A tab only focused gets nothing. An agent
 waiting at the folder-trust prompt, or not ready in time, isn't prompted, and
 the command exits `1`. `--timeout MS` sets how long an agent gets to start, and
 then to be ready for the prompt (default: `agent_timeout_ms`, 60 seconds). A
-prompt starting with `/` is refused, as herdr refuses it: send a slash command
+prompt starting with `/` is refused: send a slash command
 with a leading space (`" /compact"`).
 Text starting with `-` goes as `--prompt=TEXT` (`--prompt="-v is verbose"`),
 or it's read as an option.
