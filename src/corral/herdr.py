@@ -103,7 +103,7 @@ class Integration:
     path: str = ""  # the hook's file, there or not
 
 
-@dataclass
+@dataclass(frozen=True)
 class Snapshot:
     workspaces: list[Workspace]
     tabs: list[Tab]
