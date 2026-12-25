@@ -22,7 +22,7 @@ from corral.tui.mouse import Footer, FooterKey
 
 # Always in the bar, at its left and right ends.
 LEFT = ("open", "add_agent")
-RIGHT = ("keys", "settings", "quit")
+RIGHT = ("keys", "settings", "quit_here")
 
 MOVE_UP, MOVE_DOWN = "move_favorite(-1)", "move_favorite(1)"
 
@@ -41,7 +41,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "clear_filter",
         "rescan",
     ),
-    "App": ("keys", "settings", "upgrades", "command_palette", "quit"),
+    "App": ("keys", "settings", "upgrades", "command_palette", "quit_here"),
 }
 
 

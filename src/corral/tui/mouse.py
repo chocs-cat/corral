@@ -6,8 +6,9 @@ from __future__ import annotations
 
 from textual import widgets
 from textual.app import ComposeResult
-from textual.events import MouseEvent
+from textual.events import Click, MouseEvent
 from textual.widgets import _footer
+from textual.widgets.selection_list import SelectionType
 
 LEFT_BUTTON = 1
 
@@ -23,6 +24,21 @@ def left_only(event: MouseEvent) -> bool:
 
 
 class Button(widgets.Button):
+    def on_click(self, event: MouseEvent) -> None:
+        left_only(event)
+
+
+class OptionList(widgets.OptionList):
+    def on_click(self, event: Click) -> None:
+        left_only(event)
+
+
+class SelectionList(widgets.SelectionList[SelectionType]):
+    def on_click(self, event: MouseEvent) -> None:
+        left_only(event)
+
+
+class Switch(widgets.Switch):
     def on_click(self, event: MouseEvent) -> None:
         left_only(event)
 

@@ -27,10 +27,8 @@ from textual.widgets import (
     DirectoryTree,
     Input,
     Label,
-    OptionList,
     Select,
     Static,
-    Switch,
     TabbedContent,
     TabPane,
 )
@@ -57,7 +55,7 @@ from corral.config import (
 from corral.herdr import AGENT_KINDS, Herdr
 from corral.tui.connect import Change, change_herdr
 from corral.tui.dialogs import AgentPicker, Confirm, DialogBody, EditorFoot, KeyHints
-from corral.tui.mouse import Button, Footer
+from corral.tui.mouse import Button, Footer, OptionList, Switch, left_only
 from corral.tui.upgrades import harness_status
 
 if TYPE_CHECKING:
@@ -249,6 +247,8 @@ class SwitchLabel(Label):
     """The label of the switch in its row: a click flips the switch."""
 
     def on_click(self, event: Click) -> None:
+        if not left_only(event):
+            return
         event.stop()
         switch = self.parent.query_one(Switch) if self.parent else None
         if switch and not switch.disabled:
@@ -261,6 +261,8 @@ class CommandList(OptionList):
     selects."""
 
     def on_click(self, event: Click) -> None:
+        if not left_only(event):
+            return
         event.prevent_default()  # OptionList's own handler, which selects
         i = event.style.meta.get("option")
         if i is None or self.options[i].disabled:
@@ -297,6 +299,9 @@ class FolderTree(DirectoryTree):
             node.collapse()
         elif node.parent is not None:
             self.move_cursor(node.parent)
+
+    def on_click(self, event: Click) -> None:
+        left_only(event)
 
     def process_label(self, label: TextType) -> Text:
         """Folder names as they are: a Tree parses a str as markup."""
@@ -764,6 +769,15 @@ class DiscardQuestion(Confirm):
     def action_escape(self) -> None:
         if self.shown:
             self.action_answer(False)
+
+
+class QuitQuestion(Confirm):
+    """Whether to quit corral without saving the settings (DEC-46)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Quit corral without saving your changes?", "The settings file is left as it was."
+        )
 
 
 class SettingsScreen(Screen[Config | None]):
@@ -1500,12 +1514,10 @@ class SettingsScreen(Screen[Config | None]):
     @on(Button.Pressed, ".tool-install")
     @work(exclusive=True, group="settings-install")
     async def install_tool(self, event: Button.Pressed) -> None:
-        # Where the app can't suspend, the install runs in the background and
-        # the screen can close meanwhile; then there is nothing to update.
-        with contextlib.suppress(NoMatches):
-            await self._install_tool(event.button.name or "")
-
-    async def _install_tool(self, name: str) -> None:
+        name = event.button.name or ""
+        app = cast("CorralApp", self.app)
+        if app.still_installing():
+            return
         tool, st = tools.known(name), tools.status_of(name)
         if not tool or st.installed or not st.install:
             self.update_tools()
@@ -1520,11 +1532,13 @@ class SettingsScreen(Screen[Config | None]):
             )
         ):
             return
+        if app.still_installing():  # it began while this was asked
+            return
+        # The app's, as the outcome has to be said even if the screen closes.
+        app.run_worker(self.carry_out_install(name), group="settings-install")
+
+    async def carry_out_install(self, name: str) -> None:
         res = await self.run_install(name)
-        self.update_tools()
-        for i in range(len(self.util_layout)):
-            self.update_util_status(i)
-        self.render_control()
         if res.action == "installed":
             self.notify(f"{name} installed: {config.tilde(Path(res.path or ''))}", markup=False)
         elif res.action != "have":
@@ -1535,6 +1549,13 @@ class SettingsScreen(Screen[Config | None]):
                 timeout=10,
                 markup=False,
             )
+        # Where the app can't suspend, the install ran in the background and
+        # the screen may have closed meanwhile; then there is nothing to update.
+        with contextlib.suppress(NoMatches):
+            self.update_tools()
+            for i in range(len(self.util_layout)):
+                self.update_util_status(i)
+            self.render_control()
 
     async def run_install(self, name: str) -> tools.InstallResult:
         """Hand the terminal to the installer (it may ask for a password or
@@ -1547,7 +1568,8 @@ class SettingsScreen(Screen[Config | None]):
                     input(f"\n{res.error}\nPress Enter to go back to corral. ")
                 return res
         except SuspendNotSupported:
-            return await asyncio.to_thread(tools.install, name, capture=True)
+            app = cast("CorralApp", self.app)
+            return await app.run_installer(lambda: tools.install(name, capture=True))
 
     # the connection to herdr (DEC-42)
 
@@ -2007,6 +2029,14 @@ class SettingsScreen(Screen[Config | None]):
             return config.to_data(now) != config.to_data(self.baseline)
         except (ConfigError, OverflowError):  # OverflowError: a timeout like 1e999
             return True
+
+    def unsaved(self) -> bool:
+        """Whether quitting corral now could lose an edit: one made here, or in
+        an editor open over this screen."""
+        editors = (ModelEditor, CommandEditor, ControlTabEditor)
+        return self.is_mounted and (
+            any(isinstance(s, editors) for s in self.app.screen_stack) or self.dirty()
+        )
 
     # A key pressed just before a question opens or the screen closes can arrive
     # after it, and dismiss() closes whichever screen is on top: hence is_active.

@@ -37,6 +37,8 @@ if TYPE_CHECKING:
     from corral.tui.app import CorralApp
 
 WAIT_POLL_S = 0.05
+STILL_UPGRADING = "corral is still installing or upgrading something -- quit when it is done"
+ONE_AT_A_TIME = "corral is still installing or upgrading something -- try again when it is done"
 
 
 def harness_status(st: harnesses.HarnessStatus, checking: bool = False) -> Text:
@@ -109,6 +111,14 @@ class Standstill(ModalScreen[None]):
 
     def say(self, text: str) -> None:
         self.query_one("#standstill-text", Static).update(text)
+
+    def cant_quit(self) -> str:
+        """Why corral can't quit now, and what to do instead (DEC-46)."""
+        if self.waiting:
+            return "corral is about to upgrade itself -- press esc to cancel that first"
+        if self.query_one(".restart").display:
+            return "corral was upgraded -- press enter to restart it"
+        return STILL_UPGRADING
 
     def wait_for(self, doing: list[str]) -> None:
         self.say(
@@ -333,6 +343,8 @@ class UpgradeScreen(Screen[None]):
     async def upgrade(self, names: list[str], corral: bool = False) -> None:
         """Upgrade the named harnesses, then corral if asked; what is already on
         the latest version is left alone."""
+        if self.corral.still_installing():
+            return
         plans = [
             await asyncio.to_thread(harnesses.upgrade, n, self.cfg.harnesses.get(n), dry_run=True)
             for n in names
@@ -362,7 +374,13 @@ class UpgradeScreen(Screen[None]):
             )
         ):
             return
-        to_run = [p.name for p in planned]
+        if self.corral.still_installing():  # it began while this was asked
+            return
+        # The app's, as the outcome has to be said even if the screen closes.
+        self.app.run_worker(self.carry_out([p.name for p in planned], mine), group="upgrades-run")
+
+    async def carry_out(self, to_run: list[str], mine: selfupgrade.UpgradeResult | None) -> None:
+        """Run the confirmed upgrades and say what came of them."""
         if mine:
             results = await self.upgrade_and_restart(to_run, mine)
         else:
@@ -372,8 +390,11 @@ class UpgradeScreen(Screen[None]):
         self.report(results)
         if any(r.action == "upgraded" for r in results):
             # A new version may offer other models.
-            self.cfg.builtin_models = await asyncio.to_thread(config.builtin_models)
-        self.action_check()
+            # The app's settings may have been saved, so replaced, meanwhile.
+            models = await asyncio.to_thread(config.builtin_models)
+            self.cfg.builtin_models = self.corral.cfg.builtin_models = models
+        if self in self.app.screen_stack:
+            self.action_check()
 
     async def upgrade_and_restart(
         self, names: list[str], mine: selfupgrade.UpgradeResult
@@ -433,14 +454,14 @@ class UpgradeScreen(Screen[None]):
                         input(f"\n{errors}\nPress Enter to {what}. ")
                 return results, done
         except SuspendNotSupported:
-            results = [
-                await asyncio.to_thread(
-                    harnesses.upgrade, name, self.cfg.harnesses.get(name), capture=True
-                )
-                for name in names
-            ]
-            if mine:
-                done = await asyncio.to_thread(selfupgrade.run, self.install, mine, capture=True)
+
+            def run() -> tuple[list[harnesses.UpgradeResult], selfupgrade.UpgradeResult | None]:
+                settings = self.cfg.harnesses
+                results = [harnesses.upgrade(n, settings.get(n), capture=True) for n in names]
+                return results, selfupgrade.run(self.install, mine, capture=True) if mine else None
+
+            # One call for them all, so that corral can't quit between two.
+            results, done = await self.corral.run_installer(run)
             if still and done and done.ok and (errors := failures(results, done)):
                 await still.show_first(errors)
             return results, done

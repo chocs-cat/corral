@@ -16,6 +16,7 @@ from corral import config, herdr_config, ops, plugin, sidebar
 from corral.herdr import HerdrError
 from corral.tui import dialogs
 from corral.tui.app import Confirm, CorralApp, HerdrOffer, PluginOffer
+from corral.tui.keys import KeysPanel
 from corral.tui.settings import SettingsScreen
 from tests.harness_stub import make
 from tests.herdr_stub import newer, tree
@@ -313,6 +314,28 @@ async def done(pilot, app) -> None:
 @pytest.fixture
 def tui(herdr, settings, conf):
     return CorralApp(config.load(settings), herdr, config_path=settings)
+
+
+async def test_a_dialog_opened_as_the_offer_is_goes_on_top(tui, changed):
+    before = changed()
+    may_ask = tui.may_ask
+
+    async def then_a_key(wanted):
+        ok = await may_ask(wanted)
+        if tui.herdr_look_state == "waiting" and next(checks):
+            tui.call_next(tui.action_keys)  # as if pressed right after the check
+        return ok
+
+    checks = iter([False, True])  # it checks before preparing the change, then to ask
+    tui.may_ask = then_a_key
+    async with tui.run_test(size=(160, 50)) as pilot:
+        await wait_for(pilot, lambda: len(tui.screen_stack) == 3)
+        assert [type(s) for s in tui.screen_stack[1:]] == [HerdrOffer, KeysPanel]
+        tui.screen.dismiss(None)
+        await asking(pilot, tui)
+        await pilot.press("n")
+        await done(pilot, tui)
+    assert changed() == before
 
 
 @pytest.mark.parametrize("key", ["i", "y"])
