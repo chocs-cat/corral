@@ -355,8 +355,13 @@ waiting for the agent to finish.
 Write the task in single quotes, without apostrophes, so that the shell runs
 nothing in it. Text that starts with `-` must be passed as `--prompt=TEXT`
 (`--prompt='-v is the verbose flag; document it'`), or the CLI reads it as an
-option. Text starting with `/` is refused; send a slash command with a
-leading space (`" /compact"`).
+option. The text is sent exactly as written: a slash command goes with no space
+before it (`'/review'`), because Codex takes one after a space for plain text,
+and text starting with `!` runs as a shell command.
+
+`prompted: true` means delivered, not started. A mistyped command starts
+nothing, and one in a long or multi-line prompt may arrive as plain text. After
+sending a command, read the pane to see that it ran.
 
 A different task per agent means one `corral tab` command per agent.
 

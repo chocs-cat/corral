@@ -129,28 +129,40 @@ doesn't wait for the agent to finish. Check progress with `corral ls --json`
 workspace that exists) gets nothing, so pass `--new` to `tab` when the
 prompt must reach a fresh agent.
 
-In the result, `prompted` is `true` for each tab that got the prompt. An
+In the result, `prompted` is `true` for each tab that got the prompt:
+delivered, not started. An
 added agent tab that didn't has `prompted: false` and the reason in
 `prompt_error`: its agent is `blocked` (almost always the workspace-trust
 prompt, below; nothing is typed into it), it exited, or it wasn't ready
 in time (`--timeout MS`, which also covers the agent's start; default
 `agent_timeout_ms`, 60 seconds). Then the command exits `1`; the tab and its
 agent stay open, and you can prompt the agent later yourself with `herdr agent
-prompt <pane> "…"`. A prompt starting with `/` is refused before anything starts
-(exit `2`): send a slash command with a leading
-space, `" /compact"`. Text starting with `-` must be written
+prompt <pane> "…"`. Text starting with `-` must be written
 `--prompt=TEXT` (`--prompt="-v is the verbose flag"`); with a space the CLI
 reads it as an option and exits `2`.
 
+The text is sent exactly as written; only an empty one is refused (exit `2`).
+`herdr agent prompt` sends it the same way. So:
+
+- Write a slash command as it is, `"/compact"`, with no space before it: Codex
+  takes a command after a space for plain text.
+- A mistyped command starts nothing, though `prompted` is `true`. Codex leaves
+  it in its input box, and does the same with text that starts with a one-part
+  path (`/tmp is full`): start with another word. Read the pane when it matters
+  that a command ran.
+- A long or multi-line command may arrive as plain text: keep a command and its
+  arguments on one short line.
+- Text starting with `!` runs as a shell command.
+
 When the prompt is the orchestrator command in the agent's own form
-(`" /corral:orchestrator <goal>"` for claude, `'$corral:orchestrator <goal>'`
+(`"/corral:orchestrator <goal>"` for claude, `'$corral:orchestrator <goal>'`
 for codex), the new tab's `label` is `orchestrator_tab` and its agent is named
 like `claude-orch-opus-high`. Start one only when the user asks. The words
 `unattended`, and `keep` or `close` (what happens to its finished agents' tabs),
 go before the goal, and only if the user said them.
 
-The goal can be of any length. An agent runs no command that arrives in a long
-or multi-line text, so when the prompt has a line break or more than 500
+The goal can be of any length. An agent may not run a command that arrives in a
+long or multi-line text, so when the prompt has a line break or more than 500
 characters corral writes the goal to a file in
 `${XDG_STATE_HOME:-$HOME/.local/state}/corral/goals/`, readable only by the
 user, and sends the command on one line that points to it, those words
@@ -640,8 +652,8 @@ at 9:30am -f /tmp/at-job-$$.sh && rm /tmp/at-job-$$.sh
 ```
 
 The `at` job captures `PATH` from the shell that queued it. `atq` lists
-queued jobs and `atrm <n>` cancels one. Send slash commands with a leading
-space, as with `--prompt`: `' /compact'`.
+queued jobs and `atrm <n>` cancels one. The text goes as written, as
+with `--prompt`: a slash command needs no space before it (`"/compact"`).
 
 To give an agent its first task right as you open its tab, use `--prompt`
 on `corral tab` or `corral up` instead (*Giving a new agent its first

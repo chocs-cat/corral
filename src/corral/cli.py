@@ -1222,7 +1222,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="give each agent tab this command opens TEXT as its first prompt, once the "
         "agent is ready; a tab only focused gets nothing (an agent blocked at the "
         "trust prompt or not ready in time is not prompted, exit 1); text starting "
-        "with '-' goes as --prompt=TEXT",
+        "with '-' goes as --prompt=TEXT. The text is sent as written, a /command "
+        "too, and one starting with '!' runs as a shell command; prompted means "
+        "delivered, not started",
     )
     _number_options(up, "each agent opened works on, for this orchestrator's crew (corral crew)")
     up.set_defaults(func=cmd_up)
@@ -1254,7 +1256,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="give each agent tab this command opens TEXT as its first prompt, once the "
         "agent is ready; a tab only focused gets nothing (an agent blocked at the "
         "trust prompt or not ready in time is not prompted, exit 1); text starting "
-        "with '-' goes as --prompt=TEXT",
+        "with '-' goes as --prompt=TEXT. The text is sent as written, a /command "
+        "too, and one starting with '!' runs as a shell command; prompted means "
+        "delivered, not started",
     )
     _number_options(tab, "each agent opened works on, for this orchestrator's crew (corral crew)")
     tab.set_defaults(func=cmd_tab)

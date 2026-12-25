@@ -194,14 +194,24 @@ the text as its first prompt, once its agent is ready, and returns without
 waiting for the agent's answer. A tab only focused gets nothing. An agent
 waiting at the folder-trust prompt, or not ready in time, isn't prompted, and
 the command exits `1`. `--timeout MS` sets how long an agent gets to start, and
-then to be ready for the prompt (default: `agent_timeout_ms`, 60 seconds). A
-prompt starting with `/` is refused: send a slash command
-with a leading space (`" /compact"`).
+then to be ready for the prompt (default: `agent_timeout_ms`, 60 seconds).
 Text starting with `-` goes as `--prompt=TEXT` (`--prompt="-v is verbose"`),
 or it's read as an option.
 
+The text is sent exactly as you write it, and only an empty one is refused, so
+the agent reads it as if you had pasted it and pressed enter:
+
+- A slash command runs (`--prompt "/compact"`). Don't put a space before it:
+  Codex then takes it for plain text.
+- `prompted` in the result means delivered, not started. A mistyped command
+  starts nothing, and Codex leaves it in its input box. It does the same with
+  text that starts with a one-part path, such as `/tmp is full`.
+- A long or multi-line command may arrive as plain text. corral handles that
+  for the orchestrator's goal only (below).
+- Text starting with `!` runs as a shell command.
+
 A new agent tab whose first prompt is the [orchestrator](#agent-skill)
-command (`" /corral:orchestrator …"` for Claude Code, `'$corral:orchestrator …'`
+command (`"/corral:orchestrator …"` for Claude Code, `'$corral:orchestrator …'`
 for Codex) is named `💎` instead of `Model•effort`, or whatever
 `orchestrator_tab` says. It doesn't count as that model's tab: asking for the
 model opens a new one, and `corral stop --all` leaves the orchestrator
@@ -209,8 +219,8 @@ running and says so. When two agent tabs share a name, `corral stop` refuses
 it; give the pane id.
 
 The orchestrator's goal can be as long as you like
-(`--prompt " /corral:orchestrator unattended $(cat brief.md)"`). An agent
-doesn't run a command that arrives in a long or multi-line text, so if there is
+(`--prompt "/corral:orchestrator unattended $(cat brief.md)"`). An agent may
+not run a command that arrives in a long or multi-line text, so if there is
 a line break or more than 500 characters, corral writes the goal to a file in
 `~/.local/state/corral/goals` (`$XDG_STATE_HOME/corral/goals`) that only you can
 read, and sends one line that points to it. The orchestrator deletes the file

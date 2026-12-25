@@ -798,15 +798,27 @@ favorite commands, and the TUI sends one to an agent it opens:
   that model and effort is already open, and is never sent to an existing
   session. A project without a workspace gets one as Add agent builds it, and
   only the new agent gets the command.
-- **Written naturally.** `/corral:orchestrator` is written as it is typed;
-  corral handles herdr's refusal of a prompt starting with `/`. `--prompt`
-  still refuses one (DEC-34).
+- **Sent as written.** A favorite command and a `--prompt` reach the agent
+  exactly as written, a leading space included; only an empty `--prompt` is
+  refused. The one exception is the orchestrator command (below, and DEC-50).
+  What follows from that is documented, with no detection or warning:
+  `prompted: true` means delivered, not started, so a mistyped command starts
+  nothing; a long or multi-line command may arrive as plain text; a prompt
+  starting with `!` runs as a shell command. Keeping the refusal, refusing only
+  what looks like a mistake, and stripping a leading space were the
+  alternatives.
 - **The orchestrator command works for either harness.** corral sends it in
   the form the chosen agent reads, `/corral:orchestrator` or
   `$corral:orchestrator`, so the default works on a Codex model too, and the
   tab gets the orchestrator's name (DEC-36). Other commands go as written.
 - **An undelivered command is reported** in the TUI (trust prompt, agent not
   ready), and the tab stays open. (#156)
+
+Changed 2026-12: `--prompt` no longer refuses a text starting with `/`, and
+corral no longer adds a space before a favorite command or the orchestrator's
+goal-file line, because herdr has no rule against a leading `/`, and Codex
+sends a command that follows a space to the model as plain text. Claude Code
+runs it with or without the space. (#280)
 
 ## DEC-38: Homebrew checks run on Linux, never on GitHub's macOS runners (2026-12)
 

@@ -1263,7 +1263,7 @@ def test_up_dry_run_prompts_nothing(herdr, cfg, root, clock):
     assert herdr.calls == []
 
 
-@pytest.mark.parametrize("text", ["/compact", "", "   "])
+@pytest.mark.parametrize("text", ["", "   "])
 def test_a_refused_prompt_touches_no_herdr(herdr, cfg, root, text):
     herdr.unavailable = True  # any herdr call would raise HerdrError, not ConfigError
     with pytest.raises(ConfigError):
@@ -1273,10 +1273,11 @@ def test_a_refused_prompt_touches_no_herdr(herdr, cfg, root, text):
     assert herdr.calls == []
 
 
-def test_a_leading_space_slash_command_is_sent_as_is(herdr, cfg, root, clock):
+@pytest.mark.parametrize("text", ["/compact", " /compact", "/tmp is full", "!ls", "/a\nb "])
+def test_a_prompt_is_sent_exactly_as_written(herdr, cfg, root, clock, text):
     ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
-    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt=" /compact")
-    assert herdr.prompts == [(res.pane, " /compact")]
+    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt=text)
+    assert herdr.prompts == [(res.pane, text)]
 
 
 # --- orchestrator tabs (DEC-36) -------------------------------------------------
@@ -1306,7 +1307,7 @@ def test_the_orchestrator_command_in_each_harness(kind, prompt, expected):
 
 def test_a_tab_opened_for_the_orchestrator_gets_its_name(herdr, cfg, root, clock):
     ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
-    go = " /corral:orchestrator unattended ship it"
+    go = "/corral:orchestrator unattended ship it"
     [orch] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt=go)
     assert (orch.label, orch.agent, orch.prompted) == ("💎", "claude-orch-sonnet-medium", True)
     assert herdr.prompts == [(orch.pane, go)]
@@ -1335,21 +1336,22 @@ LONG = "fix the login\n\nThen:\n" + "- look at every issue\n" * 100
 @pytest.mark.parametrize(
     ("spec", "command", "goal", "words"),
     [
-        ("opus/high", " /corral:orchestrator", f"unattended keep {LONG}", "unattended keep "),
+        ("opus/high", "/corral:orchestrator", f"unattended keep {LONG}", "unattended keep "),
         ("sol/high", "$corral:orchestrator", f"close unattended {LONG}", "close unattended "),
-        ("opus/high", " /corral:orchestrator", "two\nlines", ""),
-        ("opus/high", " /corral:orchestrator", "x" * 600, ""),
+        ("opus/high", "/corral:orchestrator", "two\nlines", ""),
+        ("opus/high", "/corral:orchestrator", "x" * 600, ""),
+        ("opus/high", " /corral:orchestrator", "x" * 600, ""),  # a space stays (DEC-37)
         # Only the skill can tell this isn't the word: the file has it all.
-        ("opus/high", " /corral:orchestrator", "close old issues\nand PRs", "close "),
+        ("opus/high", "/corral:orchestrator", "close old issues\nand PRs", "close "),
         (
             "opus/high",
-            " /corral:orchestrator",
+            "/corral:orchestrator",
             "unattended upgrades fail on Debian\nfix them",
             "unattended ",
         ),
         # Only the words the goal starts with are on the line.
-        ("opus/high", " /corral:orchestrator", "keep fix it\nunattended close", "keep "),
-        ("opus/high", " /corral:orchestrator", "fix it\nunattended\nkeep going", ""),
+        ("opus/high", "/corral:orchestrator", "keep fix it\nunattended close", "keep "),
+        ("opus/high", "/corral:orchestrator", "fix it\nunattended\nkeep going", ""),
     ],
 )
 def test_a_long_orchestrator_goal_goes_in_a_file(
@@ -1369,8 +1371,8 @@ def test_a_long_orchestrator_goal_goes_in_a_file(
 @pytest.mark.parametrize(
     ("prompt", "sent"),
     [
-        (" /corral:orchestrator keep fix it", " /corral:orchestrator keep fix it"),
-        ("\n/corral:orchestrator\nfix it\n", " /corral:orchestrator fix it"),
+        ("/corral:orchestrator keep fix it", "/corral:orchestrator keep fix it"),
+        ("\n/corral:orchestrator\nfix it\n", "/corral:orchestrator fix it"),
         (f"Do this: {LONG}", f"Do this: {LONG}"),  # any other prompt goes as written
         (f" /review {LONG}", f" /review {LONG}"),
     ],
@@ -1387,7 +1389,7 @@ def test_a_goal_that_cannot_be_written_is_reported(herdr, cfg, root, clock, tmp_
     (tmp_path / "state").write_text("in the way")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
-    [res] = ops.tab(herdr, cfg, ["opus/high"], ws=ws, prompt=f" /corral:orchestrator {LONG}")
+    [res] = ops.tab(herdr, cfg, ["opus/high"], ws=ws, prompt=f"/corral:orchestrator {LONG}")
     assert (res.action, res.prompted, res.failed) == ("added", False, True)
     assert "can't write the goal" in res.prompt_error
     assert herdr.prompts == []
@@ -1407,16 +1409,16 @@ def test_writing_a_goal_clears_out_old_ones(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("kind", "command", "sent"),
     [
-        ("claude", "/corral:orchestrator", " /corral:orchestrator"),
+        ("claude", "/corral:orchestrator", "/corral:orchestrator"),
         ("codex", "/corral:orchestrator", "$corral:orchestrator"),
         (
             "codex",
             "/corral:orchestrator unattended ship it",
             "$corral:orchestrator unattended ship it",
         ),
-        ("claude", "$corral:orchestrator go", " /corral:orchestrator go"),
-        ("gemini", "/corral:orchestrator", " /corral:orchestrator"),  # reads neither form
-        ("codex", "/review", " /review"),
+        ("claude", "$corral:orchestrator go", "/corral:orchestrator go"),
+        ("gemini", "/corral:orchestrator", "/corral:orchestrator"),  # reads neither form
+        ("codex", "/review", "/review"),
         ("claude", " /review  now", " /review  now"),
         ("codex", "fix the tests in /src", "fix the tests in /src"),
     ],
@@ -1427,7 +1429,7 @@ def test_a_favorite_command_as_each_agent_reads_it(kind, command, sent):
 
 @pytest.mark.parametrize(
     ("spec", "sent"),
-    [("opus/high", " /corral:orchestrator"), ("sol/high", "$corral:orchestrator")],
+    [("opus/high", "/corral:orchestrator"), ("sol/high", "$corral:orchestrator")],
 )
 def test_the_orchestrator_command_works_on_either_harness(herdr, cfg, root, clock, spec, sent):
     *_, res = ops.add_agent(
@@ -1478,7 +1480,7 @@ def test_add_agent_uses_a_workspace_that_appears_while_it_looks(
 def test_an_empty_orchestrator_tab_leaves_names_alone(herdr, cfg, root, clock, monkeypatch):
     cfg.orchestrator_tab = ""
     ws, tab, pane = herdr.create_workspace(str(root / "courses"), "courses")
-    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt=" /corral:orchestrator")
+    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt="/corral:orchestrator")
     assert res.label == f"Sonnet{B}medium"
     monkeypatch.setenv("HERDR_PANE_ID", pane)
     assert ops.name_orchestrator(herdr, cfg).action == "off"
@@ -1487,7 +1489,7 @@ def test_an_empty_orchestrator_tab_leaves_names_alone(herdr, cfg, root, clock, m
 
 def test_stop_refuses_a_label_two_orchestrators_share(herdr, cfg, root, clock):
     ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
-    go = " /corral:orchestrator"
+    go = "/corral:orchestrator"
     a, b = ops.tab(herdr, cfg, ["opus/high", "sonnet"], ws=ws, prompt=go)
     [res] = ops.stop(herdr, cfg, ["💎"], ws=ws)
     assert (res.action, res.error) == ("failed", f"ambiguous: {a.pane}, {b.pane}")
@@ -1500,7 +1502,7 @@ def test_stop_refuses_a_label_two_orchestrators_share(herdr, cfg, root, clock):
 
 def test_stop_all_leaves_an_orchestrator_running(herdr, cfg, root, clock):
     ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
-    [orch] = ops.tab(herdr, cfg, ["opus/high"], ws=ws, prompt=" /corral:orchestrator")
+    [orch] = ops.tab(herdr, cfg, ["opus/high"], ws=ws, prompt="/corral:orchestrator")
     [plain] = ops.tab(herdr, cfg, ["opus/high"], ws=ws)
     assert [r.pane for r in ops.stop(herdr, cfg, [], ws=ws, all_=True)] == [plain.pane]
     assert set(herdr.agents) == {orch.pane}
@@ -1508,7 +1510,7 @@ def test_stop_all_leaves_an_orchestrator_running(herdr, cfg, root, clock):
 
 def test_stop_all_names_the_agents_it_leaves_running(herdr, cfg, root, clock):
     ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
-    [orch] = ops.tab(herdr, cfg, ["opus/high"], ws=ws, prompt=" /corral:orchestrator")
+    [orch] = ops.tab(herdr, cfg, ["opus/high"], ws=ws, prompt="/corral:orchestrator")
     other = ops.up(herdr, cfg, root / "shop", agents=["sonnet"]).tabs[-1]
     lines: list[str] = []
 
