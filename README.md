@@ -102,10 +102,12 @@ open and rename the project's files), and
 [lazygit](https://github.com/jesseduffield/lazygit), a terminal UI for git
 (stage, commit, branch, rebase and push with single keys). A pane whose
 program isn't installed opens a plain shell, and so does lazygit's pane when
-the project isn't in a git repo. A command that herdr fails to launch is a
-failure: `corral up` reports it and exits `1`, and the workspace stays open
-with that pane at a shell. corral can install the two programs for you,
-with Homebrew, pacman, or `go install` for lazygit:
+the project isn't in a git repo. corral looks the program up on `PATH`, then
+asks your shell, so an alias or a function from its startup files works too;
+a shell that takes more than 3 seconds to answer counts as a no. A command
+that herdr fails to launch is a failure: `corral up` reports it and exits `1`,
+and the workspace stays open with that pane at a shell. corral can install the
+two programs for you, with Homebrew, pacman, or `go install` for lazygit:
 
 ```sh
 corral tools            # what each does, and whether it's installed
@@ -668,12 +670,13 @@ The list applies at the next `corral --fresh`; a Control Center that's
 already open doesn't change. When a tab can't be opened (its folder is gone,
 its agent doesn't start), corral says so, opens the rest and finishes
 starting over; it exits with status 1 if it doesn't attach to herdr. A
-command whose program isn't installed opens a plain shell.
+command whose program isn't installed, or that corral can't parse (an unclosed
+quote), opens a plain shell.
 
 The settings screen's Control Center tab edits the list: add, change, remove
 and reorder the tabs after `Corral`, which stays first. It points out a folder
-that doesn't exist or a program that isn't installed (in full under the list,
-for the highlighted tab), and refuses an entry the
+that doesn't exist, a program that isn't installed or a command it can't parse
+(in full under the list, for the highlighted tab), and refuses an entry the
 file couldn't hold. Hiding or deleting a model in the Models tab takes the
 tabs that run it out of the list, as it does the default agent tabs, and
 renaming a model's key updates them; nothing is written until you save.

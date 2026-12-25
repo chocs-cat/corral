@@ -7,10 +7,15 @@ corral.ops, the CLI (`corral tools`) and the TUI's settings screen use this."""
 
 from __future__ import annotations
 
+import contextlib
+import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
+import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
@@ -43,6 +48,38 @@ _SUBSTITUTION = re.compile(r"\$[({]|`")
 # negation, a job or one of zsh's `=name` and `~+` expansions.
 _SYNTAX = re.compile(r"[*?\[{}]")
 _SYNTAX_START = re.compile(r"[#!%=]|~[-+\d]")
+# What matters to finding here-documents: one's start, the end of a line, and
+# what may hold a `<<` that starts none (a quoted string, a comment, a
+# here-string, arithmetic). Anything else is a character of its own.
+_HEREDOC = re.compile(
+    rf"""\\.|'[^']*'|"(?:[^"\\]|\\.)*"|(?<![^\s;&|()])\#[^\n]*|<<<|\(\(.*?\)\)
+    |<<(?P<dash>-?)[ \t]*(?P<end>(?:{_PART.pattern})+)|(?P<line>\n)|.""",
+    re.DOTALL | re.VERBOSE,
+)
+
+
+def _without_heredocs(command: str) -> str:
+    """The command without its here-documents' text, which shlex would read as
+    shell words. One that never ends is left as it is."""
+    out: list[str] = []
+    ends: list[tuple[bool, str]] = []  # of those begun on this line: `<<-`, delimiter
+    pos = 0
+    while m := _HEREDOC.match(command, pos):
+        out.append(m.group())
+        pos = m.end()
+        if m["end"]:
+            ends.append((bool(m["dash"]), shlex.split(m["end"])[0]))
+        elif m["line"]:
+            for dash, end in ends:
+                while True:
+                    if pos >= len(command):
+                        return command
+                    line, _, _ = command[pos:].partition("\n")
+                    pos += len(line) + 1
+                    if (line.lstrip("\t") if dash else line) == end:
+                        break
+            ends = []
+    return "".join(out)
 
 
 def first_program(command: str) -> str:
@@ -50,7 +87,7 @@ def first_program(command: str) -> str:
     (`~` unexpanded), after any `VAR=x`; "" when there is none to look up: an
     empty command, shell syntax, a shell's own word or a variable.
     ValueError when the command can't be parsed."""
-    shlex.split(command)
+    shlex.split(_without_heredocs(command))
     command = command.replace("\\\n", "")  # a continued line
     pos = 0
     while True:
@@ -98,15 +135,75 @@ def find_program(prog: str, folder: Path | None = None) -> str | None:
     return shutil.which(prog)
 
 
-def missing_program(command: str, folder: Path) -> str:
+# How long the user's shell gets to say whether it knows a name (DEC-49), and
+# how long corral then leaves alone a shell that took longer.
+SHELL_ASK_S = 3.0
+SHELL_REST_S = 60.0
+_FOUND = "corral: the shell knows it"
+_answers: dict[tuple[str, str], bool] = {}  # by shell and name
+_slow: dict[str, float] = {}  # shell -> when it last ran out of time
+
+
+def shell_answer(prog: str) -> bool:
+    """Whether the user's shell said, when it was last asked, that it runs
+    `prog` itself; never asks."""
+    return _answers.get((os.environ.get("SHELL", ""), prog), False)
+
+
+def ask_shell(prog: str) -> bool:
+    """Ask the user's shell whether it can run a name that isn't on PATH: an
+    alias or a function of theirs, or a program on a PATH their startup files
+    set (DEC-49). Those files run, as they do in a pane, but with no terminal.
+    False when the shell doesn't say so within SHELL_ASK_S."""
+    shell = os.environ.get("SHELL", "")
+    if "/" in prog or prog.startswith("-") or not shell:
+        return False
+    if time.monotonic() - _slow.get(shell, -SHELL_REST_S) < SHELL_REST_S:
+        return shell_answer(prog)
+    name = shlex.quote(prog)
+    script = f"command -v {name} >/dev/null && echo '{_FOUND}'"
+    if Path(shell).name == "fish":  # its `command -v` leaves functions out
+        script = f"type -q {name}; and echo '{_FOUND}'"
+    # A file, not a pipe: something the startup files leave running would hold
+    # a pipe open. A session of its own: an interactive shell takes over the
+    # terminal it finds, which is corral's.
+    with tempfile.TemporaryFile() as out:
+        try:
+            proc = subprocess.Popen(
+                [shell, "-ic", script],
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.DEVNULL,
+                cwd=Path.home(),
+                start_new_session=True,
+            )
+        except OSError:
+            return False
+        try:
+            proc.wait(SHELL_ASK_S)
+        except subprocess.TimeoutExpired:
+            _slow[shell] = time.monotonic()
+        finally:
+            if proc.poll() is None:
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+        out.seek(0)
+        found = _FOUND.encode() in out.read()
+    _answers[shell, prog] = found
+    return found
+
+
+def missing_program(command: str, folder: Path, *, ask: bool = False) -> str:
     """The program that keeps a command from running in `folder`, or "" when
-    it could run. Only a name or path that plainly isn't there counts (#89);
-    a command that can't be parsed counts whole, as no shell could run it."""
-    try:
-        prog = first_program(command)
-    except ValueError:
-        return command
-    return prog if prog and not find_program(prog, folder) else ""
+    it could run. Only a name or path that plainly isn't there counts (#89),
+    and that the user's shell doesn't know either: with `ask` it is asked,
+    which takes a moment, else what it last said goes. ValueError when the
+    command can't be parsed."""
+    prog = first_program(command)
+    if not prog or find_program(prog, folder):
+        return ""
+    return "" if (ask_shell if ask else shell_answer)(prog) else prog
 
 
 @dataclass(frozen=True)

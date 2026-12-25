@@ -62,7 +62,8 @@ if TYPE_CHECKING:
     from corral.tui.app import CorralApp
 
 PRESET = {p.key: p for p in PRESETS}
-SCAN_DEBOUNCE = 0.3  # seconds of no typing before the root is scanned again
+# Seconds of no typing before the root is scanned again, or the shell asked.
+SCAN_DEBOUNCE = 0.3
 CUSTOM = "custom"  # the #util-shape value for a file layout that is no preset (DEC-28)
 PRESET_NOTE = (
     "The first tab of every workspace. Pick a layout, then give each pane a command, or "
@@ -108,17 +109,40 @@ def _seconds(ms: int) -> str:
     return str(int(s)) if s == int(s) else str(s)
 
 
+CANT_PARSE = "✗ can't parse this command"
+
+
+async def ask_shell(commands: list[tuple[str, Path | None]], asked: set[str]) -> bool:
+    """Once the typing stops, ask the user's shell about the commands' programs
+    that aren't on PATH (DEC-49), in a thread; True when there is an answer to
+    show. `asked` has the names already asked about, and gets the new ones."""
+    names = set()
+    for cmd, folder in commands:
+        with contextlib.suppress(ValueError):
+            prog = tools.first_program(cmd)
+            if prog and "/" not in prog and not tools.find_program(prog, folder):
+                names.add(prog)
+    if not (names := names - asked):
+        return False
+    await asyncio.sleep(SCAN_DEBOUNCE)
+    for name in sorted(names):
+        await asyncio.to_thread(tools.ask_shell, name)
+        asked.add(name)
+    return True
+
+
 def command_status(cmd: str, folder: Path | None = None, where: str = "below") -> Text:
     """How a pane's command will run: a plain shell, the program found, a
     shell because the program is missing, or as written when there's no
-    telling from here. `folder` is where the pane starts, None when that is
+    telling from here. What the user's shell knows counts once `ask_shell`
+    has asked it. `folder` is where the pane starts, None when that is
     each project's; `where` says where the Install buttons are."""
     if not cmd.strip():
         return Text("plain shell", style="dim")
     try:
         prog = tools.first_program(cmd)
     except ValueError:
-        return Text("✗ can't parse this command", style="red")
+        return Text(CANT_PARSE, style="red")
     if not prog:
         return Text("runs as written, in your shell", style="dim")
     if folder is None and tools.is_relative(prog):
@@ -130,6 +154,8 @@ def command_status(cmd: str, folder: Path | None = None, where: str = "below") -
             (f"✓ {config.tilde(Path(found))}", "green"),
             (f"  ({tool.summary})" if tool else "", "dim"),
         )
+    if tools.shell_answer(prog):
+        return Text(f"✓ your shell knows {prog}", style="green")
     return Text.assemble(
         (f"✗ {prog} is not installed -- a plain shell instead", "yellow"),
         (f" (install it {where})", "yellow") if tool else "",
@@ -621,6 +647,7 @@ class ControlTabEditor(ModalScreen[ControlTab | None]):
         self.others = others
         self.cfg = cfg
         self.agent = self.edited.agent or self.first_agent()
+        self.asked: set[str] = set()  # the names the shell was asked about
 
     def first_agent(self) -> str:
         """The agent offered until one is chosen."""
@@ -697,12 +724,20 @@ class ControlTabEditor(ModalScreen[ControlTab | None]):
         for kind in ("command", "agent"):
             self.query(f".runs-{kind}").set_class(kind != runs, "unused")
         self.query_one("#c-command-status", Static).update(control_command_status(tab))
+        self.ask_shell(tab)
         key, effort = ops.parse_spec(self.agent)
         label = labels.tab_label(self.cfg.model(key).display, effort)
         self.query_one("#c-agent", Static).update(Text(label, style="bold"))
         self.query_one("#c-name", Input).placeholder = label if runs == "agent" else ""
         self.query_one("#c-folder-status", Static).update(self.folder_status(tab))
         self.query_one("#c-error", Static).update(Text(self.error(tab), style="red"))
+
+    @work(exclusive=True, group="editor-shell")
+    async def ask_shell(self, tab: ControlTab) -> None:
+        if await ask_shell([(tab.command, ops.start_folder(tab.folder))], self.asked):
+            with contextlib.suppress(NoMatches):  # the editor closed meanwhile
+                status = control_command_status(self.build())
+                self.query_one("#c-command-status", Static).update(status)
 
     def folder_status(self, tab: ControlTab) -> Text:
         if not tab.folder:
@@ -849,6 +884,7 @@ class SettingsScreen(Screen[Config | None]):
         self.default_agents: list[str] = list(self.orig.default_agents)
         self.commands: list[str] = list(self.orig.favorite_commands)
         self.control_tabs: list[ControlTab] = list(self.orig.control_center.tabs)
+        self.asked: set[str] = set()  # the names the shell was asked about
         self.prune_extra_only = self.orig.prune >= DEFAULT_PRUNE
         # The Utility tab edits the layout by position: one row per pane of
         # self.util_layout, whose shape is a preset's or, for Custom, the file's
@@ -1477,6 +1513,7 @@ class SettingsScreen(Screen[Config | None]):
     @on(Input.Changed, ".util-cmd")
     def util_changed(self, event: Input.Changed) -> None:
         self.update_util_status(int((event.input.id or "").rpartition("-")[2]))
+        self.ask_shell()
         self.update_util_diagram()
 
     @on(Input.Changed, ".util-pct")
@@ -1492,6 +1529,7 @@ class SettingsScreen(Screen[Config | None]):
             w.disabled = not on_
         for i in range(len(self.util_layout)):
             self.update_util_status(i)
+        self.ask_shell()
         self.update_util_diagram()
 
     def util_percent(self, i: int) -> int | None:
@@ -1505,6 +1543,19 @@ class SettingsScreen(Screen[Config | None]):
     def update_util_status(self, i: int) -> None:
         cmd = self.query_one(f"#util-cmd-{i}", Input).value
         self.query_one(f"#util-status-{i}", Static).update(command_status(cmd))
+
+    @work(exclusive=True, group="settings-shell")
+    async def ask_shell(self) -> None:
+        """What the shell knows of the utility panes' and Control Center's
+        commands, shown when it answers."""
+        with contextlib.suppress(NoMatches):  # the screen closed meanwhile
+            typed = [w.value for w in self.query(".util-cmd").results(Input)]
+            commands: list[tuple[str, Path | None]] = [(c, None) for c in typed]
+            commands += [(t.command, ops.start_folder(t.folder)) for t in self.control_tabs]
+            if await ask_shell(commands, self.asked):
+                for i in range(len(self.util_layout)):
+                    self.update_util_status(i)
+                self.render_control(ask=False)
 
     def update_util_diagram(self) -> None:
         diagram = self.query_one("#util-diagram", Static)
@@ -1640,8 +1691,9 @@ class SettingsScreen(Screen[Config | None]):
 
     # control center (DEC-31)
 
-    def render_control(self, highlight: int | None = None) -> None:
-        """The Corral tab, which is fixed, then self.control_tabs."""
+    def render_control(self, highlight: int | None = None, ask: bool = True) -> None:
+        """The Corral tab, which is fixed, then self.control_tabs; `ask` the
+        shell about their commands, too."""
         table = self.query_one("#control-table", DataTable)
         row = table.cursor_row if highlight is None else highlight + 1
         table.clear()
@@ -1662,6 +1714,8 @@ class SettingsScreen(Screen[Config | None]):
             table.add_row(Text(label, style="bold"), problem, runs, folder)
         table.move_cursor(row=max(0, min(row, len(self.control_tabs))))
         self.update_control_buttons()
+        if ask:
+            self.ask_shell()
 
     def control_problem(self, tab: ControlTab, full: bool = False) -> Text:
         """What would keep the tab from running what it says; `full` names the
@@ -1669,7 +1723,11 @@ class SettingsScreen(Screen[Config | None]):
         folder = ops.start_folder(tab.folder)
         if folder is None:
             return Text("✗ no such folder" + f": {tab.folder}" * full, style="yellow")
-        if tab.command and (prog := tools.missing_program(tab.command, folder)):
+        try:
+            prog = tools.missing_program(tab.command, folder)
+        except ValueError:
+            return Text(CANT_PARSE, style="red")
+        if prog:
             return Text(f"✗ {prog} is not installed", style="yellow")
         return Text("")
 

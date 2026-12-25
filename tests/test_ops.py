@@ -1031,6 +1031,25 @@ def test_up_runs_any_command_that_could_run(herdr, cfg, root, home):
     ]
 
 
+def test_up_runs_what_only_the_shell_knows_and_says_what_it_cant_parse(
+    herdr, cfg, root, home, monkeypatch
+):
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    (home / ".bashrc").write_text("alias ll='ls -l'\n")
+    commands = ["ll -a", "cat <<'E'\nit's\nE", 'echo "open']
+    panes = [Pane("p0", commands[0])]
+    panes += [Pane(f"p{i}", c, "p0", "down", 50) for i, c in enumerate(commands) if i]
+    cfg.utility = Utility(True, tuple(panes))
+    lines: list[str] = []
+    ops.up(
+        herdr, cfg, root / "courses", no_agent=True, report=lambda s, error=False: lines.append(s)
+    )
+    assert [p["ran"] for p in herdr.panes.values()] == [[commands[0]], [commands[1]], []]
+    assert [s for s in lines if "skip" in s] == [
+        "  skip   echo \"open — can't parse this command (plain shell instead)"
+    ]
+
+
 def test_fresh_runs_any_command_that_could_run(herdr, home, monkeypatch):
     scripts(home)
     real = shutil.which

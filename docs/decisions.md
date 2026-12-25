@@ -1104,3 +1104,15 @@ shells that is a subshell, `(cd / && …)`, which fish doesn't have.
 - **`--timeout` covers the wait before the first prompt too** (DEC-34), instead
   of a fixed 30 seconds. An option or a config key of its own was turned down.
   (#122)
+
+## DEC-49: corral asks the user's shell about a command that isn't on PATH (2026-12)
+
+A pane's command may start with an alias or a function, which only the user's
+shell knows of. When `PATH` has no such program, corral asks the shell
+(`$SHELL -ic`, which runs their startup files) before it calls the program not
+installed and leaves a plain shell (DEC-20).
+
+- **Only then, and with a time limit:** a shell that doesn't answer in time
+  counts as a no. The TUI asks in the background and never waits for it.
+- Running the command anyway and letting the shell say that it isn't found was
+  turned down: a missing yazi or lazygit would no longer be reported. (#93)

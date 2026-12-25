@@ -208,6 +208,31 @@ async def test_a_missing_folder_or_program_is_pointed_out_not_refused(herdr, cfg
     assert [t.name for t in config.load_file(cfg_path).control_center.tabs] == ["A", "B"]
 
 
+async def test_what_the_shell_knows_and_what_it_cant_parse(herdr, cfg_path, home, monkeypatch):
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    (home / ".bashrc").write_text("alias ll='ls -l'\nalias gs='git status'\n")
+    tabs = """
+[[control_center.tabs]]
+name = "List"
+command = "ll"
+
+[[control_center.tabs]]
+name = "Open"
+command = "echo 'open"
+"""
+    app = app_with(herdr, cfg_path, tabs)
+    async with app.run_test(size=(140, 50)) as pilot:
+        s = await open_tab(pilot, app)
+        await wait_for(pilot, lambda: table(s)[1][1] == "")
+        assert table(s)[2][1] == "✗ can't parse this command"
+        e = await editor(pilot, app, s, "add")
+        await fill(pilot, e, name="Git", command="gs")
+        await wait_for(pilot, lambda: "your shell knows gs" in shown(e, "#c-command-status"))
+        await accept(pilot, app, s)
+        s.query_one("#util-cmd-0", Input).value = "ll -a"
+        await wait_for(pilot, lambda: "your shell knows ll" in shown(s, "#util-status-0"))
+
+
 async def test_saving_without_a_change_and_cancelling_with_one(herdr, cfg_path):
     app = app_with(herdr, cfg_path, TABS)
     before = cfg_path.read_bytes()

@@ -423,13 +423,15 @@ or `panes`, not both, and a bad layout exits 2. `corral config show` prints
 `utility` as `{"enabled": …, "panes": [{"name", "command", "split",
 "direction", "percent", "focus", "git_only"}, …]}`, the shorthand expanded
 and `split`, `direction` and `percent` null on the first pane. A pane whose
-program isn't installed, or a git-only pane outside a repo, gets a plain
-shell, and `corral up` reports it. Shell syntax, builtins and variables run as written
+program isn't installed, whose command can't be parsed (an unclosed quote), or
+that is git-only outside a repo, gets a plain shell, and `corral up` reports
+it. A name not on `PATH` still runs when the user's shell (`$SHELL`) knows it:
+an alias or a function. Shell syntax, builtins and variables run as written
 (`cd web && npm run dev`, `$EDITOR notes.md`), and a relative path is looked
 up from the project's folder. `corral tools --json` says which `panes`
 (by name) run each program, whether yazi and lazygit are installed and how
-corral would install them; it leaves out panes that run shell syntax or a
-relative path.
+corral would install them; it leaves out panes that run shell syntax, an alias
+or function of the user's shell, or a relative path.
 `corral tools install [yazi|lazygit]` installs them with Homebrew, pacman or
 go. It installs software on the user's machine (pacman runs under sudo), so
 ask before running it.

@@ -1,3 +1,5 @@
+import os
+import shutil
 import subprocess
 from dataclasses import replace
 
@@ -106,7 +108,77 @@ def test_missing_program_looks_paths_up_from_the_folder(tmp_path, home):
     assert tools.missing_program("nope-x;ls", tmp_path) == "nope-x"
     assert tools.missing_program("./gone.sh", tmp_path) == "./gone.sh"
     assert tools.missing_program("~nosuchuser/x", tmp_path) == "~nosuchuser/x"
-    assert tools.missing_program('echo "open', tmp_path) == 'echo "open'
+    with pytest.raises(ValueError, match="No closing quotation"):
+        tools.missing_program('echo "open', tmp_path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat <<'EOF'\nit's here\nEOF",
+        "cat <<EOF >out\nit's $x\nEOF\necho 'done'",
+        "cat <<-\\EOF\n\tit's\n\tEOF\n",
+        "cat <<A - <<\"B C\"\nit's\nA\nit's\nB C\n",
+    ],
+)
+def test_a_here_documents_text_is_not_shell_words(command):
+    assert tools.first_program(command) == "cat"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat <<< x\necho 'open",
+        "cat '<<EOF'\necho 'open\nEOF",
+        "cat $((1 <<EOF))\necho 'open\nEOF",
+        "cat # <<EOF\necho 'open\nEOF",
+        "cat <<EOF\nx\nEOF\necho 'open",
+        "cat <<EOF\nit's not over",
+    ],
+)
+def test_an_open_quote_outside_a_here_document_still_counts(command):
+    with pytest.raises(ValueError, match="No closing quotation"):
+        tools.first_program(command)
+
+
+RC = {
+    "bash": (".bashrc", "alias ll='ls -l'\ndev() { ls; }\n"),
+    "zsh": (".zshrc", "alias ll='ls -l'\ndev() { ls; }\n"),
+    "fish": (".config/fish/config.fish", "alias ll 'ls -l'\nfunction dev; ls; end\n"),
+}
+
+
+@pytest.mark.parametrize("shell", RC)
+def test_the_users_shell_is_asked_about_a_name_not_on_path(shell, home, tmp_path, monkeypatch):
+    exe = shutil.which(shell)
+    if not exe:
+        pytest.skip(f"{shell} is not installed")
+    monkeypatch.setenv("SHELL", exe)
+    monkeypatch.delenv("ZDOTDIR", raising=False)
+    rc, text = RC[shell]
+    (home / rc).parent.mkdir(parents=True, exist_ok=True)
+    (home / rc).write_text(f"echo hello\n{text}")
+    assert tools.missing_program("ll -a", tmp_path) == "ll"  # not asked yet
+    assert tools.missing_program("ll -a", tmp_path, ask=True) == ""
+    assert tools.missing_program("ll -a", tmp_path) == ""
+    assert tools.missing_program("dev", tmp_path, ask=True) == ""
+    assert tools.missing_program("nope-x", tmp_path, ask=True) == "nope-x"
+    assert tools.missing_program("'a b;echo'", tmp_path, ask=True) == "a b;echo"
+
+
+def test_a_shell_that_takes_too_long_is_stopped_and_left_alone(home, tmp_path, monkeypatch):
+    shell = tmp_path / "slowsh"
+    shell.write_text(f"#!/bin/sh\necho $$ >>{tmp_path}/pids\nsleep 600\n")
+    shell.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(shell))
+    monkeypatch.setattr(tools, "SHELL_ASK_S", 0.5)
+    assert tools.missing_program("ll", tmp_path, ask=True) == "ll"
+    assert tools.missing_program("gs", tmp_path, ask=True) == "gs"
+    pids = (tmp_path / "pids").read_text().split() if (tmp_path / "pids").exists() else []
+    assert len(pids) <= 1  # asked once; none if it hadn't even begun
+    for pid in pids:
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid), 0)
 
 
 def test_status_lists_only_programs_that_dont_depend_on_the_project(home):
