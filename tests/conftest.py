@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import io
 import json
 import os
+import select
 import subprocess
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -91,6 +94,31 @@ def run(monkeypatch, herdr, root, tmp_path):
         return cli.main(list(argv))
 
     return _run
+
+
+@pytest.fixture
+def typing(monkeypatch) -> Iterator[Callable[[str, str, str], None]]:
+    """typing(early, question, late): a pseudo-terminal on stdin, where someone
+    types one line before corral starts and another once it shows `question`."""
+    keyboard, tty = os.openpty()
+    stdin = os.fdopen(tty, encoding="utf-8")
+    monkeypatch.setattr(cli, "_is_terminal", lambda stream: True)
+
+    def _typing(early: str, question: str, late: str) -> None:
+        class Screen(io.StringIO):
+            def write(self, text: str) -> int:
+                if question in text:
+                    os.write(keyboard, f"{late}\n".encode())
+                return super().write(text)
+
+        monkeypatch.setattr("sys.stdin", stdin)
+        monkeypatch.setattr("sys.stderr", Screen())
+        os.write(keyboard, f"{early}\n".encode())
+        assert select.select([stdin], [], [], 10)[0]  # it has reached the terminal
+
+    yield _typing
+    stdin.close()
+    os.close(keyboard)
 
 
 @pytest.fixture

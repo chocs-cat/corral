@@ -265,6 +265,17 @@ def test_an_interactive_command_asks_and_yes_installs(stubs, term, capsys):
     assert plugin.status_of("codex").current
 
 
+@pytest.mark.parametrize(("early", "late", "current"), [("y", "", False), ("n", "y", True)])
+def test_only_an_answer_typed_after_the_question_counts(
+    stubs, term, typing, tmp_path, early, late, current
+):
+    missing_both(stubs)
+    typing(early, "Install it?", late)
+    assert cli.main(["config", "path", "--config", str(tmp_path / "config.toml")]) == 0
+    assert plugin.status_of("claude").current is current
+    assert plugin.status_of("codex").current is current
+
+
 def test_not_now_installs_nothing_and_asks_at_the_next_look(stubs, term, capsys):
     missing_both(stubs)
     assert term("config", "path", answer="n\n")[:2] == (0, 1)

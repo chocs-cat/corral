@@ -3,8 +3,6 @@ them, and that it installs one only on a yes."""
 
 import io
 import json
-import os
-import select
 
 import pytest
 from textual.widgets import Button
@@ -130,27 +128,12 @@ def test_it_offers_at_a_terminal(run, herdr, terminal, capsys):
 
 @pytest.mark.parametrize(("early", "late", "installed"), [("y", "", []), ("n", "y", ["claude"])])
 def test_only_an_answer_typed_after_the_question_counts(
-    run, herdr, terminal, monkeypatch, early, late, installed
+    run, herdr, terminal, typing, early, late, installed
 ):
     herdr.integrations_ = {"claude": MISSING, "codex": CURRENT}
     terminal("")
-    keyboard, tty = os.openpty()
-
-    class Screen(io.StringIO):
-        def write(self, text: str) -> int:
-            if cli.INTEGRATE_QUESTION in text:
-                os.write(keyboard, f"{late}\n".encode())
-            return super().write(text)
-
-    try:
-        with os.fdopen(tty, encoding="utf-8") as stdin:
-            monkeypatch.setattr("sys.stdin", stdin)
-            monkeypatch.setattr("sys.stderr", Screen())
-            os.write(keyboard, f"{early}\n".encode())
-            assert select.select([stdin], [], [], 10)[0]  # it has reached the terminal
-            assert run("harnesses") == 0
-    finally:
-        os.close(keyboard)
+    typing(early, cli.INTEGRATE_QUESTION, late)
+    assert run("harnesses") == 0
     assert installs(herdr) == installed
 
 
