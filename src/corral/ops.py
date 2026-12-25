@@ -542,12 +542,14 @@ def _record_tab(
 
 
 def crews(h: Herdr, cfg: Config) -> list[CrewView]:
-    """This herdr session's crews, brought up to herdr as it is now. Raises
-    CrewError when the records can't be read or written."""
+    """This herdr session's crews, brought up to herdr as it is now, without
+    those that are over (DEC-40). Raises CrewError when the records can't be
+    read or written."""
     if not crew.load(h.socket()):
         return []  # a look alone creates no file
     with _changing_crews(h) as (found, snap):
         pass
+    found = crew.listed(found)
     me = ""
     if in_pane():
         with suppress(HerdrError):  # its pane is gone, so no crew is its own
@@ -690,7 +692,7 @@ def crew_add(h: Herdr, cfg: Config, pane: str, *, report: Report = _quiet) -> Cr
         p = next((p for p in snap.panes if p.id == pane), None)
         if p is None or snap.agent_in(pane) is None:
             raise _Refused(f"{pane}: no agent runs in a pane with that id")
-        heads = [c.head.pane for c in found if c.head]
+        heads = [c.head.pane for c in crew.listed(found) if c.head]
         if pane in heads or any(w.open and w.pane == pane for c in found for w in c.workers):
             raise _Refused(f"{pane} is in a crew already")
         worker = crew.Worker(pane, added=True)
@@ -816,7 +818,8 @@ def crew_finish(
 
 def crew_end(h: Herdr, cfg: Config, *, report: Report = _quiet) -> CrewResult:
     """Say the run is over. Workers still open stay listed until their tabs
-    close; with none, the crew is forgotten."""
+    close. With none, the crew is over: it shows nowhere, and its workspaces stay
+    on record for `--only-mine` alone (DEC-40)."""
     toasts: list[tuple[str, str]] = []
 
     def change(found: list[Crew], snap: Snapshot, me: Pane) -> CrewResult:
@@ -1011,6 +1014,7 @@ def herdr_sync(h: Herdr, config_file: Path) -> SyncResult:
         cfg = config.load_sidebar(config_file)
         with _changing_crews(h) as (found, snap):
             pass  # reports are slow, so they wait until the records are unlocked
+        found = crew.listed(found)
         want = sidebar.agents(found, snap, cfg)
         res = SyncResult("synced")
         _report(h, snap, want, sidebar.spaces(found, snap, cfg), res)
@@ -2276,8 +2280,9 @@ def resolve_agent(h: Herdr, snap: Snapshot, target: str, ws: str) -> list[tuple[
 
 
 def _look_for_mine(h: Herdr) -> tuple[Snapshot, Crew | None, str]:
-    """herdr as it is now, and the crew this session heads, for `only_mine`
-    (DEC-54); or no crew, and why nothing can be shown to be this session's.
+    """herdr as it is now, and what this session opened, in its ended runs too,
+    as one crew, for `only_mine` (DEC-54); or no crew, and why nothing can be
+    shown to be this session's.
     Changes no record. They are read before herdr is, so an agent recorded
     meanwhile is refused, never one that has gone taken for another."""
     if not in_pane():
@@ -2289,7 +2294,7 @@ def _look_for_mine(h: Herdr) -> tuple[Snapshot, Crew | None, str]:
         unknown = str(e)
     snap = h.snapshot()
     crew.reconcile(found, snap)
-    mine = crew.headed_by(found, h.own_pane())
+    mine = crew.opened_by(found, h.own_pane())
     if mine and mine.head and mine.head.unproven:
         mine, unknown = None, "herdr restarted, and corral can't tell whose crew this session heads"
     return snap, mine, unknown or "this session heads no crew, so no record shows what it opened"

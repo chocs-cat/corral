@@ -282,13 +282,14 @@ them as well, in any order, and it closes them first.
 records don't show the calling session opened: an agent that isn't in its crew
 or was put in with `add`, a workspace it didn't create, and one it created that
 now also holds a tab, a pane or an agent of someone else's. They refuse too when
-the records can't tell, as after a herdr restart, and in a session that heads no
-crew, or whose crew was forgotten after `end`. A refusal says why, and the command
-exits `1`.
+the records can't tell, as after a herdr restart, and in a session that has headed
+no crew. A refusal says why, and the command exits `1`.
 
-After `end`, a crew is forgotten when its last tab closes. If the
-orchestrator's own tab closes first, its agents stay a crew without an
-orchestrator.
+After `end`, a crew is no longer listed once its last agent's tab closes. corral
+keeps its workspaces on record while they and the orchestrator's pane are open, so
+the orchestrator can still close them with `--only-mine`, also after it starts
+another run. If the orchestrator's own tab closes first, its agents stay a crew
+without an orchestrator.
 
 ### Crews in herdr's sidebar
 

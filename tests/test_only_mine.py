@@ -182,3 +182,116 @@ def test_the_command_line(herdr, cfg, root, boss, run, capsys):
     # Without the flag, whatever is named goes, as before.
     assert run("stop", users) == cli.EXIT_OK
     assert users not in herdr.agents
+
+
+# --- after the run (DEC-40) --------------------------------------------------------
+
+
+@pytest.fixture
+def over(herdr, cfg, root, boss) -> str:
+    """The workspace an ended run left open, with its agent finished."""
+    pane = hire(herdr, cfg, root)
+    ws = space_of(herdr, pane)
+    assert ops.crew_finish(herdr, cfg, pane, close=True).closed
+    assert ops.crew_end(herdr, cfg).ok
+    return ws
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["ended", "next run"])
+def test_after_the_run_it_still_closes_its_workspaces(herdr, cfg, root, over, again):
+    if again:
+        ops.name_orchestrator(herdr, cfg)
+    assert close(herdr, over, dry_run=True) == "would-close"
+    assert close(herdr, over) == "closed"
+
+
+def test_runs_add_up(herdr, cfg, root, boss, over):
+    ops.name_orchestrator(herdr, cfg)
+    second = space_of(herdr, hire(herdr, cfg, root))
+    [t] = ops.tab(herdr, cfg, ["opus/high"], ws=over)  # this run's, in the first's workspace
+    assert close(herdr, over, dry_run=True) == "would-close"
+    ops.crew_finish(herdr, cfg, t.pane, close=True)
+    for pane in [w.pane for c in ops.crews(herdr, cfg) for w in c.workers if w.open]:
+        ops.crew_finish(herdr, cfg, pane, close=True)
+    ops.crew_end(herdr, cfg)
+    assert [close(herdr, ws) for ws in (over, second)] == ["closed", "closed"]
+    with ops._changing_crews(herdr):
+        pass
+    assert crew.load(herdr.socket()) == []  # nothing left to keep a record of
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["ended", "next run"])
+@pytest.mark.parametrize("what", ["tab", "agent", "another session", "unrecorded"])
+def test_after_the_run_what_it_didnt_open_is_still_refused(
+    herdr, cfg, root, boss, over, monkeypatch, what, again
+):
+    if what == "unrecorded":  # opened between two runs, so in no crew
+        ops.tab(herdr, cfg, ["opus/high"], ws=over)
+    if again:
+        ops.name_orchestrator(herdr, cfg)
+    if what == "tab":
+        herdr.create_tab(over, str(root), "notes")
+    elif what == "agent":
+        shell = next(p for p, v in herdr.panes.items() if v["ws"] == over)
+        herdr.agent_start("theirs", "claude", shell, 0, [])
+    elif what == "another session":
+        sit_in(monkeypatch, herdr, session(herdr, root))
+        ops.name_orchestrator(herdr, cfg)
+    assert close(herdr, over) == "refused"
+
+
+@pytest.mark.parametrize("ended", ["before", "after"])
+@pytest.mark.parametrize("integrated", [True, False], ids=["sessions known", "unknown"])
+def test_a_restart_drops_an_ended_runs_workspaces(herdr, cfg, root, boss, integrated, ended):
+    herdr.integrated = integrated
+    if not integrated:
+        herdr.panes[boss]["session"] = ""
+    pane = hire(herdr, cfg, root)
+    ws = space_of(herdr, pane)
+    if ended == "before":
+        ops.crew_finish(herdr, cfg, pane, close=True)
+        ops.crew_end(herdr, cfg)
+    herdr.restart()
+    if ended == "after":
+        ops.crew_end(herdr, cfg)
+        herdr.close_pane(pane)
+    assert close(herdr, ws) == "refused"
+    # Not even once all it holds is the next run's: it may be the user's, reopened.
+    ops.name_orchestrator(herdr, cfg)
+    ops.tab(herdr, cfg, ["opus/high"], ws=ws)
+    for p in [p for p, v in herdr.panes.items() if v["ws"] == ws and p not in herdr.agents]:
+        herdr.close_pane(p)
+    assert close(herdr, ws) == "refused"
+    # What the next run opens is its own.
+    assert close(herdr, space_of(herdr, hire(herdr, cfg, root))) == "closed"
+
+
+def test_the_record_goes_with_the_orchestrators_pane(herdr, cfg, root, boss, over):
+    assert crew.load(herdr.socket())
+    herdr.close_pane(boss)
+    with ops._changing_crews(herdr):
+        pass
+    assert crew.load(herdr.socket()) == []
+
+
+@pytest.mark.usefixtures("connected")
+def test_an_ended_crew_shows_nowhere(herdr, cfg, root, boss, over, sync, monkeypatch):
+    def values() -> list[dict]:
+        sync()
+        return [dict(x["tokens"]) for x in (*herdr.ws.values(), *herdr.panes.values())]
+
+    assert crew.load(herdr.socket())
+    assert ops.crews(herdr, cfg) == []
+    shown = values()
+    # Only an agent's own name is left: no mark, count, goal, place or total.
+    assert {k for v in shown for k in v} <= {"corral_name"}
+    assert ops.crew_goal(herdr, cfg, "more").action == "refused"  # it heads none now
+    ops.name_orchestrator(herdr, cfg)
+    [c] = ops.crews(herdr, cfg)
+    assert (c.ended, c.goal, c.workspaces, c.workers) == (False, "", [], [])
+    ops.crew_end(herdr, cfg)
+    # Its session can be another's worker again, as when no record was kept.
+    other = session(herdr, root)
+    sit_in(monkeypatch, herdr, other)
+    ops.name_orchestrator(herdr, cfg)
+    assert ops.crew_add(herdr, cfg, boss).ok
