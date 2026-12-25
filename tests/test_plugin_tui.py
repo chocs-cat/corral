@@ -10,6 +10,7 @@ import pytest
 
 from corral import __version__, config, plugin
 from corral.tui.app import CorralApp, PluginOffer
+from corral.tui.keys import KeysPanel
 from corral.tui.settings import SettingsScreen
 from tests.harness_stub import make
 from tests.tui_helpers import settle, wait_for
@@ -70,6 +71,25 @@ async def test_install_installs_both(herdr, tmp_path, root, missing, notes, key)
     assert plugin.status_of("claude").current
     assert plugin.status_of("codex").current
     assert f"Installed corral's plugin in Codex ({__version__})" in notes
+
+
+async def test_a_dialog_opened_as_the_offer_is_goes_on_top(herdr, tmp_path, root, missing):
+    app, _ = app_for(herdr, tmp_path, root)
+    may_ask = app.may_ask
+
+    async def then_a_key(wanted):
+        ok = await may_ask(wanted)
+        app.call_next(app.action_keys)  # as if pressed right after the check
+        return ok
+
+    app.may_ask = then_a_key
+    async with app.run_test(size=(160, 50)) as pilot:
+        await wait_for(pilot, lambda: len(app.screen_stack) == 3)
+        assert [type(s) for s in app.screen_stack[1:]] == [PluginOffer, KeysPanel]
+        app.screen.dismiss(None)
+        await asking(pilot, app)
+        await pilot.press("n")
+        await done(pilot, app)
 
 
 async def test_not_now_changes_nothing(herdr, tmp_path, root, missing):

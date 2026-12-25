@@ -509,7 +509,9 @@ class CorralApp(App):
         if not await self.may_ask(lambda: self.cfg.plugin_install):
             return False
         self.plugin_look_state = "asking"
-        answer = await self.push_screen_wait(PluginOffer([d.title for d in offered], __version__))
+        # Not push_screen_wait, as in ask_to_close: a dialog could open first.
+        offer = PluginOffer([d.title for d in offered], __version__)
+        answer = await asyncio.shield(self.push_screen(offer, wait_for_dismiss=True))
         if answer == "install":
             results = await asyncio.to_thread(plugin.install_offered, offered)
             for d, r in zip(offered, results, strict=True):
