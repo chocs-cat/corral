@@ -1454,14 +1454,13 @@ def _plan_install(
     if plan.added:
         res.diff = herdr_config.diff(found, plan.new)
     why = {
-        "customized": "you have your own",
-        "no-place": "the file leaves no place to add it",
-        "outdated": "it is an earlier corral's, but not as corral has it on record",
+        "customized": "you have your own; `corral herdr print` has corral's",
+        "no-place": "the file leaves no place to add it; `corral herdr print` has corral's",
+        "outdated": "it is an older version of corral's layout that you put there or edited "
+        "yourself, so corral won't change it; `corral herdr print` gives the new one to copy",
     }
     lines += [
-        f"{p.title}: left alone, {why[states[p.name]]}; `corral herdr print` has corral's"
-        for p in layout
-        if states[p.name] in why
+        f"{p.title}: left alone, {why[states[p.name]]}" for p in layout if states[p.name] in why
     ]
     return plan
 
