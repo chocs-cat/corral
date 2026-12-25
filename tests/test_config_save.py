@@ -195,8 +195,7 @@ def test_changing_a_command_keeps_each_form(cfg_file, tmp_path, monkeypatch):
     files, shell = c.utility.panes
     c.utility = replace(c.utility, panes=(replace(files, command="nnn"), shell))
     text = save_and_reload(c, f)
-    want = PANE_LIST.replace('command = "yazi"', 'command = "nnn"')
-    assert text == want.replace("percent = 40\n", 'percent = 40\ncommand = ""\n')
+    assert text == PANE_LIST.replace('command = "yazi"', 'command = "nnn"')
 
 
 def test_a_layout_the_shorthand_cant_say_turns_the_file_into_a_list(cfg_file):
@@ -235,7 +234,7 @@ def test_a_file_without_utility_gets_only_what_differs(tmp_path, monkeypatch):
     text = save_and_reload(c, f)
     assert tomllib.loads(text)["utility"] == {
         "enabled": False,
-        "panes": [{"name": "main", "command": ""}],
+        "panes": [{"name": "main"}],
     }
 
 
@@ -256,7 +255,7 @@ def test_reordering_panes_reuses_each_table(tmp_path, monkeypatch):
     assert text.index("# a shell, no command") < text.index('name = "files"   # the file manager')
     assert "\n\n\n" not in text
     first = tomllib.loads(text)["utility"]["panes"][0]
-    assert first == {"name": "shell", "command": ""}  # split, direction and percent removed
+    assert first == {"name": "shell"}  # split, direction and percent removed, no command added
 
 
 def test_the_template_is_the_default_layout_as_a_list():
@@ -1049,6 +1048,87 @@ def test_panes_split_by_another_table_can_be_reordered(tmp_path):
     assert '# about b\n[[utility.panes]]\nname = "b"' in out
     assert "# the upgrade command\n[harnesses.claude]" in out
     assert "# loose\n" in out
+
+
+SPLIT_MODELS = """\
+root = "~/Code"
+
+[[models]]
+key = "a"
+tool = "claude"
+display = "A"
+
+# the upgrade command
+[harnesses.claude]
+command = "x"
+note = '''
+[[models]]
+'''
+
+# about b
+[["models"]]
+key = "b"
+tool = "claude"
+display = "B"
+
+[models.mine]
+note = 1
+
+# about codex
+[harnesses.codex]
+command = "u"
+
+# about c
+[[models]]
+key = "c"
+tool = "codex"
+display = "C"
+"""
+
+
+@pytest.mark.parametrize(
+    ("change", "old", "new"),
+    [
+        (lambda c: setattr(c, "scan_depth", 7), '"~/Code"\n', '"~/Code"\nscan_depth = 7\n'),
+        (
+            lambda c: c.harnesses.update(codex=config.HarnessSettings("v")),
+            'command = "u"',
+            'command = "v"',
+        ),
+        (
+            edit_list("models", lambda old, _: (old[0], replace(old[1], display="Z"), old[2])),
+            'display = "B"',
+            'display = "Z"',
+        ),
+    ],
+    ids=["top-level", "harness", "model"],
+)
+def test_models_split_by_other_tables_stay_in_place(tmp_path, change, old, new):
+    assert save_text(tmp_path, SPLIT_MODELS, change) == SPLIT_MODELS.replace(old, new)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda old, _: old[::-1],
+        lambda old, _: old[1:],
+        lambda old, _: old[:1],
+        lambda old, _: (),
+        lambda old, _: (*old, ModelSpec("d", "codex", "D", ())),
+    ],
+    ids=["reorder", "remove-first", "remove-later", "remove-all", "add"],
+)
+def test_split_models_keep_their_comments_when_the_list_changes(tmp_path, change):
+    out = save_text(tmp_path, SPLIT_MODELS, edit_list("models", change))
+    before = tuple(ModelSpec(k, "claude", k, ()) for k in "abc")
+    keys = [m["key"] for m in tomllib.loads(out).get("models", [])]
+    assert keys == [m.key for m in change(before, MODEL_C)]
+    assert "# the upgrade command\n[harnesses.claude]" in out
+    assert "# about codex\n[harnesses.codex]" in out
+    assert ('# about b\n[[models]]\nkey = "b"' in out) == ("b" in keys)
+    assert ("# about b" in out) == ("b" in keys)
+    assert ("[models.mine]\nnote = 1\n" in out) == ("b" in keys)
+    assert ('# about c\n[[models]]\nkey = "c"' in out) == ("c" in keys)
 
 
 @pytest.mark.parametrize(
