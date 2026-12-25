@@ -473,9 +473,10 @@ folder brings its tree, less any folder in it that is a favorite itself. An
 open workspace doesn't move a favorite. Press `f` to make the selected project
 a favorite or stop it being one, and `K` / `J` (or shift+↑ / shift+↓) to move
 a favorite up or down; the order is saved to the file, so `corral ls
---favorites` and your next session agree. A refresh (`g`) picks up changes
-made with `corral favorite` or an editor. The CLI doesn't reorder: use the
-TUI or edit the file.
+--favorites` and your next session agree. While a filter is on, it moves among
+the favorites the filter shows, and the hidden ones keep their places. A
+refresh (`g`) picks up changes made with `corral favorite` or an editor. The
+CLI doesn't reorder: use the TUI or edit the file.
 
 ### TUI keys
 

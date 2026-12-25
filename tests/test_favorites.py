@@ -171,6 +171,23 @@ def test_moving_a_favorite_up_and_down_among_those_shown(cfg, cfg_file, root):
     )
 
 
+def test_moving_among_the_favorites_a_filter_shows(cfg, cfg_file, root):
+    entries = [str(root / n) for n in ("courses", "scratch", "gone", "shop", "MCPs")]
+    write(cfg_file, cfg, entries)
+    courses, scratch, gone, shop, mcps = entries
+
+    def step(project, by) -> str:
+        res = ops.move_favorite(cfg, project, by, path=cfg_file, among={"courses", "shop"})
+        return res.results[0].action
+
+    assert step("shop", 1) == "unchanged"  # only a hidden one is below
+    assert config.load_file(cfg_file).favorites == tuple(entries)
+    assert step("shop", -1) == "moved"
+    assert config.load_file(cfg_file).favorites == (shop, scratch, gone, courses, mcps)
+    assert step("shop", 1) == "moved"  # and back
+    assert config.load_file(cfg_file).favorites == tuple(entries)
+
+
 def test_at_an_end_or_not_a_favorite_nothing_is_written(cfg, cfg_file, root):
     write(cfg_file, cfg, [str(root / "courses"), str(root / "shop"), str(root / "gone")])
     before = cfg_file.read_text()

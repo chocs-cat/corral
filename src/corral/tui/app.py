@@ -1540,13 +1540,16 @@ class CorralApp(App):
     def action_move_favorite(self, step: int) -> None:
         p = self.current()
         if p and p.rel in self.favs:
-            self.save_favorites(p.rel, step)
+            self.save_favorites(p.rel, step, self.visible_set())
 
     @work(group="favorites")
-    async def save_favorites(self, rel: str, step: int | None) -> None:
+    async def save_favorites(
+        self, rel: str, step: int | None, among: set[str] | None = None
+    ) -> None:
         """Add or remove `rel` as a favorite (`step` None), or move it a place
-        (`step` -1 or 1), saving the file's list off the event loop. A failed
-        save is reported and changes nothing; the cursor follows the row."""
+        (`step` -1 or 1) among those the filter shows (`among`), saving the
+        file's list off the event loop. A failed save is reported and changes
+        nothing; the cursor follows the row."""
         async with self.favorites_lock:  # one save at a time, in key order
             if step is None:
                 remove = rel in self.favs
@@ -1561,6 +1564,7 @@ class CorralApp(App):
                     step,
                     path=self.config_path,
                     tree=self.scan_tree,
+                    among=among,
                 )
             r = res.results[0]
             if r.action == "failed":
