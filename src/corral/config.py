@@ -1177,7 +1177,11 @@ def _add_key(table, key: str, value) -> None:
     item = tomlkit.item(value)
     if at == 0 and container is table:
         item.trivia.trail = "\n\n"  # not a part of the first table's comment
-    container._insert_at(at, key, item)
+    try:
+        container._insert_at(at, key, item)
+    except (AttributeError, LookupError, TypeError, ValueError, TOMLKitError) as e:
+        # A private method, which any tomlkit release may change.
+        raise ConfigError(f"not saved, this tomlkit version can't add {key!r}: {e}") from e
     if container is not table:
         dict.__setitem__(table, key, item)
 

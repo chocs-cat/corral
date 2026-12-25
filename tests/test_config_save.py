@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from tomlkit.container import Container
 
 from corral import config
 from corral.config import ConfigError, ModelSpec
@@ -1140,3 +1141,12 @@ def test_saving_keeps_each_lines_ending(cfg_file, mixed):
     config.save(c, cfg_file)
     root = "# where my projects live\r\n"
     assert cfg_file.read_bytes() == text.replace(root, root + "scan_depth = 7\r\n").encode()
+
+
+def test_a_tomlkit_without_its_private_insert_is_a_config_error(cfg_file, monkeypatch):
+    c = config.load_file(cfg_file)
+    c.scan_depth = 7
+    monkeypatch.delattr(Container, "_insert_at")
+    with pytest.raises(ConfigError, match="not saved"):
+        config.save(c, cfg_file)
+    assert cfg_file.read_text() == HAND_WRITTEN
