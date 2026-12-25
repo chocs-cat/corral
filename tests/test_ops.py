@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from corral import config, ops
+from corral import config, goals, ops
 from corral.config import PRESETS, ConfigError, ControlTab, Pane, Utility
 from corral.herdr import HerdrError
 from corral.ops import open_detached as real_open_detached  # before the autouse fixture
@@ -1257,6 +1257,80 @@ def test_up_names_only_the_tabs_whose_harness_reads_the_command(herdr, cfg, root
     res = ops.up(herdr, cfg, root / "courses", agents=agents, prompt=go)
     assert [t.label for t in res.tabs] == want
     assert labels_in(herdr, res.workspace) == want
+
+
+# --- an orchestrator's long goal (DEC-50) ---------------------------------------
+
+LONG = "fix the login\n\nThen:\n" + "- look at every issue\n" * 100
+
+
+@pytest.mark.parametrize(
+    ("spec", "command", "goal", "words"),
+    [
+        ("opus/high", " /corral:orchestrator", f"unattended keep {LONG}", "unattended keep "),
+        ("sol/high", "$corral:orchestrator", f"close unattended {LONG}", "close unattended "),
+        ("opus/high", " /corral:orchestrator", "two\nlines", ""),
+        ("opus/high", " /corral:orchestrator", "x" * 600, ""),
+        # Only the skill can tell this isn't the word: the file has it all.
+        ("opus/high", " /corral:orchestrator", "close old issues\nand PRs", "close "),
+        (
+            "opus/high",
+            " /corral:orchestrator",
+            "unattended upgrades fail on Debian\nfix them",
+            "unattended ",
+        ),
+        # Only the words the goal starts with are on the line.
+        ("opus/high", " /corral:orchestrator", "keep fix it\nunattended close", "keep "),
+        ("opus/high", " /corral:orchestrator", "fix it\nunattended\nkeep going", ""),
+    ],
+)
+def test_a_long_orchestrator_goal_goes_in_a_file(
+    herdr, cfg, root, clock, tmp_path, monkeypatch, spec, command, goal, words
+):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    [res] = ops.tab(herdr, cfg, [spec], ws=ws, prompt=f"{command} {goal}")
+    assert (res.label, res.prompted) == ("💎", True)
+    [file] = (tmp_path / "state/corral/goals").iterdir()
+    assert herdr.prompts == [(res.pane, f"{command} {words}{goals.POINTER}{file}")]
+    assert file.read_text() == goal.rstrip() + "\n"
+    assert file.stat().st_mode & 0o777 == 0o600
+    assert file.parent.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize(
+    ("prompt", "sent"),
+    [
+        (" /corral:orchestrator keep fix it", " /corral:orchestrator keep fix it"),
+        ("\n/corral:orchestrator\nfix it\n", " /corral:orchestrator fix it"),
+        (f"Do this: {LONG}", f"Do this: {LONG}"),  # any other prompt goes as written
+        (f" /review {LONG}", f" /review {LONG}"),
+    ],
+)
+def test_other_prompts_need_no_file(herdr, cfg, root, clock, tmp_path, monkeypatch, prompt, sent):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    [res] = ops.tab(herdr, cfg, ["opus/high"], ws=ws, prompt=prompt)
+    assert herdr.prompts == [(res.pane, sent)]
+    assert not (tmp_path / "state").exists()
+
+
+def test_a_goal_that_cannot_be_written_is_reported(herdr, cfg, root, clock, tmp_path, monkeypatch):
+    (tmp_path / "state").write_text("in the way")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    [res] = ops.tab(herdr, cfg, ["opus/high"], ws=ws, prompt=f" /corral:orchestrator {LONG}")
+    assert (res.action, res.prompted, res.failed) == ("added", False, True)
+    assert "can't write the goal" in res.prompt_error
+    assert herdr.prompts == []
+
+
+def test_writing_a_goal_clears_out_old_ones(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    old, recent = goals.store("old"), goals.store("recent")
+    os.utime(old, (0, 0))
+    new = goals.store("new")
+    assert set(new.parent.iterdir()) == {recent, new}
 
 
 # --- favorite commands (DEC-37) -------------------------------------------------

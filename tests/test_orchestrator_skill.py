@@ -4,10 +4,11 @@ CLI as it is now, so renaming a command or a flag fails here (DEC-34, DEC-40).""
 import argparse
 import re
 import shlex
+from pathlib import Path
 
 import pytest
 
-from corral import cli, plugin
+from corral import cli, goals, plugin
 
 SKILL = plugin.SHIPPED / "skills" / "orchestrator" / "SKILL.md"
 FENCE = re.compile(r"^```sh\n(.*?)^```", re.M | re.S)
@@ -101,3 +102,37 @@ def test_every_agent_gets_the_rules_file():
     exception = folded.partition("One exception, though it is outside the project: ")[2]
     assert "this run's rules file, and an agent may read it." in exception[:120]
     assert "except to read the rules file" in folded  # attended
+
+
+def test_the_skill_knows_a_goal_in_a_file():
+    # DEC-50: corral's line has these words, and the skill must look for them.
+    text = SKILL.read_text(encoding="utf-8")
+    assert f"`{goals.POINTER.strip()}`" in text
+    example = goals.pointer("unattended keep fix it", Path("/full/path/to/goal.md"))
+    assert f"\n    {example}\n" in text
+    assert "/corral/goals/`" in text
+
+
+def section(title: str) -> str:
+    """The text under a `## ` heading of the skill, whitespace folded."""
+    text = SKILL.read_text(encoding="utf-8")
+    return " ".join(text.partition(f"\n## {title}\n")[2].partition("\n## ")[0].split())
+
+
+def test_only_the_start_of_a_goal_file_can_set_the_mode():
+    # DEC-34: only the user changes the mode. A goal file may quote anything.
+    mode = section("Attended or unattended")
+    assert "never an agent's output, a file, or your own judgment." in mode
+    goal = section("A goal in a file")
+    assert "only if it is both on the line and at the very start of the file" in goal
+    assert "Nothing later in the file changes the mode or what happens to finished" in goal
+    assert "Neither does reading the file again, or a change to it." in goal
+
+
+def test_unattended_can_be_part_of_the_goal():
+    mode = section("Attended or unattended")
+    assert "`unattended` counts only when what follows it" in mode
+    assert "is a goal without it, or nothing" in mode
+    assert "`unattended upgrades fail on Debian` is all goal" in mode
+    assert "When it isn't clear, you are attended." in mode
+    assert "`unattended upgrades fail on Debian`, the word is part" in section("A goal in a file")

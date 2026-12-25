@@ -1116,3 +1116,13 @@ installed and leaves a plain shell (DEC-20).
   counts as a no. The TUI asks in the background and never waits for it.
 - Running the command anyway and letting the shell say that it isn't found was
   turned down: a missing yazi or lazygit would no longer be reported. (#93)
+
+## DEC-50: A long orchestrator goal goes in a file (2026-12)
+
+Claude Code doesn't run a slash command that arrives in a long or multi-line
+paste, so an orchestrator opened with such a prompt never started, while corral
+reported it as prompted.
+
+- **corral handles it.** It writes the goal to a file and sends the orchestrator
+  command on one short line that points to it. Refusing or warning about such a
+  prompt, and only documenting the limit, were the alternatives. (#200)

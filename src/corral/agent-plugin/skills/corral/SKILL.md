@@ -146,6 +146,15 @@ like `claude-orch-opus-high`. Start one only when the user asks. The words
 `unattended`, and `keep` or `close` (what happens to its finished agents' tabs),
 go before the goal, and only if the user said them.
 
+The goal can be of any length. An agent runs no command that arrives in a long
+or multi-line text, so when the prompt has a line break or more than 500
+characters corral writes the goal to a file in
+`${XDG_STATE_HOME:-$HOME/.local/state}/corral/goals/`, readable only by the
+user, and sends the command on one line that points to it, those words
+included. If the file can't be written, the agent isn't prompted
+(`prompt_error`). `herdr agent prompt` doesn't do this: with it, keep the
+command and its goal on one short line.
+
 `corral name-orchestrator --json` makes the session it runs in an orchestrator,
 the head of a *crew*, and gives its tab that name. It takes
 no target; the orchestrator skill runs it, you don't need to. The result is
