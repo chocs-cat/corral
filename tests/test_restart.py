@@ -58,6 +58,12 @@ def codex(monkeypatch, machine):
     return result
 
 
+async def listed(pilot, app) -> None:
+    """The project list has its rows: `scanned` holds before herdr has answered,
+    and until then no project is highlighted (#263)."""
+    await wait_for(pilot, lambda: app.current_rel() is not None)
+
+
 async def upgrades(pilot, app) -> UpgradeScreen:
     await wait_for(pilot, lambda: app.scanned)
     await pilot.press("U")
@@ -197,7 +203,7 @@ def waits_for(app, what: str) -> bool:
 async def test_it_waits_for_work_and_starts_none(make_app, uv, machine, held, herdr, monkeypatch):
     app = make_app()
     async with app.run_test(size=(160, 60)) as pilot:
-        await wait_for(pilot, lambda: app.scanned)
+        await listed(pilot, app)
         rel = app.current_rel()
         await pilot.press("o")
         await wait_for(pilot, held[0].is_set)
@@ -232,7 +238,7 @@ async def test_the_wait_can_be_cancelled(make_app, uv, machine, held):
     """With esc, as ctrl+q says instead of quitting (DEC-46)."""
     app = make_app()
     async with app.run_test(size=(160, 60), notifications=True) as pilot:
-        await wait_for(pilot, lambda: app.scanned)
+        await listed(pilot, app)
         await pilot.press("o")
         await wait_for(pilot, held[0].is_set)
         await upgrades(pilot, app)
