@@ -1095,6 +1095,12 @@ def _new_table(value: dict, default: dict) -> dict:
     return out
 
 
+def _lines(text: str) -> list[str]:
+    """The lines of a TOML text, with their endings. Not str.splitlines: it
+    also splits at characters a comment may contain, such as U+2028."""
+    return re.findall(r"[^\n]*\n|[^\n]+", text)
+
+
 def _text(text: str) -> Comment | Whitespace:
     """Comments and blank lines as one item of a table's body."""
     if not text.strip():
@@ -1104,7 +1110,7 @@ def _text(text: str) -> Comment | Whitespace:
 
 def _add_text(body: list, text: str) -> None:
     """Add comments and blank lines to the end of a body, an item a line."""
-    body.extend((None, _text(line)) for line in text.splitlines(keepends=True))
+    body.extend((None, _text(line)) for line in _lines(text))
 
 
 def _end_of(body: list) -> list:
@@ -1124,7 +1130,7 @@ def _cut_trailing(body: list) -> tuple[str, str]:
     into whatever follows the table; with no blank line, all of it does."""
     lines: list[str] = []
     while body and body[-1][0] is None:
-        lines[:0] = body.pop()[1].as_string().splitlines(keepends=True)
+        lines[:0] = _lines(body.pop()[1].as_string())
     blank = next((n for n, line in enumerate(lines) if not line.strip()), 0)
     return "".join(lines[:blank]), "".join(lines[blank:])
 
@@ -1142,7 +1148,7 @@ def _cut_end(doc, body: list) -> tuple[str, str]:
 def _split_above(text: str) -> tuple[str, str]:
     """Split the text before a header: what stands on its own, and the
     comment directly above the header."""
-    lines = text.splitlines(keepends=True)
+    lines = _lines(text)
     n = len(lines)
     while n and lines[n - 1].lstrip().startswith("#"):
         n -= 1
@@ -1773,7 +1779,7 @@ def _place_tabs(text: str, tabs: str) -> str:
         before = before.rstrip("\n") + "\n\n" if before.strip() else ""
         return before + ("" if TABS_COMMENT in before else TABS_COMMENT) + tabs
     if FIRST_MARK in tabs:
-        lines = before.splitlines(keepends=True)
+        lines = _lines(before)
         n = len(lines)
         while n and lines[n - 1].lstrip().startswith("#"):
             n -= 1
@@ -1879,7 +1885,7 @@ def _with_endings(text: str, old: str) -> str:
     line kept has its own, and a new one has the most common."""
     if "\r\n" not in old:
         return text
-    before, after = old.splitlines(keepends=True), text.splitlines(keepends=True)
+    before, after = _lines(old), _lines(text)
     crlf = sum(line.endswith("\r\n") for line in before) * 2 >= len(before)
     out = [line.replace("\n", "\r\n") if crlf else line for line in after]
     same = difflib.SequenceMatcher(

@@ -1143,6 +1143,25 @@ def test_saving_keeps_each_lines_ending(cfg_file, mixed):
     assert cfg_file.read_bytes() == text.replace(root, root + "scan_depth = 7\r\n").encode()
 
 
+@pytest.mark.parametrize("char", ["\u2028", "\u2029", "\x85"], ids=["2028", "2029", "85"])
+@pytest.mark.parametrize("form", [*LISTS, "tabs"])
+def test_a_comment_with_a_unicode_line_separator_stays_whole(tmp_path, form, char):
+    comment = f"# pasted{char}text\n"
+    if form == "tabs":
+        tab = '[[control_center.tabs]]\nname = "{}"\ncommand = "x"\n'
+        text = f"{comment}{tab.format('a')}{comment}\n{comment}{tab.format('b')}"
+
+        def change(c: config.Config) -> None:
+            tabs = c.control_center.tabs
+            c.control_center = replace(c.control_center, tabs=tabs[::-1])
+    else:
+        text = LISTS[form].replace("note = 1  # mine\n", "note = 1  # mine\n" + comment)
+        change = edit_list(form, lambda old, new: (*old, new))
+    out = save_text(tmp_path, text, change)
+    assert out.count(comment) == text.count(comment)
+    assert out.count(char) == text.count(char)
+
+
 def test_a_tomlkit_without_its_private_insert_is_a_config_error(cfg_file, monkeypatch):
     c = config.load_file(cfg_file)
     c.scan_depth = 7
