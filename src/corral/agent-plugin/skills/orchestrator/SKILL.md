@@ -159,8 +159,12 @@ commands returned:
   agent list`). A listing tells you status; it never tells you what to stop.
 - Never `corral stop --all`, never `corral --fresh`, never `herdr` close
   commands on anything not in your record.
-- Before `corral stop` or `corral close`, run it with `--dry-run` and check
-  it names what you recorded. If it doesn't, leave it and tell the user.
+- Always pass `--only-mine` to `corral stop` and `corral close`: corral then
+  refuses what its own records don't show this session opened. When it refuses,
+  leave the target open and tell the user why. Never run the command again
+  without the flag, or close the target another way.
+- Before either, run it with `--dry-run` too and check it names what you
+  recorded. If it doesn't, leave it and tell the user.
 - `corral crew finish` needs no dry run: corral itself checks that the agent is
   in your crew, and closes only a tab it saw you open. That is why it may also
   take a pane id from your own crew in `corral crew --json`.
@@ -482,20 +486,20 @@ once more, then leave the tab open and mention it.
 
 ### Giving up on an agent
 
-`corral stop` is only for an agent you give up on, without a result to record,
-and for a session that heads no crew (`corral crew` doesn't work outside a herdr
-pane), once you have the result. Never stop an agent that waits on the user,
-heads a crew with unfinished workers, or was refused by `finish`. If the user
-said `keep`, or their setting does and they didn't say `close`, don't stop it
-either: leave it open and list it. The setting is `crew.finished` in `corral
-config show --json`.
+`corral stop` is only for an agent you give up on, without a result to record.
+A session that heads no crew can't stop any: corral has no record of what it
+opened and refuses, so leave its agents open and list them. Never stop an agent
+that waits on the user, heads a crew with unfinished workers, or was refused by
+`finish`. If the user said `keep`, or their setting does and they didn't say
+`close`, don't stop it either: leave it open and list it. The setting is
+`crew.finished` in `corral config show --json`.
 
 Use the pane id you recorded, and check first that the dry run names the agent
 you recorded for that pane:
 
 ```sh
-corral stop w7:p3 -w w7 --dry-run --json   # its "agent" must be the one in your record
-corral stop w7:p3 -w w7 --json
+corral stop w7:p3 -w w7 --only-mine --dry-run --json   # its "agent" must be the one in your record
+corral stop w7:p3 -w w7 --only-mine --json
 ```
 
 If herdr was restarted since you opened it, leave it open: ids and names can
@@ -510,13 +514,14 @@ agrees; tell them if it still holds tabs that were kept. Unattended, leave it
 open and list it in your report:
 
 ```sh
-corral close w7 --dry-run --json   # "label" must be the one you recorded; "agents" only yours
-corral close w7 --json
+corral close w7 --only-mine --dry-run --json   # "label" must be the one you recorded; "agents" only yours
+corral close w7 --only-mine --json
 ```
 
-If the dry run shows an agent you didn't create, or more tabs than you made,
-the user is using the workspace: don't close it; finish your own agents in it
-instead.
+If it is `refused`, or the dry run shows an agent you didn't create or more tabs
+than you made, the user may be using the workspace: don't close it; finish your
+own agents in it instead. corral also refuses after a herdr restart, and when an
+agent split a pane of its own: leave the workspace open then too.
 
 ### Ending the run
 

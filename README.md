@@ -157,6 +157,7 @@ corral herdr install                    # make it: shows the change and asks fir
 corral herdr remove                     # take that out again
 corral stop "Opus•high"                 # by tab label, agent name or pane id
 corral close courses --dry-run          # what closing would take with it
+corral close w5 --only-mine             # for an orchestrator: only if it opened all of it
 corral reveal shop/api                  # open its folder in Finder (xdg-open on Linux)
 corral ls                               # projects, workspaces, agents
 corral favorite shop/api                # mark a favorite; `corral ls --favorites` lists them
@@ -243,6 +244,14 @@ one put in with `add`. After a herdr restart it closes only an agent back in the
 same session, which herdr can tell when its integration for that agent is
 installed (`herdr integration status`). An agent kept open and given more work
 counts as unfinished again.
+
+`corral stop` and `corral close` stop and close whatever you name. With
+`--only-mine`, which the orchestrator skill always passes, they refuse what the
+records don't show the calling session opened: an agent that isn't in its crew
+or was put in with `add`, a workspace it didn't create, and one it created that
+now also holds a tab, a pane or an agent of someone else's. They refuse too when
+the records can't tell, as after a herdr restart, and in a session that heads no
+crew. A refusal says why, and the command exits `1`.
 
 After `end`, a crew is forgotten when its last tab closes. If the
 orchestrator's own tab closes first, its agents stay a crew without an
@@ -736,7 +745,8 @@ The `corral` plugin gives coding agents two skills:
 - [`orchestrator`](src/corral/agent-plugin/skills/orchestrator/SKILL.md) turns a session into an
   orchestrator: it spawns agent sessions through corral with a task each,
   watches them, reads what they produced and decides what comes next. It
-  stops and closes only the workspaces and agents it created. It runs only
+  stops and closes only the workspaces and agents it created, which corral
+  checks (`--only-mine`). It runs only
   when you invoke it: `/corral:orchestrator` in Claude Code,
   `$corral:orchestrator` in Codex. Before it spawns anything it writes one
   rules file for the run, which every agent reads first: the goal, what you

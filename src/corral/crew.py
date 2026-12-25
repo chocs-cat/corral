@@ -166,6 +166,11 @@ class Crew:
     ended: bool = False
     spaces: list[Space] = field(default_factory=list)
     workers: list[Worker] = field(default_factory=list)
+    # The terminals of the other panes corral opened for it: utility tabs, and
+    # tabs whose agent didn't start. A herdr restart drops them all, as nothing
+    # then proves whose pane it is. Kept here and not in Space, whose fields an
+    # older corral reads strictly.
+    opened: list[str] = field(default_factory=list)
 
     def set_goal(self, text: str, crews: list[Crew]) -> None:
         """Set the run's goal, as the latest of all `crews`'."""
@@ -180,6 +185,45 @@ class Crew:
 
     def unfinished(self) -> list[Worker]:
         return [w for w in self.workers if w.open and not w.finished]
+
+    def not_its_agent(self, pane: str, snap: Snapshot) -> str:
+        """Why `pane` can't be taken for one corral saw this crew's session
+        open for an agent, with that agent or none in it; "" when it can. The
+        records must be reconciled with `snap`."""
+        w = next((w for w in self.workers if w.open and w.pane == pane), None)
+        if w is None:
+            return f"the crew records don't show that this session opened {pane}"
+        if w.added:
+            return f"{pane} was put in the crew with `add`: corral didn't see it opened"
+        if w.unproven:
+            return f"herdr restarted, and corral can't tell whether this session opened {pane}"
+        # corral names every agent it starts, and herdr drops the name once the
+        # agent exits, another takes the pane, or herdr restarts.
+        if (a := snap.agent_in(pane)) and not a.name:
+            return f"corral can't tell whether it started the agent now in {pane}"
+        return ""
+
+    def not_its_space(self, ws: str, snap: Snapshot) -> str:
+        """Why workspace `ws` can't be taken for one this crew's session
+        created that holds nothing else, or "" when it can."""
+        if not any(s.id == ws for s in self.spaces):
+            return f"the crew records don't show that this session created {ws}"
+        for a in snap.agents:
+            if a.workspace_id == ws and (why := self.not_its_agent(a.pane_id, snap)):
+                return f"it holds an agent that may not be this session's: {why}"
+        tabs = {t.id: t.label for t in snap.tabs_in(ws)}
+        panes = [p for p in snap.panes if p.workspace_id == ws]
+        for p in panes:
+            if not (p.terminal_id and p.terminal_id in self.opened) and self.not_its_agent(
+                p.id, snap
+            ):
+                return (
+                    f"it holds a pane the crew records don't show this session opened: {p.id}, "
+                    f"in tab '{tabs.get(p.tab_id, p.tab_id)}'"
+                )
+        if not tabs or tabs.keys() - {p.tab_id for p in panes}:
+            return "herdr doesn't say what all its tabs hold"
+        return ""
 
 
 def new_crew(head: Seat) -> Crew:
@@ -203,6 +247,7 @@ def reconcile(crews: list[Crew], snap: Snapshot) -> None:
     for c in crews:
         if c.head and not c.head.look(snap):
             c.head = None
+        c.opened = [t for t in c.opened if t in terminals]
         # After a restart, an id under another name is another workspace's.
         c.spaces = [
             Space(w.id, w.label)
@@ -270,6 +315,7 @@ def _from_data(data: dict) -> list[Crew]:
             ended=c["ended"],
             spaces=[Space(**s) for s in c["spaces"]],
             workers=[Worker(**w) for w in c["workers"]],
+            opened=c.get("opened", []),  # as goal_no
         )
         for c in data["crews"]
     ]

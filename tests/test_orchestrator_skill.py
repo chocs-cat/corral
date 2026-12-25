@@ -65,8 +65,8 @@ def test_the_skill_shows_the_whole_run():
         "corral crew finish w7:p3 --json",
         "corral crew finish w7:p3 --keep",
         "corral crew finish w7:p3 --close",
-        "corral stop w7:p3 -w w7 --dry-run",
-        "corral close w7 --dry-run",
+        "corral stop w7:p3 -w w7 --only-mine --dry-run",
+        "corral close w7 --only-mine --dry-run",
         "corral crew end",
     ):
         assert any(c.startswith(start) for c in shown()), start
@@ -77,6 +77,15 @@ def test_the_skill_shows_the_whole_run():
 )
 def test_a_command_that_is_gone_would_fail(command):
     assert not parses(command)
+
+
+def test_every_stop_and_close_is_held_to_what_the_session_opened():
+    # DEC-54. Shell examples only: prose names the bare commands.
+    text = SKILL.read_text(encoding="utf-8")
+    lines = "".join(FENCE.findall(text)).splitlines()
+    commands = [c for c in lines if c.startswith(("corral stop", "corral close"))]
+    assert commands
+    assert all("--only-mine" in c for c in commands)
 
 
 def test_every_agent_gets_the_rules_file():

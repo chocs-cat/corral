@@ -317,6 +317,7 @@ def cmd_stop(ctx: Ctx) -> int:
         a.target,
         ws=a.workspace,
         all_=a.all,
+        only_mine=a.only_mine,
         dry_run=a.dry_run,
         report=ctx.report,
     )
@@ -328,7 +329,12 @@ def cmd_close(ctx: Ctx) -> int:
     a = ctx.args
     ctx.need_herdr()
     res = ops.close(
-        ctx.herdr, a.workspace, include_self=a.include_self, dry_run=a.dry_run, report=ctx.report
+        ctx.herdr,
+        a.workspace,
+        include_self=a.include_self,
+        only_mine=a.only_mine,
+        dry_run=a.dry_run,
+        report=ctx.report,
     )
     ctx.emit(res)
     return EXIT_OK if all(r.ok for r in res) else EXIT_FAILED
@@ -1303,6 +1309,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="every running <Model>•<effort> tab in the workspace (not an orchestrator's)",
     )
+    st.add_argument(
+        "--only-mine",
+        action="store_true",
+        help="refuse an agent this orchestrator's crew records don't show it opened",
+    )
     st.add_argument("-n", "--dry-run", action="store_true", help="report only")
     st.set_defaults(func=cmd_stop)
 
@@ -1316,6 +1327,12 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("workspace", nargs="+", help="workspace id or exact label")
     cl.add_argument(
         "--include-self", action="store_true", help="allow closing the workspace this runs in"
+    )
+    cl.add_argument(
+        "--only-mine",
+        action="store_true",
+        help="refuse a workspace this orchestrator's crew records don't show it created, or "
+        "that holds a pane or agent they don't show it opened",
     )
     cl.add_argument("-n", "--dry-run", action="store_true", help="report only")
     cl.set_defaults(func=cmd_close)

@@ -306,6 +306,7 @@ corral stop "Opus•high" -w w5 --json         # by tab label, agent name, or pa
 corral stop --all -w w5 --json               # every running <Model>•<effort> tab in w5
 corral close courses --dry-run --json        # what would go: tabs, running agents
 corral close w5 --json                       # by id or exact label
+corral close w5 --only-mine --json           # an orchestrator: only what it opened itself
 ```
 
 Stopping closes the agent's pane; herdr has no `agent stop`. When the user says
@@ -320,6 +321,16 @@ refuses a label that several workspaces share, and refuses the workspace you
 are running in unless `--include-self` is passed. Don't close anything the
 user didn't ask you to close. Their own sessions, possibly including yours,
 live in these workspaces.
+
+`--only-mine`, on both, is for a session that heads a crew. It refuses
+(`action: "refused"`, the reason in `error`, exit `1`) any target the crew
+records don't show this session opened: an agent that isn't its worker or was put
+in with `crew add`, a workspace it didn't create, and one it created that holds
+any other pane or agent, even one split beside a worker. It refuses as well when
+the records can't tell (after a herdr restart, or when they can't be read) and in
+a session that heads no crew; outside a herdr pane it exits `2`. Several targets
+are judged one by one, and with `stop --all` each agent is. Never repeat a refused
+command without the flag: leave the target open and tell the user.
 
 ## Starting fresh
 
