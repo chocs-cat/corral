@@ -18,7 +18,7 @@ import sys
 import tempfile
 import time
 import tomllib
-from collections.abc import Callable, Collection, Generator, Mapping
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
@@ -154,12 +154,12 @@ class StopResult:
     target: str
     pane: str = ""
     agent: str = ""
-    action: str = ""  # stopped | would-stop | failed
+    action: str = ""  # stopped | would-stop | refused | failed
     error: str = ""
 
     @property
     def ok(self) -> bool:
-        return self.action != "failed"
+        return self.action in ("stopped", "would-stop")
 
 
 @dataclass
@@ -495,11 +495,13 @@ def _record(
     *,
     pane: str = "",
     space: str = "",
+    others: Sequence[str] = (),
     issue: int | None = None,
     pr: int | None = None,
 ) -> bool:
     """When this session heads a crew, record in it the agent it just opened
-    in `pane`, or the workspace `space` it created. Returns whether it did.
+    in `pane`, the workspace `space` it created, or the panes `others` it
+    opened that hold no agent. Returns whether it did.
     A record that can't be read or written is reported, and never raised: the
     agent matters more than its place in the list."""
     if not in_pane():
@@ -521,17 +523,23 @@ def _record(
                 worker.follow(p, snap)
                 mine.workers.append(worker)
                 mine.ended = False
+            mine.opened += [p.terminal_id for p in snap.panes if p.id in others and p.terminal_id]
     except (CrewError, HerdrError) as e:
-        report(f"  FAILED to record {pane or space} in this session's crew — {e}", error=True)
+        what = pane or space or ", ".join(others)
+        report(f"  FAILED to record {what} in this session's crew — {e}", error=True)
         return False
-    _show_crews(h, cfg, report)
+    if pane or space:
+        _show_crews(h, cfg, report)
     return True
 
 
 def _record_tab(
     h: Herdr, cfg: Config, report: Report, res: TabResult, issue: int | None, pr: int | None
 ) -> None:
-    """Record the agent tab `res` when this command added it (DEC-40)."""
+    """Record the agent tab `res` when this command added it (DEC-40), or the
+    pane it left at a shell when the agent didn't start."""
+    if res.action == "failed" and res.pane:
+        _record(h, cfg, report, others=[res.pane])
     if res.action != "added" or not res.agent:
         return
     if not _record(h, cfg, report, pane=res.pane, issue=issue, pr=pr) and (issue or pr):
@@ -1721,13 +1729,21 @@ def can_run(command: str, folder: Path, report: Report) -> bool:
 
 
 def build_utility_tab(
-    h: Herdr, cfg: Config, tab: str, root_pane: str, cwd: str, label: str, report: Report
+    h: Herdr,
+    cfg: Config,
+    tab: str,
+    root_pane: str,
+    cwd: str,
+    label: str,
+    report: Report,
+    opened: list[str] | None = None,
 ) -> tuple[str, str]:
     """Label the tab and build the configured panes from its single one, in
     list order: each later pane splits an earlier one (DEC-27). Runs each
     pane's command (a git-only pane's only inside a git work tree). Returns
     the pane left with the focus, and the commands herdr wouldn't launch and
-    why ("" if none): a failure, unlike a command skipped on purpose."""
+    why ("" if none): a failure, unlike a command skipped on purpose. `opened`
+    gets every pane of the tab."""
     u = cfg.utility
     focused = u.focused()
     h.rename_tab(tab, label)
@@ -1745,6 +1761,8 @@ def build_utility_tab(
             focus=pane.name == focused.name,
             ratio=(100 - pane.percent) / 100,
         )
+    if opened is not None:
+        opened += ids.values()
     errors: list[str] = []
     in_git: bool | None = None  # asked once, and only if a git-only pane needs it
     for pane in u.panes:
@@ -1970,11 +1988,14 @@ def up(
     report(f"workspace {ws} '{label}' -> {cwd}")
     _record(h, cfg, report, space=ws)
     res = UpResult(ws, label, cwd, "created")
+    opened = []
     if cfg.utility.enabled:
-        _, error = build_utility_tab(h, cfg, tab1, pane1, cwd, label, report)
+        _, error = build_utility_tab(h, cfg, tab1, pane1, cwd, label, report, opened)
         res.tabs.append(TabResult(label, "failed" if error else "added", pane=pane1, error=error))
     else:
         h.rename_tab(tab1, label)
+        opened.append(pane1)
+    _record(h, cfg, report, others=opened)
     snap = h.snapshot()
     for s in specs:
         res.tabs.append(
@@ -2122,6 +2143,26 @@ def resolve_agent(h: Herdr, snap: Snapshot, target: str, ws: str) -> list[tuple[
     return [(a.pane_id, a.name) for t in tabs if (a := snap.agent_on_tab(t.id))]
 
 
+def _look_for_mine(h: Herdr) -> tuple[Snapshot, Crew | None, str]:
+    """herdr as it is now, and the crew this session heads, for `only_mine`
+    (DEC-54); or no crew, and why nothing can be shown to be this session's.
+    Changes no record. They are read before herdr is, so an agent recorded
+    meanwhile is refused, never one that has gone taken for another."""
+    if not in_pane():
+        raise ConfigError("--only-mine: not running inside a herdr pane")
+    found, unknown = [], ""
+    try:
+        found = crew.load(h.socket())
+    except CrewError as e:
+        unknown = str(e)
+    snap = h.snapshot()
+    crew.reconcile(found, snap)
+    mine = crew.headed_by(found, h.own_pane())
+    if mine and mine.head and mine.head.unproven:
+        mine, unknown = None, "herdr restarted, and corral can't tell whose crew this session heads"
+    return snap, mine, unknown or "this session heads no crew, so no record shows what it opened"
+
+
 def stop(
     h: Herdr,
     cfg: Config,
@@ -2129,6 +2170,7 @@ def stop(
     *,
     ws: str | None = None,
     all_: bool = False,
+    only_mine: bool = False,
     dry_run: bool = False,
     report: Report = _quiet,
 ) -> list[StopResult]:
@@ -2136,7 +2178,10 @@ def stop(
     stop an agent; there is no `herdr agent stop`.
 
     `all_` stops the running "Model•effort" tabs and reports every other
-    agent in the workspace, such as an orchestrator, as left running (DEC-36)."""
+    agent in the workspace, such as an orchestrator, as left running (DEC-36).
+
+    `only_mine` refuses each agent the crew records don't show this session
+    opened (DEC-54)."""
     ws = ws or self_workspace()
     if all_ and targets:
         raise ConfigError("--all and explicit targets are mutually exclusive")
@@ -2146,7 +2191,7 @@ def stop(
         )
     if all_ and not ws:
         raise ConfigError("no --workspace given and not running inside a herdr pane")
-    snap = h.snapshot()
+    snap, mine, unknown = _look_for_mine(h) if only_mine else (h.snapshot(), None, "")
 
     todo: list[tuple[str, str, str]] = []  # (target, pane, name)
     out: list[StopResult] = []
@@ -2186,6 +2231,10 @@ def stop(
 
     for target, pane, name in todo:
         tag = f"{target} ({name})" if name and name != target else target
+        if only_mine and (why := mine.not_its_agent(pane, snap) if mine else unknown):
+            report(f"  REFUSED {tag} ({pane}) — {why} (--only-mine)", error=True)
+            out.append(StopResult(target, pane, name, "refused", why))
+            continue
         if dry_run:
             report(f"  would stop {tag} ({pane})")
             out.append(StopResult(target, pane, name, "would-stop"))
@@ -2207,15 +2256,19 @@ def close(
     targets: list[str],
     *,
     include_self: bool = False,
+    only_mine: bool = False,
     dry_run: bool = False,
     report: Report = _quiet,
 ) -> list[CloseResult]:
     """Close whole workspaces -- every tab, pane and agent in them. A target
     is a workspace id or an exact label; a label several workspaces share is
-    refused. The workspace this runs in is refused unless include_self."""
+    refused. The workspace this runs in is refused unless include_self.
+
+    `only_mine` refuses each workspace the crew records don't show this session
+    created, or that holds a pane or agent they don't show it opened (DEC-54)."""
     if not targets:
         raise ConfigError("name a workspace")
-    snap = h.snapshot()
+    snap, mine, unknown = _look_for_mine(h) if only_mine else (h.snapshot(), None, "")
     me = self_workspace()
     out = []
     for target in targets:
@@ -2244,6 +2297,9 @@ def close(
                 error=True,
             )
             res.action = "refused"
+        elif only_mine and (why := mine.not_its_space(w.id, snap) if mine else unknown):
+            report(f"  REFUSED {w.id} '{w.label}' — {why} (--only-mine)", error=True)
+            res.action, res.error = "refused", why
         elif dry_run:
             report(f"  would close {w.id} '{w.label}' — {detail}")
             res.action = "would-close"

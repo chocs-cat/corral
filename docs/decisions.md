@@ -1162,3 +1162,18 @@ couldn't be scrolled, while the log kept 10 of the 24 rows.
 - **Escape goes back one step** in Add agent (`a`) and in `c`, whose steps run
   the other way round, **and cancels on the first.** Having it cancel everything
   from any step, as before, was turned down. (#172)
+
+## DEC-54: `--only-mine` holds stop and close to what the session opened (2026-12)
+
+DEC-34 lets an orchestrator stop and close only what it created, which was only
+an instruction. The crew records (DEC-40) let corral check it.
+
+- **`corral stop` and `corral close` take `--only-mine`,** which refuses a target
+  the records don't show the calling session opened. The orchestrator skill
+  passes it each time. Without the flag nothing changes, for the user or for any
+  other session. Turning the check on for a whole session, with an environment
+  variable, was the alternative.
+- **A workspace that also holds a tab or an agent the session didn't open is
+  refused,** though the session created it.
+- **When the records can't tell, it refuses,** such as after a herdr restart.
+  (#145)
