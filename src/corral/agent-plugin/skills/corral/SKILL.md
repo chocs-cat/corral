@@ -431,8 +431,23 @@ are top-level, from 1000 to 300000. `[crew] finished` (`"close"`, or `"keep"`)
 says whether `corral crew finish` closes the worker's tab, `group` whether
 herdr's agents list keeps crews together, and `pr_toasts` whether herdr
 announces a new pull request. People can also change every setting from the TUI's settings screen
-(press `,`), so point a user there rather than hand-editing the file for them
+(press `,`), so point a user there rather than changing the file for them
 unless they ask.
+
+When they ask, `corral config set KEY VALUE` changes one setting that holds a
+single value, checked and saved as the settings screen does it, and
+`corral config get KEY` reads one. The keys: `root`, `scan_depth`,
+`nested_folders`, `orchestrator_tab`, `refresh_seconds`, `agent_timeout_ms`,
+`shell_timeout_ms`, `utility.enabled`, `harnesses.claude.command`,
+`harnesses.codex.command`, `plugin.install`, `herdr.offer`, `upgrade.check`,
+`crew.finished`, `crew.group` and `crew.pr_toasts`. A switch is `true` or
+`false`; `""` empties a text setting. Lists are left out, and asking for one
+says where to change it. Both read the file's value (or the default), not a
+`--root` or `$CORRAL_ROOT`, which is never saved. `get --json` prints `{key,
+value, file, override}`: `file` is null when there is no config file, and
+`override` is the root this run uses instead of the file's, else null.
+`set --json` adds `before` and `action` (`changed` or `unchanged`). An unknown
+key or a refused value exits 2 and changes nothing.
 
 `[[utility.panes]]` lists the utility tab's panes in the order they're
 built: each has a `name` and a `command` (`""` is a plain shell), and every

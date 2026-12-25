@@ -2845,6 +2845,171 @@ def save_settings(base: Config, edited: Config, path: Path) -> Config:
     return merged
 
 
+# --- single settings (DEC-56) --------------------------------------------------
+
+# What `corral config get` and `set` take, and where Config has it: its field,
+# or None for one of a table within it (_setting and _with_setting).
+SETTINGS: dict[str, str | None] = {
+    "root": "root",
+    "scan_depth": "scan_depth",
+    "nested_folders": "nested_folders",
+    "orchestrator_tab": "orchestrator_tab",
+    "refresh_seconds": "refresh_seconds",
+    "agent_timeout_ms": "agent_timeout_ms",
+    "shell_timeout_ms": "shell_timeout_ms",
+    "utility.enabled": None,
+    **{f"harnesses.{name}.command": None for name in config.HARNESS_NAMES},
+    "plugin.install": "plugin_install",
+    "herdr.offer": "herdr_offer",
+    "upgrade.check": "upgrade_check",
+    "crew.finished": "crew_finished",
+    "crew.group": "crew_group",
+    "crew.pr_toasts": "crew_pr_toasts",
+}
+
+# The lists, which they leave out, and where to change each instead.
+_SCREEN = "in the TUI's settings screen (`,`), {} tab"
+LISTS = {
+    "favorites": "with `corral favorite [--remove] TARGET`",
+    "favorite_commands": _SCREEN.format("Agents"),
+    "default_agents": _SCREEN.format("Agents"),
+    "models": _SCREEN.format("Models"),
+    "hide_models": _SCREEN.format("Models"),
+    "prune": _SCREEN.format("Advanced"),
+    "prune_extra": _SCREEN.format("Advanced"),
+    "control_center": _SCREEN.format("Control Center"),
+    **{f"utility.{key}": _SCREEN.format("Utility") for key in ("panes", *config.SHORTHAND_KEYS)},
+}
+
+# The settings herdr's sidebar shows at once (config.load_sidebar).
+_SIDEBAR_SETTINGS = ("orchestrator_tab", "crew.group")
+
+
+@dataclass
+class SettingResult:
+    key: str
+    value: bool | int | float | str  # the config file's, or the default
+    file: str | None = None  # None: there is no config file
+    override: str | None = None  # for `root`: what this run uses instead (DEC-5)
+
+
+@dataclass
+class SettingChange(SettingResult):
+    before: bool | int | float | str = ""
+    action: str = "unchanged"  # changed | unchanged
+
+
+def _check_key(key: str) -> None:
+    """ConfigError, saying where to look instead, unless `key` is in SETTINGS."""
+    if key in SETTINGS:
+        return
+    for name, where in LISTS.items():
+        if key == name or key.startswith((f"{name}.", f"{name}[")):
+            raise ConfigError(
+                f"{key}: `corral config get` and `set` take single values only; change "
+                f"{name} {where}, or in the config file. `corral config show` prints it"
+            )
+    inside = [k for k in SETTINGS if k.startswith(f"{key}.")]
+    if inside:
+        raise ConfigError(f"{key}: a group of settings; name one: {', '.join(inside)}")
+    raise ConfigError(f"unknown setting '{key}' (known: {', '.join(SETTINGS)})")
+
+
+def _setting(cfg: Config, key: str) -> bool | int | float | str:
+    if name := SETTINGS[key]:
+        value = getattr(cfg, name)
+        return str(value) if isinstance(value, Path) else value
+    if key == "utility.enabled":
+        return cfg.utility.enabled
+    return cfg.harnesses[key.split(".")[1]].command
+
+
+def _with_setting(cfg: Config, key: str, value: bool | int | float | str | Path) -> Config:
+    if name := SETTINGS[key]:
+        return replace(cfg, **{name: value})
+    if key == "utility.enabled":
+        return replace(cfg, utility=replace(cfg.utility, enabled=bool(value)))
+    harness = key.split(".")[1]
+    command = config.HarnessSettings(str(value))
+    return replace(cfg, harnesses={**cfg.harnesses, harness: command})
+
+
+def _parse_setting(key: str, text: str) -> bool | int | float | str | Path:
+    """`text` as a value for `key`, held to what the settings screen's field for
+    it can hold; save_settings checks the rest."""
+    text = text.strip()
+    default = _setting(Config(builtin_models=()), key)
+    if isinstance(default, bool):
+        if text not in ("true", "false"):
+            raise ConfigError(f"{key}: expected true or false, got '{text}'")
+        return text == "true"
+    if isinstance(default, int | float):
+        try:
+            value = type(default)(text)
+        except ValueError:
+            kind = "whole number" if isinstance(default, int) else "number"
+            raise ConfigError(f"{key}: expected a {kind}, got '{text}'") from None
+        low, high = config.RANGES[key]
+        if not low <= value <= high:
+            raise ConfigError(f"{key}: use {low} to {high}")
+        return value
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        raise ConfigError(f"{key}: expected one line of plain text")
+    if key == "crew.finished" and text not in config.CREW_FINISHED:
+        raise ConfigError(f"{key}: expected {' or '.join(config.CREW_FINISHED)}, got '{text}'")
+    if key == "root":
+        if not text:
+            raise ConfigError("root: enter a folder")
+        # Absolute: a relative one would mean another folder at the next run.
+        return config.expand_root(text).absolute()
+    return text
+
+
+def get_setting(key: str, path: Path, override: str | None = None) -> SettingResult:
+    """A single setting as the settings screen shows it: the config file's, or
+    the default. `override` is the root this run uses instead, if any."""
+    _check_key(key)
+    cfg = config.load_file(path)
+    return SettingResult(
+        key,
+        _setting(cfg, key),
+        str(cfg.path) if cfg.path else None,
+        override if key == "root" else None,
+    )
+
+
+def set_setting(
+    h: Herdr,
+    key: str,
+    text: str,
+    path: Path,
+    override: str | None = None,
+    *,
+    report: Report = _quiet,
+) -> SettingChange:
+    """Change a single setting in the config file at `path`, checked and saved
+    as the settings screen does (DEC-56). Everything starts from the file, never
+    from the session's settings, so a root override can't reach it (DEC-5).
+    ConfigError, with nothing written, when the value or the file is no good.
+    herdr's sidebar then shows the change, if herdr runs and corral is connected."""
+    _check_key(key)
+    value = _parse_setting(key, text)
+    base = config.load_file(path)
+    saved = save_settings(base, _with_setting(base, key, value), path)
+    res = SettingChange(
+        key,
+        _setting(saved, key),
+        str(path),
+        override if key == "root" else None,
+        before=_setting(base, key),
+    )
+    if res.value != res.before:
+        res.action = "changed"
+        if key in _SIDEBAR_SETTINGS and h.available():
+            _show_crews(h, saved, report)
+    return res
+
+
 def favorite_projects(cfg: Config, tree: Tree) -> list[str]:
     """The labels of the scanned projects that are favorites, in the list's
     order, each once. An entry that matches no project is skipped (DEC-32)."""

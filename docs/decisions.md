@@ -1190,3 +1190,12 @@ for that agent, and nothing in corral said when one was missing or out of date.
   explicit command and `--yes`, as with `corral herdr install`.
 - **corral says nothing about it when the user turned `resume_agents_on_restore`
   off.** (#144)
+
+## DEC-56: `corral config get` and `set` take single values only (2026-12)
+
+- **`corral config get KEY` and `corral config set KEY VALUE` cover the settings
+  that hold one value,** with `--json`. Favorites, models, panes, tabs and the
+  other lists stay out, and asking for one says where to change it. Verbs of
+  their own for the lists, such as `config model add`, were the alternative. (#9)
+- `set` checks and saves as the settings screen does (DEC-6), and a root override
+  never reaches the file (DEC-5).

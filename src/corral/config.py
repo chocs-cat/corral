@@ -276,6 +276,15 @@ def builtin_models() -> tuple[ModelSpec, ...]:
 
 PERCENT_MIN, PERCENT_MAX = 10, 90
 
+# The numbers the settings screen and `corral config set` accept, both ends
+# included. A file's own aren't held to them.
+RANGES: dict[str, tuple[float, float]] = {
+    "scan_depth": (0, 10),
+    "refresh_seconds": (0.5, 3600),
+    "agent_timeout_ms": (1000, 300_000),
+    "shell_timeout_ms": (1000, 300_000),
+}
+
 # What becomes of the tab of a worker whose result is recorded (DEC-40).
 CREW_FINISHED = ("close", "keep")
 
