@@ -49,12 +49,14 @@ corral.sidebar apply them.
 
 from __future__ import annotations
 
+import difflib
 import functools
 import json
 import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tomllib
 from collections.abc import Iterable
@@ -63,7 +65,7 @@ from pathlib import Path
 
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
-from tomlkit.items import AoT, Array, InlineTable, Null, Table, Whitespace
+from tomlkit.items import AoT, Array, Comment, InlineTable, Null, Table, Trivia, Whitespace
 
 from corral import labels
 
@@ -1093,17 +1095,110 @@ def _new_table(value: dict, default: dict) -> dict:
     return out
 
 
-def _put_table(table, value: dict, default: dict) -> None:
-    for k in [k for k in table if k not in value]:
-        del table[k]
+def _text(text: str) -> Comment | Whitespace:
+    """Comments and blank lines as one item of a table's body."""
+    if not text.strip():
+        return Whitespace(text)
+    return Comment(Trivia(comment=text.removesuffix("\n"), trail="\n"))
+
+
+def _add_text(body: list, text: str) -> None:
+    """Add comments and blank lines to the end of a body, an item a line."""
+    body.extend((None, _text(line)) for line in text.splitlines(keepends=True))
+
+
+def _end_of(body: list) -> list:
+    """The body the text of `body` ends in: its last table's, if it has one."""
+    while True:
+        last = next((item for _, item in reversed(body) if not isinstance(item, Null)), None)
+        if isinstance(last, AoT) and last.body:
+            last = last.body[-1]
+        if not isinstance(last, Table):
+            return body
+        body = last.value.body
+
+
+def _cut_trailing(body: list) -> tuple[str, str]:
+    """Remove the comments and blank lines after a table's last key. Returns
+    the table's own, up to the first blank line, and the rest, which leads
+    into whatever follows the table; with no blank line, all of it does."""
+    lines: list[str] = []
+    while body and body[-1][0] is None:
+        lines[:0] = body.pop()[1].as_string().splitlines(keepends=True)
+    blank = next((n for n, line in enumerate(lines) if not line.strip()), 0)
+    return "".join(lines[:blank]), "".join(lines[blank:])
+
+
+def _cut_end(doc, body: list) -> tuple[str, str]:
+    """_cut_trailing, except that a comment right under the file's last key
+    leads into nothing, so it is the table's own."""
+    at_end = _end_of(doc.body) is body
+    own, rest = _cut_trailing(body)
+    if at_end and rest.strip() and not rest.startswith("\n"):
+        return rest, ""
+    return own, rest
+
+
+def _split_above(text: str) -> tuple[str, str]:
+    """Split the text before a header: what stands on its own, and the
+    comment directly above the header."""
+    lines = text.splitlines(keepends=True)
+    n = len(lines)
+    while n and lines[n - 1].lstrip().startswith("#"):
+        n -= 1
+    return "".join(lines[:n]), "".join(lines[n:])
+
+
+def _add_key(table, key: str, value) -> None:
+    """Add a key right after the last one of `table` (or of the document),
+    before the comments and blank lines that lead into what follows it;
+    tomlkit would put it after them."""
+    container = table.value if isinstance(table, Table) else table
+    body = getattr(container, "body", None)
+    if body is None or isinstance(table, InlineTable):
+        table[key] = value
+        return
+    tables = (
+        n
+        for n, (k, item) in enumerate(body)
+        if isinstance(item, Table | AoT) and not (k is not None and k.is_dotted())
+    )
+    end = at = next(tables, len(body))
+    while at and body[at - 1][0] is None:
+        at -= 1
+    if at == 0 and (container is not table or end < len(body)):
+        # No key before it: only the next header's own comment leads away.
+        at = end
+        while at and isinstance(body[at - 1][1], Comment | Null):
+            at -= 1
+    if at == end or (at == 0 and end == len(body)):
+        table[key] = value
+        return
+    item = tomlkit.item(value)
+    if at == 0 and container is table:
+        item.trivia.trail = "\n\n"  # not a part of the first table's comment
+    container._insert_at(at, key, item)
+    if container is not table:
+        dict.__setitem__(table, key, item)
+
+
+def _put_table(table, value: dict, default: dict, optional: tuple[str, ...] = ()) -> None:
+    """Update a table's keys. Of those missing from `value`, only the
+    `optional` ones are removed: any other isn't corral's (DEC-6)."""
+    for k in optional:
+        if k not in value and table.get(k):
+            del table[k]
     for k, v in value.items():
         if isinstance(v, dict) and isinstance(table.get(k), dict):
             _put_table(table[k], v, default.get(k, {}))
         elif isinstance(v, dict):
             if new := _new_table({k: v}, default):
                 table[k] = new[k]
-        elif (k in table or v != default.get(k)) and _plain(table.get(k)) != v:
-            table[k] = v
+        elif k in table:
+            if _plain(table[k]) != v:
+                table[k] = v
+        elif k not in default or v != default[k]:
+            _add_key(table, k, v)
 
 
 def _adds_table(table, value: dict, default: dict) -> bool:
@@ -1199,31 +1294,212 @@ def _same_ids(old, items: list[dict], id_key: str) -> bool:
     return [str(t.get(id_key)) for t in tables] == [m[id_key] for m in items]
 
 
-def _put_tables(parent, key: str, items: list[dict], id_key: str, default: dict) -> None:
+@dataclass(frozen=True)
+class _ListForm:
+    """An array of tables `save` writes: where it is, the key naming an
+    entry, the values left out of an entry that lacks them, and the keys an
+    entry can go without."""
+
+    path: tuple[str, ...]
+    id_key: str
+    default: dict
+    optional: tuple[str, ...]
+
+
+MODEL_LIST = _ListForm(("models",), "key", {"args": []}, ("efforts",))
+PANE_LIST = _ListForm(
+    ("utility", "panes"),
+    "name",
+    {"focus": False, "git_only": False},
+    ("split", "direction", "percent"),
+)
+
+
+@dataclass
+class _Entry:
+    """One of the file's entries, its comments cut from it: those above its
+    header, its own after its last key, and paragraphs further down that
+    belong to no entry."""
+
+    table: Table
+    above: str = ""
+    own: str = ""
+    between: str = ""
+
+
+def _match_entries(tables: list, items: list[dict], form: _ListForm) -> list[int | None]:
+    """For each item, the index of the file's entry with its id, else of one
+    that differs only in its id (it was renamed)."""
+    out: list[int | None] = [None] * len(items)
+    free = dict(enumerate(tables))
+
+    def same_id(t, m: dict) -> bool:
+        return str(t.get(form.id_key)) == m[form.id_key]
+
+    def renamed(t, m: dict) -> bool:
+        keys = (set(m) | set(form.optional)) - {form.id_key}
+        return all(_plain(t.get(k, form.default.get(k))) == m.get(k) for k in keys)
+
+    for same in (same_id, renamed):
+        for n, m in enumerate(items):
+            if (
+                out[n] is None
+                and (i := next((i for i in free if same(free[i], m)), None)) is not None
+            ):
+                out[n] = i
+                del free[i]
+    return out
+
+
+def _build_entries(
+    old: list[_Entry], items: list[dict], form: _ListForm
+) -> tuple[list[Table], str]:
+    """The tables for `items`, one blank line apart, each reused one with its
+    comments. A removed entry takes its own comments with it; paragraphs that
+    belong to no entry stay above the next one kept, or are returned."""
+    match = _match_entries([e.table for e in old], items, form)
+    loose = ""
+    for i, e in enumerate(old):
+        if i in match:
+            if loose:
+                e.above, loose = f"{loose}\n{e.above}", ""
+        elif e.between:
+            loose = "\n".join(filter(None, (loose, e.between)))
+    out = []
+    for n, (m, i) in enumerate(zip(items, match, strict=True)):
+        e = _Entry(tomlkit.table()) if i is None else old[i]
+        t = e.table
+        _put_table(t, m, form.default, form.optional)
+        end = "" if t.value.as_string().endswith("\n") else "\n"
+        if tail := end + e.own + ("\n" + e.between if e.between else ""):
+            _add_text(_end_of(t.value.body), tail)
+        # Last: tomlkit takes spaces in it for the indent of keys added later.
+        t.trivia.indent = ("\n" if n else "") + e.above + t.trivia.indent.lstrip("\n")
+        out.append(t)
+    return out, loose
+
+
+def _comment_above(doc, outer: int, owner, n: int) -> list[tuple[list, int]]:
+    """Where the comment lines directly above an array of tables are: it is
+    item `n` of `owner`, which is the document or its item `outer`."""
+
+    def before(body: list, n: int) -> tuple[list, int] | None:
+        while n and isinstance(body[n - 1][1], Null):
+            n -= 1
+        if n and isinstance(body[n - 1][1], Table | AoT):
+            body = _end_of(body[:n])
+            n = len(body)
+        return (body, n) if n else None
+
+    spot = before(owner.body if owner is doc else owner.value.body, n)
+    if spot is None and owner is not doc and owner.is_super_table():
+        spot = before(doc.body, outer)
+    if spot is None:
+        return []
+    body, n = spot
+    out = []
+    while n and isinstance(body[n - 1][1], Comment | Null):
+        n -= 1
+        out.insert(0, (body, n))
+    return out
+
+
+def _put_tables(doc, items: list[dict], form: _ListForm) -> None:
     """Update an array of tables ([[models]], [[utility.panes]]): in place
-    while the ids (`id_key`) and their order are unchanged; otherwise
-    rebuild it in the new order, reusing each surviving table (and the
-    comments in it), one blank line apart. A rebuilt inline array of
-    inline tables becomes standard tables (DEC-29)."""
+    while the ids and their order are unchanged; otherwise rebuild it in the
+    new order, reusing each surviving table and its comments, inside it and
+    above it. A comment above the first entry may be about the whole list: it
+    is the entry's own when another entry has one above it too. What follows
+    the list leads into the next section, and stays where it is. A rebuilt
+    inline array of inline tables becomes standard tables (DEC-29)."""
+    *parents, key = form.path
+    parent = doc[parents[0]] if parents else doc
     old = parent.get(key)
-    tables = list(old) if isinstance(old, list) else []
-    if _same_ids(old, items, id_key):
-        for t, m in zip(tables, items, strict=True):
-            _put_table(t, m, default)
+    if _same_ids(old, items, form.id_key):
+        for t, m in zip(list(old), items, strict=True):
+            _put_table(t, m, form.default, form.optional)
         return
-    by_id = {str(t.get(id_key)): t for t in tables}
-    aot = tomlkit.aot()
-    for m in items:
-        t = _standard(by_id.get(m[id_key])) or tomlkit.table()
-        _put_table(t, m, default)
-        body = t.value.body
-        while body and body[-1][0] is None and isinstance(body[-1][1], Whitespace):
-            body.pop()  # the aot puts one blank line between tables itself
-        aot.append(t)
-    parent[key] = aot
 
+    # [[utility.panes]] can be split by other tables: then it, and utility,
+    # are in the document more than once.
+    owners = (
+        [(n, item) for n, (k, item) in enumerate(doc.body) if k is not None and k.key == parents[0]]
+        if parents
+        else [(0, doc)]
+    )
+    spots = [
+        (outer, owner, n, item)
+        for outer, owner in owners
+        if owner is doc or isinstance(owner, Table)
+        for n, (k, item) in enumerate(owner.body if owner is doc else owner.value.body)
+        if k is not None and k.key == key and isinstance(item, AoT) and item.body
+    ]
+    if not spots:
+        entries = []
+        if isinstance(old, Array):
+            above, beside = _array_comments(old)
+            for t, over, by in zip(list(old), above, beside, strict=False):
+                lines = [*over, *([by] if by else [])]
+                entries.append(_Entry(_standard(t), "".join(f"{line}\n" for line in lines)))
+            if entries:
+                entries[-1].between = "".join(f"{line}\n" for line in above[-1])
+        tables, loose = _build_entries(entries, items, form)
+        if not tables:
+            del parent[key]
+            return
+        if loose:
+            _add_text(_end_of(tables[-1].value.body), "\n" + loose)
+        parent[key] = AoT(tables, parsed=True)
+        return
 
-PANE_DEFAULTS = {"focus": False, "git_only": False}
+    entries, follows, heads = [], [], []
+    for outer, owner, n, aot in spots:
+        head = _comment_above(doc, outer, owner, n)
+        heads.append(head)
+        above = "".join(body[i][1].as_string() for body, i in head)
+        follow = ""
+        for t in aot.body:
+            last = t is aot.body[-1]
+            end = _end_of(t.value.body)
+            own, rest = _cut_end(doc, end) if last else _cut_trailing(end)
+            between, below = ("", "") if last else _split_above(rest)
+            entries.append(
+                _Entry(t, above, own, between.strip("\n") + "\n" if between.strip() else "")
+            )
+            above, follow = below, rest
+        follows.append(follow)
+    if not any(e.above for e in entries[1:]):
+        entries[0].above, heads[0] = "", []
+        about_list = _comment_above(doc, *spots[0][:3])
+    else:
+        about_list = []
+    for body, i in (at for head in heads for at in head):
+        body[i] = (None, Null())
+
+    tables, loose = _build_entries(entries, items, form)
+    if about_list and tables and tables[0].trivia.indent.lstrip(" \t"):
+        tables[0].trivia.indent = "\n" + tables[0].trivia.indent
+    for at, ((_, owner, n, aot), follow) in enumerate(zip(spots, follows, strict=True)):
+        if at == 0 and tables:
+            aot[:] = tables
+            end = _end_of(tables[-1].value.body)
+            _add_text(end, "\n" + loose if loose else "")
+            at_end = not follow and _end_of(doc.body) is end
+            if isinstance(end[-1][1], Comment) and not at_end and not follow.startswith("\n"):
+                follow = "\n" + follow  # that comment isn't about what follows
+            _add_text(end, follow)
+            continue
+        if at == 0 and loose:
+            follow = loose + ("" if follow.startswith("\n") else "\n") + follow
+        del owner[key]
+        body = owner.body if owner is doc else owner.value.body
+        prev = next((i for _, i in reversed(body[:n]) if not isinstance(i, Null)), None)
+        if prev is None or isinstance(prev, Whitespace):
+            follow = follow.lstrip("\n")  # the blank line before the list is there
+        if owner is doc:
+            doc.body[n] = (None, _text(follow))
+        else:  # in a table with no other keys, a Comment would bring its header back
+            owner.value.body[n] = (None, Whitespace(follow))
 
 
 def _put_utility(doc, u: Utility) -> None:
@@ -1253,9 +1529,7 @@ def _put_utility(doc, u: Utility) -> None:
     for k in SHORTHAND_KEYS:
         if k in table:
             del table[k]
-    written = "enabled" in table or not u.enabled
-    if written and _plain(table.get("enabled")) != u.enabled:
-        table["enabled"] = u.enabled
+    _put_table(table, {"enabled": u.enabled}, {"enabled": True})
     try:
         same = _panes(_plain(table["panes"])) == u.panes if "panes" in table else False
     except ConfigError:
@@ -1263,7 +1537,7 @@ def _put_utility(doc, u: Utility) -> None:
     if same:
         return
     if "panes" in table:
-        _put_tables(table, "panes", panes, "name", PANE_DEFAULTS)
+        _put_tables(doc, panes, PANE_LIST)
         return
     # Blank lines and comments at the table's end lead into what follows it:
     # keep them after the panes when the panes are new here.
@@ -1271,7 +1545,7 @@ def _put_utility(doc, u: Utility) -> None:
     trailing = []
     while body and body[-1][0] is None:
         trailing.insert(0, body.pop())
-    _put_tables(table, "panes", panes, "name", PANE_DEFAULTS)
+    _put_tables(doc, panes, PANE_LIST)
     table["panes"][-1].value.body.extend(trailing)
 
 
@@ -1324,18 +1598,6 @@ def _tab_lines(tab: ControlTab) -> list[str]:
     return [f"{k} = {tomlkit.item(v).as_string()}" for k, v in tab.data().items() if v]
 
 
-def _cut_trailing(table) -> tuple[str, str]:
-    """Remove the comments and blank lines after a table's last key. Returns
-    the table's own, up to the first blank line, and the rest, which leads
-    into whatever follows the table; with no blank line, all of it does."""
-    body = table.value.body
-    lines: list[str] = []
-    while body and body[-1][0] is None:
-        lines[:0] = body.pop()[1].as_string().splitlines(keepends=True)
-    blank = next((n for n, line in enumerate(lines) if not line.strip()), 0)
-    return "".join(lines[:blank]), "".join(lines[blank:])
-
-
 def _rebuild_tables(
     tables: list, tabs: tuple[ControlTab, ...], match: list[int | None], ends: dict[int, str]
 ) -> str:
@@ -1347,7 +1609,7 @@ def _rebuild_tables(
     from it."""
     own, above = [], [""]
     for t in tables:
-        inside, after = (ends[id(t)], "") if id(t) in ends else _cut_trailing(t)
+        inside, after = (ends[id(t)], "") if id(t) in ends else _cut_trailing(t.value.body)
         own.append(inside)
         above.append(after.strip("\n") + "\n" if after.strip() else "")
     if any(above):
@@ -1367,9 +1629,9 @@ def _rebuild_tables(
     return "\n".join(entries)
 
 
-def _rebuild_array(array, tabs: tuple[ControlTab, ...], match: list[int | None]) -> str:
-    """The same for a `tabs = [{…}, …]` array, which stays one: on one line
-    if it was and has no comments, else an entry per line."""
+def _array_comments(array) -> tuple[list[list[str]], list[str]]:
+    """The comments in an array: the lines above each entry, then those above
+    the "]"; and the one after each entry on its line, or ""."""
     text = array.as_string()
     items = list(array)
     above: list[list[str]] = [[]]  # comment lines above each entry, then above the "]"
@@ -1392,6 +1654,15 @@ def _rebuild_array(array, tabs: tuple[ControlTab, ...], match: list[int | None])
             entry_end = pos
             beside.append("")
             above.append([])
+    return above, beside
+
+
+def _rebuild_array(array, tabs: tuple[ControlTab, ...], match: list[int | None]) -> str:
+    """The same for a `tabs = [{…}, …]` array, which stays one: on one line
+    if it was and has no comments, else an entry per line."""
+    text = array.as_string()
+    items = list(array)
+    above, beside = _array_comments(array)
     rows = []
     for tab, i in zip(tabs, match, strict=True):
         if i is None:
@@ -1440,7 +1711,7 @@ def _put_control_center(doc, data: dict, tabs: tuple[ControlTab, ...]) -> str | 
 
     if tables and in_place:
         for t, tab in zip(tables, tabs, strict=True):
-            own, rest = _cut_trailing(t)
+            own, rest = _cut_trailing(t.value.body)
             _put_tab(t, tab)
             t.value.body.append((None, Whitespace(own + rest)))
         return None
@@ -1452,7 +1723,7 @@ def _put_control_center(doc, data: dict, tabs: tuple[ControlTab, ...]) -> str | 
         follows: list[str] = []
         for n, _, _, aot in spots:
             last = aot.body[-1]  # ty: ignore[missing-attribute]
-            own, rest = _cut_trailing(last)
+            own, rest = _cut_trailing(last.value.body)
             if rest and not own and n == len(doc.body) - 1 and rest.strip() and rest[0] != "\n":
                 own, rest = rest, ""
             ends[id(last)] = own
@@ -1534,7 +1805,9 @@ def save(cfg: Config, path: Path) -> None:
     data = to_data(cfg)
     from_dict(data)  # validate
     try:
-        text = path.read_text(encoding="utf-8") if path.is_file() else DEFAULT_TOML
+        # Not read_text: it would hide the file's line endings.
+        raw = path.read_bytes().decode("utf-8") if path.is_file() else DEFAULT_TOML
+        text = raw.replace("\r\n", "\n")
         doc = tomlkit.parse(text)
         in_file = tomllib.loads(text)
     except (OSError, UnicodeDecodeError, TOMLKitError, tomllib.TOMLDecodeError) as e:
@@ -1554,26 +1827,35 @@ def save(cfg: Config, path: Path) -> None:
             continue
         if key not in doc and value == defaults.get(key):
             continue
-        if key in ("models", "hide_models") and not value:
-            del doc[key]
-            continue
         if key == "models":
-            if [_plain(t) for t in doc.get("models", [])] != value:
-                _put_tables(doc, "models", value, "key", {})
+            _put_tables(doc, value, MODEL_LIST)
+        elif key == "hide_models" and not value:
+            del doc[key]
         elif key == "utility":
             _put_utility(doc, cfg.utility)
         elif key == "control_center":
             continue  # below: it leaves TABS_MARK in doc
         elif isinstance(value, dict) and isinstance(doc.get(key), dict):
             default = defaults.get(key, {})
-            if _dotted(doc, key) and _adds_table(doc[key], value, default):
-                # [harnesses.<name>] after dotted keys would take the bare
-                # keys that follow them (DEC-30).
-                _to_header(doc, key)
+            rest = ""
+            if _adds_table(doc[key], value, default):
+                if _dotted(doc, key):
+                    # [harnesses.<name>] after dotted keys would take the bare
+                    # keys that follow them (DEC-30).
+                    _to_header(doc, key)
+                elif isinstance(doc[key], Table):
+                    # What leads into the next section stays above it.
+                    end = _end_of(doc[key].value.body)
+                    own, rest = _cut_end(doc, end)
+                    _add_text(end, own)
             _put_table(doc[key], value, default)
+            if rest:
+                _add_text(_end_of(doc[key].value.body), rest)
         elif isinstance(value, dict):
             doc[key] = _new_table(value, defaults.get(key, {}))
-        elif _plain(doc.get(key)) != value:
+        elif key not in doc:
+            _add_key(doc, key, value)
+        elif _plain(doc[key]) != value:
             doc[key] = value
     new_tabs = _put_control_center(doc, in_file, cfg.control_center.tabs)
     text = tomlkit.dumps(doc)
@@ -1585,11 +1867,40 @@ def save(cfg: Config, path: Path) -> None:
         raise ConfigError(f"{path}: not saved, the result wouldn't load: {e}") from e
     if written != to_data(from_dict(data)):
         raise ConfigError(f"{path}: not saved, the result wouldn't say the same settings")
+    _replace_file(path, _with_endings(text, raw))
+
+
+def _with_endings(text: str, old: str) -> str:
+    """`text` with the line endings of `old`, the file it was made from: each
+    line kept has its own, and a new one has the most common."""
+    if "\r\n" not in old:
+        return text
+    before, after = old.splitlines(keepends=True), text.splitlines(keepends=True)
+    crlf = sum(line.endswith("\r\n") for line in before) * 2 >= len(before)
+    out = [line.replace("\n", "\r\n") if crlf else line for line in after]
+    same = difflib.SequenceMatcher(
+        None, [line.replace("\r\n", "\n") for line in before], after, autojunk=False
+    )
+    for i, j, size in same.get_matching_blocks():
+        out[j : j + size] = before[i : i + size]
+    return "".join(out)
+
+
+def _replace_file(path: Path, text: str) -> None:
+    """Write text to path, through a symlink, in one step; a file already
+    there keeps its permissions."""
     target = path.resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".corral-tmp")
     try:
-        tmp.write_text(text, encoding="utf-8")
+        mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else None
+        tmp.unlink(missing_ok=True)  # one left by a crash has its own mode
+        # Never more readable than the file, even while it is written.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if mode is None else 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("utf-8"))
+        if mode is not None:
+            tmp.chmod(mode)
         tmp.replace(target)
     except OSError as e:
         tmp.unlink(missing_ok=True)
