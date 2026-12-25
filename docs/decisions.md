@@ -904,7 +904,14 @@ used to forget who opened what. It now records it, so that herdr's sidebar
   `--only-mine` (DEC-54) reads it, so the orchestrator can still close them when
   the user asks after the run. Forgetting the crew at once, as corral first did,
   left that to the user. A herdr restart ends the record, as nothing then proves
-  whose the workspaces are. (#274)
+  whose the workspaces are.
+- **Another agent session in the orchestrator's pane ends that record too,** from
+  `end` on, also while a worker is still open: a pane can outlive its agent, and
+  the next one there didn't create those workspaces. A new conversation in the
+  same agent (`/clear`, a fork, or resuming a different one) has a new session id
+  and counts as another; compacting or resuming the same conversation keeps the
+  id, and so the record. Where herdr reports no session, the pane alone decides.
+  During a run a crew follows its pane whatever the session, as before. (#274)
 
 Recording works with or without herdr connected (DEC-42). (#201)
 
@@ -1199,9 +1206,9 @@ an instruction. The crew records (DEC-40) let corral check it.
 - **When the records can't tell, it refuses,** such as after a herdr restart.
   (#145)
 - **What a session opened includes its ended runs',** for as long as DEC-40 keeps
-  the record. A workspace of an earlier run may then also hold agents of the
-  current one. What the session opened between two runs is in no crew, so it is
-  refused. (#274)
+  the record: not once another agent session has taken the pane. A workspace of
+  an earlier run may then also hold agents of the current one. What the session
+  opened between two runs is in no crew, so it is refused. (#274)
 
 ## DEC-55: corral offers herdr's integrations, and asks first (2026-12)
 

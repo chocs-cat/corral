@@ -349,7 +349,10 @@ the records can't tell (after a herdr restart, or when they can't be read) and i
 a session that has headed no crew; outside a herdr pane it exits `2`. `close
 --only-mine` still works after `corral crew end`, and after `corral
 name-orchestrator` starts another run in the same pane, though `corral crew` no
-longer lists the ended crew. What the session opens between `end` and the next
+longer lists the ended crew. A herdr restart ends that, and so does another agent
+session in the pane, where herdr reports sessions: another agent, or a new
+conversation (`/clear`, a fork); compacting or resuming the same conversation
+doesn't. What the session opens between `end` and the next
 `name-orchestrator` is in no crew, so it is refused. Several targets are judged
 one by one, and with `stop --all` each agent is. Never repeat a refused command
 without the flag: leave the target open and tell the user.

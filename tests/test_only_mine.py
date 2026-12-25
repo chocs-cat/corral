@@ -266,6 +266,57 @@ def test_a_restart_drops_an_ended_runs_workspaces(herdr, cfg, root, boss, integr
     assert close(herdr, space_of(herdr, hire(herdr, cfg, root))) == "closed"
 
 
+@pytest.mark.parametrize("looked", [True, False], ids=["seen", "unseen"])
+@pytest.mark.parametrize("again", [False, True], ids=["ended", "next run"])
+def test_another_agent_in_the_orchestrators_pane_is_refused(
+    herdr, cfg, root, boss, over, again, looked
+):
+    herdr.panes[boss]["session"] = ""  # the first agent exits
+    if looked:
+        ops.crews(herdr, cfg)
+    herdr.panes[boss]["session"] = "claude:another"
+    if again:
+        ops.name_orchestrator(herdr, cfg)
+    assert close(herdr, over) == "refused"
+    ops.name_orchestrator(herdr, cfg)
+    assert close(herdr, over) == "refused"
+    # What it opens itself is its own.
+    assert close(herdr, space_of(herdr, hire(herdr, cfg, root))) == "closed"
+
+
+@pytest.mark.parametrize("then", ["nothing", "next run", "finish"])
+def test_another_agent_that_came_while_a_worker_was_open_is_refused(herdr, cfg, root, boss, then):
+    pane = hire(herdr, cfg, root)
+    ws = space_of(herdr, pane)
+    ops.crew_end(herdr, cfg)
+    herdr.panes[boss]["session"] = "claude:another"
+    [c] = ops.crews(herdr, cfg)  # the crew keeps its orchestrator and its worker
+    assert c.orchestrator
+    assert (c.orchestrator.pane, [w.pane for w in c.workers]) == (boss, [pane])
+    if then == "next run":  # the same crew goes on
+        ops.name_orchestrator(herdr, cfg)
+    elif then == "finish":
+        ops.crew_finish(herdr, cfg, pane, close=True)
+    assert close(herdr, ws) == "refused"
+
+
+def test_a_new_conversation_during_the_run_keeps_its_workspaces(herdr, cfg, root, boss):
+    ws = space_of(herdr, hire(herdr, cfg, root))
+    herdr.panes[boss]["session"] = "claude:another"
+    ops.crew_end(herdr, cfg)
+    assert close(herdr, ws) == "closed"
+
+
+@pytest.mark.parametrize("back", [True, False], ids=["resumed", "not reported"])
+def test_the_same_session_keeps_the_record(herdr, cfg, root, boss, over, back):
+    same = herdr.panes[boss]["session"]
+    herdr.panes[boss]["session"] = ""  # it exits, or herdr reports none any more
+    ops.crews(herdr, cfg)
+    if back:
+        herdr.panes[boss]["session"] = same
+    assert close(herdr, over) == "closed"
+
+
 def test_the_record_goes_with_the_orchestrators_pane(herdr, cfg, root, boss, over):
     assert crew.load(herdr.socket())
     herdr.close_pane(boss)

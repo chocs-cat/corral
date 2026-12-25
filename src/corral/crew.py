@@ -20,7 +20,8 @@ corral then never closes it.
 A crew that is `over` stays in the file while its orchestrator's pane and a
 workspace it created are open, only so that `--only-mine` can tell what the
 session opened (DEC-54). Nothing else may show it or act on it: `listed` leaves
-it out, and `headed_by` passes over it.
+it out, and `headed_by` passes over it. From its end on, a crew also loses its
+workspaces once herdr reports another agent session in its orchestrator's pane.
 """
 
 from __future__ import annotations
@@ -284,8 +285,13 @@ def reconcile(crews: list[Crew], snap: Snapshot) -> None:
     terminals = {p.terminal_id for p in snap.panes}
     restarted = not any(s.terminal in terminals for s in seats)
     for c in crews:
+        session = c.head.session if c.head else ""
         if c.head and not c.head.look(snap):
             c.head = None
+        if c.ended and session and c.head and c.head.session != session:
+            # Another agent, or a new conversation, which didn't create them.
+            # Dropped now, not when the crew is over: it may start the run again.
+            c.spaces = []
         c.opened = [t for t in c.opened if t in terminals]
         # After a restart, an id under another name is another workspace's.
         c.spaces = [

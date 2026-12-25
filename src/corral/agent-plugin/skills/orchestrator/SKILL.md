@@ -531,8 +531,10 @@ agent split a pane of its own: leave the workspace open then too.
 Attended, ask the user about the workspaces before you end the run. If they ask
 you to close one later, do it the same way: corral keeps the workspaces you
 created on record after `corral crew end`, and when a new run starts in this
-pane, for as long as they are open. If it refuses, tell the user why and give
-them the command: `corral close w7`.
+pane, for as long as they are open. Compacting or resuming this conversation
+keeps that record; a new one in this pane (`/clear`) ends it, as does another
+agent. If it refuses, tell the user why and give them the command: `corral close
+w7`.
 
 ### Ending the run
 

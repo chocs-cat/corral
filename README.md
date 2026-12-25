@@ -288,8 +288,12 @@ no crew. A refusal says why, and the command exits `1`.
 After `end`, a crew is no longer listed once its last agent's tab closes. corral
 keeps its workspaces on record while they and the orchestrator's pane are open, so
 the orchestrator can still close them with `--only-mine`, also after it starts
-another run. If the orchestrator's own tab closes first, its agents stay a crew
-without an orchestrator.
+another run. The record ends after a herdr restart, and when the pane gets another
+agent session: another agent, or a new conversation (`/clear`). Compacting the
+conversation, or resuming the same one, keeps it. herdr reports sessions only with
+its integration for that agent; without it, the pane alone decides. If the
+orchestrator's own tab closes first, its agents stay a crew without an
+orchestrator.
 
 ### Crews in herdr's sidebar
 
