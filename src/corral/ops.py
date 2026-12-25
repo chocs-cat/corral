@@ -291,16 +291,11 @@ PROMPT_POLL_S = 0.25
 
 def check_prompt(text: str | None) -> str | None:
     """A first prompt as given, or ConfigError before anything touches herdr.
-    One starting with "/" is refused, never rewritten."""
+    Only an empty one is refused: a slash command goes as written (DEC-37)."""
     if text is None:
         return None
     if not text.strip():
         raise ConfigError("the prompt is empty")
-    if text.startswith("/"):
-        raise ConfigError(
-            "a prompt can't start with '/'; "
-            "start it with a space to send a slash command (' /compact')"
-        )
     return text
 
 
@@ -377,7 +372,7 @@ ORCHESTRATOR_COMMANDS = {
 def is_orchestrator_prompt(kind: str, prompt: str | None) -> bool:
     """Whether `prompt` starts the orchestrator skill in an agent of `kind`:
     its first word is that harness's command, whatever space comes before it
-    (`check_prompt` needs some before a "/") and whatever goal follows."""
+    and whatever goal follows."""
     words = (prompt or "").split(maxsplit=1)
     return bool(words) and words[0] == ORCHESTRATOR_COMMANDS.get(kind)
 
@@ -385,13 +380,13 @@ def is_orchestrator_prompt(kind: str, prompt: str | None) -> bool:
 def command_prompt(kind: str, command: str) -> str:
     """What to send an agent of `kind` for a favorite command (DEC-37). The
     orchestrator command, in either harness's form, takes the one this agent
-    reads; anything else goes as written. A "/" gets a space before it, as
-    `check_prompt` needs."""
+    reads; anything else goes as written. No space is added before a "/":
+    Codex reads the text after one as plain text."""
     words = command.split(maxsplit=1)
     if words and words[0] in ORCHESTRATOR_COMMANDS.values():
         words[0] = ORCHESTRATOR_COMMANDS.get(kind, words[0])
         command = " ".join(words)
-    return f" {command}" if command.startswith("/") else command
+    return command
 
 
 def orchestrator_line(prompt: str, report: Report = _quiet) -> str:
@@ -402,7 +397,7 @@ def orchestrator_line(prompt: str, report: Report = _quiet) -> str:
     command, *rest = prompt.split(maxsplit=1)
     if command not in ORCHESTRATOR_COMMANDS.values() or goals.fits(prompt):
         return prompt
-    lead = f" {command}" if command.startswith("/") else command  # as command_prompt
+    lead = f" {command}" if prompt.startswith(" ") else command  # a space stays (DEC-37)
     goal = rest[0].rstrip() if rest else ""
     line = f"{lead} {goal}".rstrip()
     if goals.fits(line):  # only the space around it was too much

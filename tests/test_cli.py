@@ -715,8 +715,7 @@ def test_up_prompt_not_ready_exits_1(run, herdr, root, clock, capsys):
 @pytest.mark.parametrize(
     "argv",
     [
-        ("tab", "sonnet", "-w", "w1", "--prompt", "/compact"),
-        ("up", ".", "--prompt", "/compact"),
+        ("tab", "sonnet", "-w", "w1", "--prompt", ""),
         ("up", ".", "--prompt", ""),
         ("up", ".", "--no-agent", "--prompt", "go"),
     ],

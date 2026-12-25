@@ -161,7 +161,7 @@ async def test_both_routes_send_the_command_to_a_new_agent(herdr, cfg, clock, ke
                 await pick_agent(pilot, app)
             await wait_for(pilot, lambda n=n: len(herdr.prompts) == n)
             await settle(pilot, app)
-    assert [text for _, text in herdr.prompts] == [" /review [b]"] * 2
+    assert [text for _, text in herdr.prompts] == ["/review [b]"] * 2
     first, second = (herdr.panes[pane] for pane, _ in herdr.prompts)
     assert (first["ws"], herdr.tabs[first["tab"]]["label"]) == (old, f"Sonnet{B}medium-2")
     assert herdr.ws[second["ws"]]["label"] == "scratch"
