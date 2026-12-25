@@ -5,10 +5,12 @@ import shlex
 import shutil
 import threading
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import tomlkit
+from textual import events
 from textual.widgets import (
     Button,
     DataTable,
@@ -349,6 +351,22 @@ async def test_switching_shape_keeps_values_by_position(herdr, cfg_path, root, m
         assert "% of bottom_left's width" in units
 
 
+async def test_going_back_to_the_files_preset_restores_it(herdr, cfg_path, root, monkeypatch):
+    panes = tuple(replace(p, focus=p.name == "top") for p in Utility().panes)
+    cfg = replace(config.load(cfg_path), utility=Utility(True, panes))
+    config.save(cfg, cfg_path)
+    app = settings_app(herdr, cfg_path, cfg_path.read_text(), monkeypatch)
+    async with app.run_test(size=(160, 50)) as pilot:
+        s = await open_settings(pilot, app)
+        await show_tab(pilot, s, "tab-utility")
+        for other in ("one", "grid"):
+            await pick(pilot, s, other)
+            assert s.dirty()
+            await pick(pilot, s, "top_two")
+            assert s.collect().utility.panes == panes
+            assert not s.dirty()
+
+
 async def test_the_shorthand_is_kept_while_it_fits(app, herdr, cfg_path):
     async with app.run_test(size=(160, 50)) as pilot:
         s = await open_settings(pilot, app)
@@ -516,10 +534,30 @@ async def test_model_editor_adds_and_edits(app, cfg_path):
     assert [m["key"] for m in data["models"]] == ["gem", "son"]
     assert data["models"][0]["args"] == ["--model", "pro", "--effort", "{effort}"]
     assert data["default_agents"] == ["son/medium"]
-    assert data["models"][0]["efforts"] == config.FALLBACK_EFFORTS  # no built-in gemini model
+    assert "efforts" not in data["models"][0]  # filled in by the editor, so not stored
     assert data["models"][1]["efforts"] == list(config.CLAUDE_EFFORTS)  # Sonnet's
     assert "efforts" not in data
     assert "hide_models" not in data
+
+
+async def test_a_model_without_efforts_saved_as_it_was_isnt_edited(app, cfg_path):
+    model = '\n[[models]]\nkey = "gem"\ntool = "gemini"\ndisplay = "Gemini"\nargs = []\n'
+    cfg_path.write_text(cfg_path.read_text() + model)
+    async with app.run_test(size=(160, 50)) as pilot:
+        s = await open_settings(pilot, app)
+        await show_tab(pilot, s, "tab-models")
+        await pilot.click("#model-edit")
+        ed = await model_editor(pilot, app)
+        assert ed.query_one("#m-efforts", Input).value == " ".join(config.FALLBACK_EFFORTS)
+        await pilot.press("ctrl+s")
+        await wait_for(pilot, lambda: app.screen is s)
+        assert not s.dirty()
+        await click_again(pilot, s, "#model-edit")
+        ed = await model_editor(pilot, app)
+        ed.query_one("#m-efforts", Input).value = "low high"
+        await pilot.press("ctrl+s")
+        await wait_for(pilot, lambda: app.screen is s)
+        assert s.custom[0].efforts == ("low", "high")  # typed, so kept
 
 
 async def test_hiding_a_default_agents_model_drops_it_from_defaults(app, cfg_path):
@@ -567,6 +605,58 @@ async def test_cancel_asks_only_when_something_changed(app, cfg_path):
         await settle(pilot, app)
         assert not isinstance(app.screen, SettingsScreen)
     assert cfg_path.read_text() == before
+
+
+@pytest.mark.parametrize("dirty", [True, False])
+async def test_escapes_that_arrive_together_act_once(app, dirty):
+    async with app.run_test(size=(160, 50)) as pilot:
+        main = app.screen
+        s = await open_settings(pilot, app)
+        if dirty:
+            s.query_one("#orchestrator-tab", Input).value = "Boss"
+        for _ in range(2):  # not pilot.press, which waits after each key
+            app.post_message(events.Key("escape", None))
+        if dirty:
+            await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+            await settle(pilot, app)
+            assert app.screen_stack[:-1] == [main, s]  # asked once, and still asking
+            await wait_for(pilot, lambda: app.screen.shown)
+            await pilot.press("escape")  # pressed once it shows, it answers no
+            await wait_for(pilot, lambda: app.screen is s)
+            await pilot.press("escape")
+            await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+            await pilot.press("y")
+        await wait_for(pilot, lambda: app.screen is main)
+        await settle(pilot, app)
+
+
+@pytest.mark.parametrize(
+    ("line", "field", "good", "problem"),
+    [
+        ("scan_depth = 11", "#scan-depth", "4", "scan depth: use 0 to 10"),
+        ("agent_timeout_ms = 500", "#timeout", "30", "start timeout: use 1 to 300 seconds"),
+        ("refresh_seconds = inf", "#refresh", "5", "refresh interval: use 0.5 to 3600 seconds"),
+    ],
+)
+async def test_a_number_out_of_range_in_the_file_is_corrected_in_the_screen(
+    app, cfg_path, monkeypatch, line, field, good, problem
+):
+    cfg_path.write_text(f"{line}\n{cfg_path.read_text()}")
+    before = cfg_path.read_text()
+    async with app.run_test(size=(160, 50)) as pilot:
+        s = await open_settings(pilot, app)
+        assert not s.dirty()
+        notes = []
+        monkeypatch.setattr(s, "notify", lambda message, **kw: notes.append(message))
+        await pilot.press("ctrl+s")
+        assert (app.screen, notes) == (s, [problem])
+        assert cfg_path.read_text() == before
+        s.query_one(field, Input).value = good
+        await pilot.press("ctrl+s")
+        await settle(pilot, app)
+        assert not isinstance(app.screen, SettingsScreen)
+    key = line.split()[0]
+    assert saved(cfg_path)[key] == {"#timeout": 30000}.get(field, int(good))
 
 
 async def test_bad_values_are_not_saved(app, cfg_path, tmp_path):

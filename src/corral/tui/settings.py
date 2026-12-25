@@ -480,7 +480,7 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
         spec, error = self.build()
         preview = self.query_one("#m-preview", Static)
         if spec:
-            levels = list(spec.efforts)
+            levels = list(spec.efforts) or self.levels_for(spec.tool)
             effort = "high" if "high" in levels else levels[-1]
             argv = shlex.join([spec.tool, *spec.args_for(effort)])
             preview.update(
@@ -513,9 +513,12 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
             args = tuple(shlex.split(self.query_one("#m-args", Input).value))
         except ValueError as e:
             return None, f"arguments: {e}"
-        levels = tuple(_split_list(self.query_one("#m-efforts", Input).value))
+        efforts = self.query_one("#m-efforts", Input).value.strip()
+        levels = tuple(_split_list(efforts))
         if not levels:
             return None, "list at least one effort level"
+        if efforts == self.auto_levels:
+            levels = ()  # filled in here, not chosen: the model keeps following its agent's
         return ModelSpec(key, str(tool), display, args, levels), ""
 
     @on(Input.Submitted)
@@ -741,6 +744,29 @@ class ControlTabEditor(ModalScreen[ControlTab | None]):
         self.dismiss(None)
 
 
+class DiscardQuestion(Confirm):
+    """Whether to close the settings without saving. Escape opens it, so a
+    repeat of that key, handled before the question is on screen, doesn't
+    answer it."""
+
+    BINDINGS = [Binding("escape", "escape", "No", show=False)]
+
+    shown = False
+
+    def __init__(self) -> None:
+        super().__init__("Discard your changes?", "The settings file is left as it was.")
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self.now_shown)
+
+    def now_shown(self) -> None:
+        self.shown = True
+
+    def action_escape(self) -> None:
+        if self.shown:
+            self.action_answer(False)
+
+
 class SettingsScreen(Screen[Config | None]):
     """Edit the config file. Dismisses with the saved file's Config, or None
     when cancelled."""
@@ -847,7 +873,9 @@ class SettingsScreen(Screen[Config | None]):
                     )
                 with Horizontal(classes="row"):
                     yield Label("Scan depth", classes="field")
-                    yield Input(str(c.scan_depth), type="integer", id="scan-depth", classes="short")
+                    yield Input(
+                        str(int(c.scan_depth)), type="integer", id="scan-depth", classes="short"
+                    )
                 yield Static(
                     "how many levels below each project to look for nested git repos (and "
                     "nested folders)",
@@ -1113,7 +1141,8 @@ class SettingsScreen(Screen[Config | None]):
         self.scan_root()
         # What the widgets say before any edit: they can word a value
         # differently from the file (a trimmed command, a rounded number).
-        self.baseline = self.collect()
+        # The file may hold a number out of range: it is shown, to be corrected.
+        self.baseline = self.collect(check_ranges=False)
 
     # general
 
@@ -1403,11 +1432,14 @@ class SettingsScreen(Screen[Config | None]):
     @on(Select.Changed, "#util-shape")
     async def shape_changed(self, event: Select.Changed) -> None:
         """Switch shape, keeping commands, sizes and switches by position
-        (DEC-28). Setting the current shape again does nothing."""
+        (DEC-28). Setting the current shape again does nothing. The file's own
+        shape comes back as the file has it, its focus included."""
         key = str(event.value)
         if key == self.shape:
             return
-        target = self.file_panes if key == CUSTOM else PRESET[key].panes
+        matched = preset_of(self.file_panes)
+        file_shape = matched.key if matched else CUSTOM
+        target = self.file_panes if key == file_shape else PRESET[key].panes
         self.util_layout = reshape(self.read_panes(), target)
         self.shape = key
         rows = self.query_one("#util-panes", Vertical)
@@ -1908,29 +1940,28 @@ class SettingsScreen(Screen[Config | None]):
 
     # save / cancel
 
-    def collect(self) -> Config:
-        """The edited settings as a Config; ConfigError names what's wrong."""
+    def collect(self, check_ranges: bool = True) -> Config:
+        """The edited settings as a Config; ConfigError names what's wrong.
+        Without `check_ranges`, General's, Agents' and Advanced's numbers can be
+        out of range, as they can in the file."""
 
-        def number(widget_id: str, what: str, kind=float):
+        def number(widget_id: str, what: str, low: float, high: float, unit="", kind=float):
             text = self.query_one(f"#{widget_id}", Input).value.strip()
             try:
-                return kind(text)
+                value = kind(text)
             except ValueError:
                 raise ConfigError(f"{what}: '{text}' is not a number") from None
+            if check_ranges and not low <= value <= high:
+                raise ConfigError(f"{what}: use {low} to {high}{unit}")
+            return value
 
         root_text = self.query_one("#root", Input).value.strip()
         if not root_text:
             raise ConfigError("project root: enter a folder")
         root = config.expand_root(root_text)
-        depth = number("scan-depth", "scan depth", int)
-        if not 0 <= depth <= 10:
-            raise ConfigError("scan depth: use 0 to 10")
-        timeout = number("timeout", "start timeout")
-        if not 1 <= timeout <= 300:
-            raise ConfigError("start timeout: use 1 to 300 seconds")
-        refresh = number("refresh", "refresh interval")
-        if not 0.5 <= refresh <= 3600:
-            raise ConfigError("refresh interval: use 0.5 to 3600 seconds")
+        depth = number("scan-depth", "scan depth", 0, 10, kind=int)
+        timeout = number("timeout", "start timeout", 1, 300, " seconds")
+        refresh = number("refresh", "refresh interval", 0.5, 3600, " seconds")
         enabled = self.query_one("#util-enabled", Switch).value
         panes = []
         for i, p in enumerate(self.util_layout):
@@ -1973,12 +2004,18 @@ class SettingsScreen(Screen[Config | None]):
 
     def dirty(self) -> bool:
         try:
-            return config.to_data(self.collect()) != config.to_data(self.baseline)
-        except ConfigError:
+            now = self.collect(check_ranges=False)
+            return config.to_data(now) != config.to_data(self.baseline)
+        except (ConfigError, OverflowError):  # OverflowError: a timeout like 1e999
             return True
+
+    # A key pressed just before a question opens or the screen closes can arrive
+    # after it, and dismiss() closes whichever screen is on top: hence is_active.
 
     @on(Button.Pressed, "#save")
     def action_save(self) -> None:
+        if not self.is_active:
+            return
         try:
             saved = ops.save_settings(self.baseline, self.collect(), self.path)
         except ConfigError as e:
@@ -1987,10 +2024,17 @@ class SettingsScreen(Screen[Config | None]):
         self.dismiss(saved)
 
     @on(Button.Pressed, "#cancel")
-    @work
-    async def action_cancel(self) -> None:
-        if self.dirty() and not await self.app.push_screen_wait(
-            Confirm("Discard your changes?", "The settings file is left as it was.")
-        ):
+    def action_cancel(self) -> None:
+        if not self.is_active:
             return
-        self.dismiss(None)
+        if not self.dirty():
+            self.dismiss(None)
+            return
+
+        def answered(discard: bool | None) -> None:
+            if discard and self.is_active:
+                self.dismiss(None)
+
+        # Not push_screen_wait: it yields before pushing, so a second press
+        # could still ask again.
+        self.app.push_screen(DiscardQuestion(), answered)

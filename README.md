@@ -597,6 +597,11 @@ group = false                       # keep herdr's own order in its agents list;
 pr_toasts = true                    # herdr announces each new pull request; default false
 ```
 
+`scan_depth` goes from 0 to 10, `refresh_seconds` from 0.5 to 3600 and
+`agent_timeout_ms` from 1000 to 300000 (1 to 300 seconds). corral still starts
+with a value outside its range; the settings screen shows it, and saves once
+it's corrected.
+
 ### The utility tab's layout
 
 `[[utility.panes]]` lists the utility tab's panes in the order they're built,
@@ -623,7 +628,9 @@ The settings screen's Utility tab offers six layouts: one pane, side by
 side, stacked, top and two below (the default), left and two on the right,
 and a grid of four. Each pane gets a command, a size and a *git only* switch,
 and a diagram draws the layout to scale. Switching layouts keeps the
-commands, sizes and switches by position. A layout from the file that is none
+commands, sizes and switches by position; going back to the file's own layout
+also brings back its focus and any pane the other layout had no room for. A
+layout from the file that is none
 of the six shows as *Custom*: its commands, sizes and switches are editable
 there, and its shape is changed in the file. Saving keeps the older keys
 while the layout fits them; otherwise it writes `[[utility.panes]]`.
