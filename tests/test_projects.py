@@ -37,6 +37,17 @@ def test_label_for(cfg, root, tmp_path):
     assert projects.label_for(tmp_path / "home", tmp_path / "home") == "~"
 
 
+def test_label_through_a_top_level_symlink(cfg, root, tmp_path):
+    target = tmp_path / "elsewhere" / "target"
+    (target / "sub").mkdir(parents=True)
+    (root / "wide").symlink_to(target.parent)
+    (root / "linked").symlink_to(target)
+    assert projects.label_for(projects.scan(cfg).nodes["linked"].path, root) == "linked"
+    assert projects.label_for(root / "linked", root) == "linked"
+    assert projects.label_for(target / "sub", root) == "linked/sub"
+    assert projects.label_for(tmp_path / "home", root) == "~"
+
+
 def test_home_is_listed_first(cfg, home):
     n = projects.scan(cfg).nodes
     assert next(iter(n)) == "~"

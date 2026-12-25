@@ -54,6 +54,9 @@ git repo and holds none) appears in `ls`, with `is_repo: false`, only when
 the config's `nested_folders` is on; a folder inside a git repo never does.
 A linked git worktree whose main checkout is listed appears only while it has
 a workspace or is a favorite; open one with `corral up` and its path.
+A symlink in the root to a directory elsewhere is a project under the link's
+name; its `path` is the directory itself, and `up` with either path labels the
+workspace with the link's name.
 The home directory is always a project, listed first and
 labelled `~` (`corral up ~`; quote the label, `'~'`, when you pass it to
 `close`). Refer to projects by path when running `up`; `ls` gives you
