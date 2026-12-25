@@ -9,13 +9,22 @@ from itertools import pairwise
 
 import pytest
 from textual.binding import Binding
-from textual.events import Key
-from textual.widgets import DataTable, Input, RichLog
+from textual.events import Key, MouseScrollDown
+from textual.widgets import DataTable, Input, OptionList, RichLog
 from textual.widgets._footer import FooterKey
 from textual.widgets._header import HeaderTitle
 
 from corral import cli, config, ops
-from corral.tui.app import AgentPicker, CommandPicker, Confirm, CorralApp, FixedHeader, ProjectTable
+from corral.tui.app import (
+    AgentPicker,
+    CommandPicker,
+    Confirm,
+    CorralApp,
+    Details,
+    FixedHeader,
+    Log,
+    ProjectTable,
+)
 from corral.tui.keys import GROUPS, KeysBar, KeysPanel
 from tests.fake_herdr import FakeHerdr, fail
 from tests.tui_helpers import LIMIT_S, open_filter, pick_agent, settle, wait_for
@@ -157,23 +166,70 @@ async def test_both_routes_send_the_command_to_a_new_agent(herdr, cfg, clock, ke
 
 
 @pytest.mark.parametrize("key", ["a", "c"])
-async def test_leaving_either_step_opens_nothing(herdr, cfg, key):
+async def test_escape_goes_back_a_step_and_cancels_on_the_first(herdr, cfg, key):
+    cfg.favorite_commands = ("/a", "/b")
     app = CorralApp(cfg, herdr)
     async with app.run_test(size=(80, 24)) as pilot:
         await settle(pilot, app)
         app.move_to("courses")
+
+        def at(dialog, box: str, chosen: str = "") -> bool:
+            """Whether that list has the keys, on that choice."""
+            shown = app.focused
+            if not (isinstance(app.screen, dialog) and isinstance(shown, OptionList)):
+                return False
+            option = shown.highlighted_option if shown.id == box else None
+            return option is not None and chosen in (option.id or str(option.prompt))
+
         await pilot.press(key)
         if key == "a":
-            await pick_agent(pilot, app)
+            await pick_agent(pilot, app, effort=("down",))  # medium -> high
+            await wait_for(pilot, lambda: at(CommandPicker, "commands", "No command"))
+            await pilot.press("escape")
+            await wait_for(pilot, lambda: at(AgentPicker, "efforts", "high"))
+            await pilot.press("escape")
+            await wait_for(pilot, lambda: at(AgentPicker, "models", "sonnet"))
         else:
-            await wait_for(pilot, lambda: isinstance(app.screen, CommandPicker))
+            await wait_for(pilot, lambda: at(CommandPicker, "commands", "/a"))
+            await pilot.press("down", "enter")
+            await wait_for(pilot, lambda: at(AgentPicker, "models"))
             await pilot.press("enter")
-        second = CommandPicker if key == "a" else AgentPicker
-        await wait_for(pilot, lambda: isinstance(app.screen, second))
+            await wait_for(pilot, lambda: at(AgentPicker, "efforts"))
+            await pilot.press("escape")
+            await wait_for(pilot, lambda: at(AgentPicker, "models"))
+            await pilot.press("escape")
+            await wait_for(pilot, lambda: at(CommandPicker, "commands", "/b"))
+        assert len(app.screen_stack) == 2
         await pilot.press("escape")
+        await wait_for(pilot, lambda: len(app.screen_stack) == 1)
         await settle(pilot, app)
-        assert len(app.screen_stack) == 1
         assert herdr.ws == {}
+
+
+async def test_the_details_scroll_and_the_log_shrinks_on_a_short_terminal(herdr, cfg):
+    cfg.default_agents = ("opus/high", "opus/low", "sonnet/high", "sonnet/low", "haiku/low")
+    ops.up(herdr, cfg, cfg.root / "courses")
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        pane, log = app.query_one(Details), app.query_one(Log)
+        await wait_for(pilot, lambda: pane.max_scroll_y > 0 and "Scroll" in footer(app))
+        assert log.outer_size.height == 5
+        await pilot.press("ctrl+d", "ctrl+d", "ctrl+d")
+        await wait_for(pilot, lambda: pane.scroll_y == pane.max_scroll_y)
+        assert app.focused is app.query_one(ProjectTable)
+        app.action_refresh()
+        await settle(pilot, app)
+        assert pane.scroll_y == pane.max_scroll_y  # a refresh keeps the place
+        await pilot.press("ctrl+u")
+        await wait_for(pilot, lambda: pane.scroll_y < pane.max_scroll_y)
+        assert await pilot._post_mouse_events([MouseScrollDown], Details)
+        await wait_for(pilot, lambda: pane.scroll_y > 0)
+        app.move_to("scratch")  # another project starts at the top
+        await wait_for(pilot, lambda: pane.scroll_y == 0 and "Scroll" not in footer(app))
+        await pilot.resize_terminal(80, 40)
+        await wait_for(pilot, lambda: log.outer_size.height == 10)
 
 
 async def test_a_command_not_delivered_is_reported_and_the_tab_stays(

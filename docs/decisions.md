@@ -1070,7 +1070,8 @@ something that is usually gone soon.
   way out documented, was turned down. (#173)
 - **Only the left button** presses a key in a key bar or a button, as in a
   dialog's key hints: terminals use the others to paste or for a menu. (#190)
-  The same goes for picking in a dialog's list and flipping a switch. (#257)
+  The same goes for picking in a dialog's list and flipping a switch (#257), and
+  for the drop-downs, tabs and tables in Settings (#259).
 
 ## DEC-46: Ctrl+Q quits the TUI from any screen (2026-12)
 
@@ -1139,3 +1140,18 @@ report` fails there while herdr runs.
 - There is none for now: Codex can allow one socket by its path, but herdr's
   gives whoever connects every pane, so a command typed into a plain shell runs
   outside the sandbox.
+
+## DEC-52: The details scroll, and the log shrinks on short terminals (2026-12)
+
+At 80x24 a project with several agents didn't fit in the details pane, which
+couldn't be scrolled, while the log kept 10 of the 24 rows.
+
+- **The details pane scrolls,** and **the log is shorter on a short terminal**.
+  On a larger one the layout is as it was. Only making the pane scroll, and
+  cutting each agent to one line, were the alternatives. (#171)
+
+## DEC-53: Escape goes back one step in Add agent (2026-12)
+
+- **Escape goes back one step** in Add agent (`a`) and in `c`, whose steps run
+  the other way round, **and cancels on the first.** Having it cancel everything
+  from any step, as before, was turned down. (#172)

@@ -57,15 +57,19 @@ class KeyHints(Label):
     def __init__(
         self, *hints: tuple[str, str], gap: str = "  ", note: str = "", classes: str = ""
     ) -> None:
+        row = self.row(hints, gap)
+        super().__init__(Content("\n").join([row, Content(note)]) if note else row, classes=classes)
+        self.auto_links = False  # looks like text, not like links
+
+    @staticmethod
+    def row(hints: tuple[tuple[str, str], ...], gap: str = "  ") -> Content:
         parts = [
             Content.from_markup(text).stylize(Style.from_meta({"@click": f"screen.{action}"}))
             if action
             else Content.from_markup(text)
             for text, action in hints
         ]
-        row = Content(gap).join(parts)
-        super().__init__(Content("\n").join([row, Content(note)]) if note else row, classes=classes)
-        self.auto_links = False  # looks like text, not like links
+        return Content(gap).join(parts)
 
     def on_click(self, event: Click) -> None:
         # Widget's own handler runs the action, here and in each container the
@@ -105,13 +109,28 @@ class EditorFoot(Vertical):
 
 
 class AgentPicker(ModalScreen[str | None]):
-    """Pick a model, then an effort. Returns a "key/effort" spec."""
+    """Pick a model, then an effort. Returns a "key/effort" spec.
+
+    Escape goes back a step (DEC-53): from the efforts to the models, and from
+    the models out, with None. `after` says that another step came before this
+    dialog, which the caller goes back to; `at`, a spec, opens the dialog on
+    that spec's effort, for a caller coming back to it."""
 
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
-    def __init__(self, cfg: Config, project: str = "", title: str | Content = "") -> None:
+    def __init__(
+        self,
+        cfg: Config,
+        project: str = "",
+        title: str | Content = "",
+        *,
+        after: bool = False,
+        at: str = "",
+    ) -> None:
         super().__init__()
         self.cfg = cfg
+        self.after = after
+        self.at = ops.parse_spec(at) if at else ("", "")
         self.title_text = (
             as_written(title)
             if title
@@ -131,19 +150,30 @@ class AgentPicker(ModalScreen[str | None]):
                     id="models",
                 )
                 yield OptionList(id="efforts")
-            yield KeyHints(
-                ("enter: choose", "choose"),
-                ("←/→: switch list", "switch_list"),
-                ("esc: cancel", "cancel"),
-                classes="dim",
-            )
+            yield KeyHints(*self.hints(), classes="dim")
+
+    def hints(self) -> tuple[tuple[str, str], ...]:
+        back = self.after or self.on_efforts()
+        return (
+            ("enter: choose", "choose"),
+            ("←/→: switch list", "switch_list"),
+            ("esc: back" if back else "esc: cancel", "cancel"),
+        )
+
+    def on_efforts(self) -> bool:
+        return self.focused is not None and self.focused.id == "efforts"
+
+    def on_descendant_focus(self) -> None:
+        self.query_one(KeyHints).update(KeyHints.row(self.hints()))
 
     def on_mount(self) -> None:
         models = self.query_one("#models", OptionList)
         keys = [m.key for m in self.cfg.models]
-        default = ops.parse_spec(self.cfg.default_agents[0])[0] if self.cfg.default_agents else ""
-        models.highlighted = keys.index(default) if default in keys else 0
-        models.focus()
+        first = self.at[0]
+        if not first and self.cfg.default_agents:
+            first = ops.parse_spec(self.cfg.default_agents[0])[0]
+        models.highlighted = keys.index(first) if first in keys else 0
+        self.query_one("#efforts" if self.at[0] else "#models", OptionList).focus()
 
     @on(OptionList.OptionHighlighted, "#models")
     def model_highlighted(self, event: OptionList.OptionHighlighted) -> None:
@@ -156,7 +186,8 @@ class AgentPicker(ModalScreen[str | None]):
         efforts.add_options(
             [Option(Content(labels.tab_label(self.model.display, e)), id=e) for e in levels]
         )
-        efforts.highlighted = levels.index("medium") if "medium" in levels else 0
+        effort = self.at[1] if self.model.key == self.at[0] else "medium"
+        efforts.highlighted = levels.index(effort) if effort in levels else 0
 
     @on(OptionList.OptionSelected, "#models")
     def model_selected(self) -> None:
@@ -183,30 +214,39 @@ class AgentPicker(ModalScreen[str | None]):
         self.query_one("#models", OptionList).focus()
 
     def action_cancel(self) -> None:
-        self.dismiss(None)
+        if self.on_efforts():
+            self.query_one("#models", OptionList).focus()
+        else:
+            self.dismiss(None)
 
 
 class CommandPicker(ModalScreen[str | None]):
     """Pick a favorite command for a new agent (DEC-37). Returns it as
-    written, "" for no command (offered first when `optional`), or None when
-    cancelled."""
+    written, or None on escape. `optional` is for the last step of Add agent:
+    it offers no command first, returned as "", and escape goes back (DEC-53).
+    `at` is the command to start on."""
 
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
-    def __init__(self, title: Content, commands: tuple[str, ...], optional: bool) -> None:
+    def __init__(
+        self, title: Content, commands: tuple[str, ...], optional: bool, at: str = ""
+    ) -> None:
         super().__init__()
         self.title_text = title
+        self.optional = optional
+        self.at = at
         self.choices = (("",) if optional else ()) + commands
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Label(self.title_text, classes="title")
             yield OptionList(*[Content(c or "No command") for c in self.choices], id="commands")
-            yield KeyHints(("enter: choose", "choose"), ("esc: cancel", "cancel"), classes="dim")
+            leave = "esc: back" if self.optional else "esc: cancel"
+            yield KeyHints(("enter: choose", "choose"), (leave, "cancel"), classes="dim")
 
     def on_mount(self) -> None:
         commands = self.query_one("#commands", OptionList)
-        commands.highlighted = 0
+        commands.highlighted = self.choices.index(self.at) if self.at in self.choices else 0
         commands.focus()
 
     @on(OptionList.OptionSelected, "#commands")

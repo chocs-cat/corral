@@ -487,9 +487,14 @@ there. The keys in the bar and at the foot of a dialog can be clicked too.
 
 In the project list, a click selects a project, a double click opens it, and a
 click on `▸` or `▾` unfolds or folds it. The wheel scrolls the log, which never
-takes the keys from the list. Only the left mouse button opens or folds a
-project, presses a key or a button, picks in a dialog's list or flips a switch,
-so a paste or a menu click in the terminal doesn't.
+takes the keys from the list, and the details beside the list, which `ctrl+d`
+and `ctrl+u` scroll too. On a terminal of fewer than 30 rows the log is shorter,
+to leave them more room. Only the left mouse button opens or folds a project,
+presses a key or a button, picks in a dialog's list or a drop-down, switches tab
+or flips a switch, so a paste or a menu click in the terminal doesn't.
+
+In `a` and `c`, esc goes back one step, with what you picked still selected, and
+cancels on the first.
 
 While corral asks you to confirm something, its messages wait until you have
 answered. If you open another dialog or screen before the question for `x` or
@@ -509,6 +514,7 @@ answered. If you open another dialog or screen before the question for `x` or
 | `K` `J` (shift+↑ ↓) | move a favorite up or down in the favorites section |
 | `→` `←` space | unfold / fold / toggle the tree |
 | `/` | filter the list by path: enter or `↓` goes to the list, esc clears the filter |
+| `ctrl+d` `ctrl+u` | scroll the project's details down or up |
 | `g` | refresh |
 | `q` | quit; `ctrl+q` does so from any screen, and asks first when Settings has unsaved changes. corral doesn't quit while it is installing or upgrading something |
 | `?` | list every key |
