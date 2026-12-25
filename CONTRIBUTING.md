@@ -38,7 +38,7 @@ The code is laid out in layers, each depending only on the ones above it:
 | `tui/connect.py` | connecting herdr, or disconnecting it, from the TUI: the change made in a thread that waits for the answer to the dialog showing it |
 | `tui/keys.py` | the main screen's keys bar and the `?` panel; both read the bindings in `app.py` |
 | `tui/settings.py` | the settings screen (`,`) over `ops.save_settings` |
-| `tui/upgrades.py` | the upgrades screen (`U`): corral's and the harnesses' versions, and upgrading them; after its own upgrade the app exits and `cli.py` starts the new corral in its place (DEC-43) |
+| `tui/upgrades.py` | the upgrades screen (`U`): corral's and the harnesses' versions, and upgrading them; herdr's integrations for the harnesses (DEC-55); after its own upgrade the app exits and `cli.py` starts the new corral in its place (DEC-43) |
 
 The agent plugin ships in the package, in `src/corral/agent-plugin/`:
 `.claude-plugin/` holds the marketplace and the one `corral` plugin's manifest,

@@ -140,6 +140,21 @@ one button for all. The settings screen's Harnesses tab sets your own upgrade co
 for a harness (`[harnesses.<name>] command` in the config file). Agents
 already running keep their version until restarted.
 
+After a restart, herdr can resume an agent's own conversation only when its
+integration for that agent is installed: a hook that reports the agent's session
+to herdr. When the one for Claude Code or Codex is missing or out of date,
+`corral harnesses` and the upgrades screen say so and offer to install it, which
+runs `herdr integration install` and changes that harness's settings. corral
+always asks first. It says nothing when herdr's config has
+`resume_agents_on_restore = false`.
+
+```sh
+corral harnesses integrate   # install or update herdr's integration (or name one)
+```
+
+Without a terminal, or with `--json`, `corral harnesses` only reports it, and
+`corral harnesses integrate` needs `--yes`.
+
 ## Use
 
 ```sh
@@ -163,6 +178,7 @@ corral ls                               # projects, workspaces, agents
 corral favorite shop/api                # mark a favorite; `corral ls --favorites` lists them
 corral models                           # the models and their effort levels
 corral harnesses upgrade                # upgrade Claude Code and Codex
+corral harnesses integrate              # herdr's integration in both, to resume conversations
 corral plugin install                   # corral's agent plugin in both
 corral upgrade                          # upgrade corral itself
 ```
@@ -530,7 +546,7 @@ answered. If you open another dialog or screen before the question for `x` or
 | `g` | refresh |
 | `q` | quit; `ctrl+q` does so from any screen, and asks first when Settings has unsaved changes. corral doesn't quit while it is installing or upgrading something |
 | `?` | list every key |
-| `U` | upgrades: corral's, Claude Code's and Codex's versions, and upgrading them |
+| `U` | upgrades: corral's, Claude Code's and Codex's versions, and upgrading them; herdr's integrations when missing or out of date |
 | `,` | settings |
 
 ### Favorite commands

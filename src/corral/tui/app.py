@@ -128,6 +128,7 @@ DOING = {
     "favorites": "saving your favorites",
     "upgrades-check": "checking Claude Code's and Codex's versions",
     "upgrades-check-corral": "checking corral's version",
+    "upgrades-check-herdr": "checking herdr's integrations",
 }
 
 

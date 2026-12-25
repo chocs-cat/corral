@@ -29,6 +29,14 @@ AGENT_KINDS = (
 
 SOCKET_TIMEOUT_S = 5.0
 
+# A line of `herdr integration status`, which has no JSON form (0.9.5):
+# "claude: outdated (v9 < v11) (/home/me/.claude/hooks/herdr-agent-state.sh)".
+_INTEGRATION = re.compile(
+    r"^([\w-]+)(?: \(experimental\))?: (current|outdated|not installed)"
+    r"(?: \(([^()/]*)\))? \((.+)\)$",
+    re.M,
+)
+
 
 class HerdrError(Exception):
     def __init__(self, code: str, message: str) -> None:
@@ -87,6 +95,15 @@ class Agent:
 
 
 @dataclass(frozen=True)
+class Integration:
+    """herdr's integration for an agent: the hook that reports its sessions."""
+
+    state: str  # current | outdated | missing
+    versions: str = ""  # "v11", or "v9 < v11" when outdated; "" when missing
+    path: str = ""  # the hook's file, there or not
+
+
+@dataclass
 class Snapshot:
     workspaces: list[Workspace]
     tabs: list[Tab]
@@ -392,6 +409,31 @@ class Herdr:
         found = self.call("plugin", "list", "--json").get("plugins") or []
         roots = [p.get("plugin_root") or "" for p in found if p.get("plugin_id") == plugin]
         return roots[0] if roots else None
+
+    def _integration(self, *args: str) -> str:
+        argv = [self.binary, "integration", *args]
+        try:
+            r = subprocess.run(
+                argv, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL
+            )
+        except FileNotFoundError as e:
+            raise HerdrError("herdr_missing", f"{self.binary} is not on PATH") from e
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise HerdrError("", f"{' '.join(argv)}: {e}") from e
+        parse_response(r.returncode, r.stdout, r.stderr)  # raises what went wrong
+        return r.stdout
+
+    def integrations(self) -> dict[str, Integration]:
+        """herdr's integrations by agent kind. Works without a server."""
+        return {
+            name: Integration("missing" if state == "not installed" else state, versions, path)
+            for name, state, versions, path in _INTEGRATION.findall(self._integration("status"))
+        }
+
+    def install_integration(self, kind: str) -> None:
+        """Install an integration, or update it. It writes the agent's own
+        settings. Works without a server."""
+        self._integration("install", kind)
 
     def check_config(self, path: str | os.PathLike[str]) -> str:
         """What herdr finds wrong with a config file, "" for nothing. Needs no
