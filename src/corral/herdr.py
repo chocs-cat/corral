@@ -18,12 +18,12 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-# Agent kinds herdr 0.8 can start, for when `herdr agent start --help` can't
+# Agent kinds herdr 0.9.5 can start, for when `herdr agent start --help` can't
 # be read.
 AGENT_KINDS = (
     "claude", "codex", "gemini", "opencode", "cursor", "copilot", "amp", "pi", "devin",
     "agy", "cline", "omp", "mastracode", "kimi", "kiro", "droid", "grok", "hermes",
-    "kilo", "qodercli", "maki",
+    "kilo", "qodercli", "qwen", "letta", "maki", "muse",
 )  # fmt: skip
 
 
@@ -599,8 +599,8 @@ class Herdr:
 
     def agent_prompt(self, target: str, text: str) -> None:
         """Submit `text` to the agent and return without waiting for its turn.
-        herdr refuses a blocked agent (agent_blocked) before typing anything,
-        and a text starting with "/"."""
+        herdr refuses a blocked agent (agent_blocked) before typing
+        anything."""
         self.call("agent", "prompt", target, text)
 
     def agent_get(self, target: str) -> Agent | None:

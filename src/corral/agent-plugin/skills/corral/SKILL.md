@@ -137,7 +137,7 @@ in time (`--timeout MS`, which also covers the agent's start; default
 `agent_timeout_ms`, 60 seconds). Then the command exits `1`; the tab and its
 agent stay open, and you can prompt the agent later yourself with `herdr agent
 prompt <pane> "…"`. A prompt starting with `/` is refused before anything starts
-(exit `2`), because herdr refuses it: send a slash command with a leading
+(exit `2`): send a slash command with a leading
 space, `" /compact"`. Text starting with `-` must be written
 `--prompt=TEXT` (`--prompt="-v is the verbose flag"`); with a space the CLI
 reads it as an option and exits `2`.
@@ -634,8 +634,8 @@ at 9:30am -f /tmp/at-job-$$.sh && rm /tmp/at-job-$$.sh
 ```
 
 The `at` job captures `PATH` from the shell that queued it. `atq` lists
-queued jobs and `atrm <n>` cancels one. `herdr agent prompt` rejects a text
-starting with `/`. Send slash commands with a leading space: `' /compact'`.
+queued jobs and `atrm <n>` cancels one. Send slash commands with a leading
+space, as with `--prompt`: `' /compact'`.
 
 To give an agent its first task right as you open its tab, use `--prompt`
 on `corral tab` or `corral up` instead (*Giving a new agent its first

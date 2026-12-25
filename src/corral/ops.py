@@ -291,14 +291,14 @@ PROMPT_POLL_S = 0.25
 
 def check_prompt(text: str | None) -> str | None:
     """A first prompt as given, or ConfigError before anything touches herdr.
-    herdr rejects a text starting with "/"; corral never rewrites it."""
+    One starting with "/" is refused, never rewritten."""
     if text is None:
         return None
     if not text.strip():
         raise ConfigError("the prompt is empty")
     if text.startswith("/"):
         raise ConfigError(
-            "herdr rejects a prompt starting with '/'; "
+            "a prompt can't start with '/'; "
             "start it with a space to send a slash command (' /compact')"
         )
     return text
@@ -377,7 +377,7 @@ ORCHESTRATOR_COMMANDS = {
 def is_orchestrator_prompt(kind: str, prompt: str | None) -> bool:
     """Whether `prompt` starts the orchestrator skill in an agent of `kind`:
     its first word is that harness's command, whatever space comes before it
-    (herdr needs some before a "/") and whatever goal follows."""
+    (`check_prompt` needs some before a "/") and whatever goal follows."""
     words = (prompt or "").split(maxsplit=1)
     return bool(words) and words[0] == ORCHESTRATOR_COMMANDS.get(kind)
 
@@ -385,8 +385,8 @@ def is_orchestrator_prompt(kind: str, prompt: str | None) -> bool:
 def command_prompt(kind: str, command: str) -> str:
     """What to send an agent of `kind` for a favorite command (DEC-37). The
     orchestrator command, in either harness's form, takes the one this agent
-    reads; anything else goes as written. A "/" gets the space before it that
-    herdr needs."""
+    reads; anything else goes as written. A "/" gets a space before it, as
+    `check_prompt` needs."""
     words = command.split(maxsplit=1)
     if words and words[0] in ORCHESTRATOR_COMMANDS.values():
         words[0] = ORCHESTRATOR_COMMANDS.get(kind, words[0])
