@@ -8,8 +8,9 @@ project too, labelled "~" and listed first. `scan` finds them all; `visible`
 leaves out the linked git worktrees that `ls` and the TUI don't list (DEC-44).
 
 A project's workspace label is its path relative to the root ("courses",
-"shop/api"); the home directory is "~" and any other directory outside
-the root uses its basename. An existing
+"shop/api"); the home directory is "~", a directory a top-level symlink leads
+to goes by the link's name ("linked", "linked/sub"), and any other directory
+outside the root uses its basename. An existing
 workspace also matches a nested project when it carries the bare basename
 and one of its panes sits in that directory -- so a workspace made before
 nested labels existed is found rather than duplicated.
@@ -237,8 +238,8 @@ HOME = "~"  # the home directory's label
 
 
 def label_for(path: Path, root: Path) -> str:
-    """Relative path under the root, else "~" for the home directory, else
-    the basename."""
+    """Relative path under the root, else "~" for the home directory, else the
+    path through a top-level symlink of the root, else the basename."""
     path, root = path.resolve(), root.expanduser().resolve()
     try:
         rel = str(path.relative_to(root))
@@ -246,7 +247,14 @@ def label_for(path: Path, root: Path) -> str:
         rel = "."
     if rel != ".":
         return rel
-    return HOME if path == Path.home().resolve() else path.name
+    if path == Path.home().resolve():
+        return HOME
+    links = [(e.name, Path(e.path).resolve()) for e in _subdirs(root, frozenset(), True)]
+    through = [(name, target) for name, target in links if path.is_relative_to(target)]
+    if not through:
+        return path.name
+    name, target = max(through, key=lambda link: len(link[1].parts))  # the closest
+    return str(Path(name) / path.relative_to(target))
 
 
 def find_workspace(snap: Snapshot, label: str, path: Path | None = None) -> Workspace | None:

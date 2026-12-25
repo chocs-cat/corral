@@ -17,6 +17,17 @@ def test_up_json(run, root, capsys):
     assert [t["action"] for t in out["tabs"]] == ["added", "added"]
 
 
+def test_up_on_a_symlinked_projects_path_opens_that_project(run, root, tmp_path, capsys):
+    (tmp_path / "elsewhere").mkdir()
+    (root / "linked").symlink_to(tmp_path / "elsewhere")
+    assert run("up", str(tmp_path / "elsewhere"), "--no-focus") == 0
+    capsys.readouterr()
+    assert run("ls", "--open", "--json") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [p["project"] for p in out["projects"]] == ["linked"]
+    assert out["other_workspaces"] == []
+
+
 def test_up_reports_a_utility_command_that_doesnt_launch(run, herdr, root, capsys):
     herdr.fail_run.add("true")
     conf = root.parent / "utility.toml"

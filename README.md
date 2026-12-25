@@ -422,7 +422,9 @@ that lead to one (`Archive/2024/`). With `nested_folders = true` (or
 levels below a top-level folder is a project too (`scratch/drafts/`), except
 folders inside a git repo, which belong to that repo's project. A project's
 workspace is labelled with its path relative to the root, so two nested repos
-that share a name don't collide. Hidden directories and dependency/build
+that share a name don't collide. A symlink in the root to a directory
+elsewhere is a project under the link's name, and `corral up` uses that name
+for the directory it leads to as well. Hidden directories and dependency/build
 folders (`node_modules`, `vendor`, `dist`, …) are skipped.
 
 A linked git worktree (`git worktree add`) whose main checkout is in the list
