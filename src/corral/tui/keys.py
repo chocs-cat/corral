@@ -15,10 +15,10 @@ from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
 from textual.events import Resize
 from textual.screen import ModalScreen
-from textual.widgets import Footer, Static
-from textual.widgets._footer import FooterKey
+from textual.widgets import Static
 
 from corral.tui.dialogs import KeyHints
+from corral.tui.mouse import Footer, FooterKey
 
 # Always in the bar, at its left and right ends.
 LEFT = ("open", "add_agent")
@@ -43,6 +43,13 @@ GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "App": ("keys", "settings", "upgrades", "command_palette", "quit"),
 }
+
+
+# The panel's last group: what the mouse does in the project list (DEC-45).
+MOUSE = (
+    ("click", "Select a project; on ▸ or ▾, unfold or fold it"),
+    ("double click", "Open the project"),
+)
 
 
 class KeysBar(Footer):
@@ -115,7 +122,7 @@ class KeysBar(Footer):
 
 
 class KeysPanel(ModalScreen[None]):
-    """Every key of the main screen, grouped by purpose."""
+    """Every key of the main screen, grouped by purpose, and the mouse."""
 
     BINDINGS = [Binding("escape,question_mark,q", "close", "Close")]
 
@@ -152,6 +159,10 @@ class KeysPanel(ModalScreen[None]):
                 if action == "open":
                     names.append("enter")  # the list's own key for a row
                 table.add_row(Text(", ".join(names), style="bold"), Text(bound[0].tooltip))
+        table.add_row()
+        table.add_row(Text("Mouse", style="bold underline"))
+        for gesture, does in MOUSE:
+            table.add_row(Text(gesture, style="bold"), Text(does))
         return table
 
     def action_close(self) -> None:

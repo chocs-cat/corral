@@ -26,11 +26,12 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Button, Footer, Label, Static
+from textual.widgets import Label, Static
 
 from corral import __version__, config, harnesses, notice, selfupgrade
 from corral.config import Config
 from corral.tui.dialogs import Confirm, DialogBody, KeyHints
+from corral.tui.mouse import Button, Footer
 
 if TYPE_CHECKING:
     from corral.tui.app import CorralApp

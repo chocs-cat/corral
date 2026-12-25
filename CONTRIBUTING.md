@@ -32,6 +32,7 @@ The code is laid out in layers, each depending only on the ones above it:
 | `ops.py` | the operations: `up`, `tab`, `add_agent`, `stop`, `close`, `reveal`, `fresh`, `close_others`, `favorite`, `move_favorite`, and an orchestrator's crew: `crews`, `crew_goal`, `crew_add`, `crew_report`, `crew_finish`, `crew_end`; `herdr_sync`, the only way corral reports to herdr's sidebar, but for `herdr_remove` clearing it (the toasts come from the crew commands), `herdr_status`, `herdr_install`, `herdr_remove`, `herdr_look` and `herdr_refresh` for what corral does unasked, and `write_herdr_plugin` |
 | `cli.py` | argparse front end, human and `--json` output |
 | `tui/app.py` | the Textual app; calls `ops` in worker threads |
+| `tui/mouse.py` | Textual's button and footer, answering only the left mouse button: use these, not Textual's |
 | `tui/dialogs.py` | modal dialogs: agent picker, favorite command picker, stop picker, confirm, the offers of the agent plugin and of connecting herdr; and what every dialog is built from: the base of those that ask a question, clickable key hints, a scrolling body, the editors' foot |
 | `tui/connect.py` | connecting herdr, or disconnecting it, from the TUI: the change made in a thread that waits for the answer to the dialog showing it |
 | `tui/keys.py` | the main screen's keys bar and the `?` panel; both read the bindings in `app.py` |
