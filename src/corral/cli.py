@@ -1595,10 +1595,17 @@ def build_parser() -> argparse.ArgumentParser:
     ug.set_defaults(func=cmd_upgrade, load=lambda path, root=None: Config(builtin_models=()))
 
     cf = sub.add_parser("config", parents=[common], help="the config file and its settings")
+    # `corral config --force init` works too; init's own default must not undo it.
+    cf.add_argument("--force", action="store_true", help=argparse.SUPPRESS)
     cf_sub = cf.add_subparsers(dest="action", metavar="COMMAND", required=True)
     cf_sub.add_parser("path", parents=[common], help="print where the config file is")
     ci = cf_sub.add_parser("init", parents=[common], help="write a commented starter file")
-    ci.add_argument("--force", action="store_true", help="overwrite an existing file")
+    ci.add_argument(
+        "--force",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="overwrite an existing file",
+    )
     cf_sub.add_parser("show", parents=[common], help="print the settings in effect, as JSON")
     cf.set_defaults(func=cmd_config)
     keys = f"KEY is one of: {', '.join(ops.SETTINGS)}."

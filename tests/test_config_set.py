@@ -164,3 +164,12 @@ def test_herdrs_sidebar_follows_a_setting_it_shows(run, conf, monkeypatch):
     assert run("config", "set", "crew.group", "false") == 0
     assert run("config", "set", "crew.group", "false") == 0  # unchanged
     assert synced == [conf]
+
+
+@pytest.mark.parametrize("argv", [("--force", "init"), ("init", "--force")])
+def test_init_overwrites_with_force_on_either_side(run, conf, argv):
+    before = conf.read_text()
+    assert run("config", "init") == cli.EXIT_FAILED
+    assert conf.read_text() == before
+    assert run("config", *argv) == 0
+    assert "# corral configuration" in conf.read_text()
