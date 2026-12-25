@@ -20,7 +20,8 @@
                                 them; install herdr's integration for them
     corral plugin [install]     corral's agent plugin in Claude Code and Codex
     corral upgrade              upgrade corral itself, the way it was installed
-    corral config path|init|show
+    corral config path|init|show    the config file: where it is, a new one, the settings
+    corral config get KEY | set KEY VALUE   one setting: read it, change it
 
 Every command takes --json: the result goes to stdout as JSON and progress
 lines to stderr, for agents and scripts.
@@ -768,6 +769,44 @@ def cmd_config(ctx: Ctx) -> int:
             "crew": config.crew_data(cfg),
         }
         print(json.dumps(shown, indent=2, ensure_ascii=False))
+    return EXIT_OK
+
+
+def _setting_text(value: object) -> str:
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def _note_override(ctx: Ctx, res: ops.SettingResult) -> None:
+    if res.override:
+        print(
+            f"corral: this run uses {res.override} (--root or $CORRAL_ROOT), "
+            "which overrides the file's root",
+            file=sys.stderr,
+        )
+
+
+def cmd_config_get(ctx: Ctx) -> int:
+    a = ctx.args
+    res = ops.get_setting(a.key, _config_file(ctx), config.root_override(a.root))
+    if ctx.json:
+        ctx.emit(res)
+    else:
+        print(_setting_text(res.value))
+    _note_override(ctx, res)
+    return EXIT_OK
+
+
+def cmd_config_set(ctx: Ctx) -> int:
+    a = ctx.args
+    override = config.root_override(a.root)
+    res = ops.set_setting(ctx.herdr, a.key, a.value, _config_file(ctx), override, report=ctx.report)
+    before, now = (_setting_text(v) or '""' for v in (res.before, res.value))
+    if res.action == "changed":
+        ctx.report(f"{res.key}: {before} → {now}")
+    else:
+        ctx.report(f"{res.key}: already {now}")
+    ctx.emit(res)
+    _note_override(ctx, res)
     return EXIT_OK
 
 
@@ -1555,10 +1594,35 @@ def build_parser() -> argparse.ArgumentParser:
     # A setting this corral can't read must not keep it from being upgraded.
     ug.set_defaults(func=cmd_upgrade, load=lambda path, root=None: Config(builtin_models=()))
 
-    cf = sub.add_parser("config", parents=[common], help="config file: path, init, show")
-    cf.add_argument("action", choices=["path", "init", "show"])
-    cf.add_argument("--force", action="store_true", help="init: overwrite an existing file")
+    cf = sub.add_parser("config", parents=[common], help="the config file and its settings")
+    cf_sub = cf.add_subparsers(dest="action", metavar="COMMAND", required=True)
+    cf_sub.add_parser("path", parents=[common], help="print where the config file is")
+    ci = cf_sub.add_parser("init", parents=[common], help="write a commented starter file")
+    ci.add_argument("--force", action="store_true", help="overwrite an existing file")
+    cf_sub.add_parser("show", parents=[common], help="print the settings in effect, as JSON")
     cf.set_defaults(func=cmd_config)
+    keys = f"KEY is one of: {', '.join(ops.SETTINGS)}."
+    cg = cf_sub.add_parser(
+        "get",
+        parents=[common],
+        help="print one setting",
+        description="Print one setting from the config file, or its default. " + keys + " "
+        "`corral config show` prints every setting, the lists included.",
+    )
+    cg.add_argument("key", metavar="KEY")
+    cg.set_defaults(func=cmd_config_get)
+    cs = cf_sub.add_parser(
+        "set",
+        parents=[common],
+        help="change one setting",
+        description="Change one setting in the config file, checked as the TUI's settings "
+        "screen checks it; comments and layout stay. " + keys + " A switch is true or false, "
+        "and the _ms ones are in milliseconds. The lists (favorites, models, panes, tabs, ...) "
+        "are changed in the settings screen or the file.",
+    )
+    cs.add_argument("key", metavar="KEY")
+    cs.add_argument("value", metavar="VALUE", help='the new value; "" empties a text setting')
+    cs.set_defaults(func=cmd_config_set)
 
     tui = sub.add_parser("tui", parents=[common], help="open the TUI")
     tui.add_argument("dir", nargs="?", help="root to browse (default: config root)")

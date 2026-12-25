@@ -181,6 +181,7 @@ corral harnesses upgrade                # upgrade Claude Code and Codex
 corral harnesses integrate              # herdr's integration in both, to resume conversations
 corral plugin install                   # corral's agent plugin in both
 corral upgrade                          # upgrade corral itself
+corral config set scan_depth 4          # change one setting; `config get` reads one
 ```
 
 Every command takes `--json`: the result goes to stdout as JSON, progress to
@@ -594,7 +595,16 @@ From the command line:
 ```sh
 corral config init      # writes a commented ~/.config/corral/config.toml
 corral config show      # the settings in effect
+corral config get scan_depth          # one setting
+corral config set crew.finished keep  # change one
 ```
+
+`config get` and `config set` take the settings that hold a single value;
+`corral config set --help` lists them. `set` checks a value as the settings
+screen does and saves it the same way, and both are about the file: a `--root`
+or `$CORRAL_ROOT` is never saved. Lists (favorites, commands, agents, models,
+panes, tabs, skipped folders) are changed in the settings screen, in the file,
+or, for favorites, with `corral favorite`.
 
 The file lives at `$CORRAL_CONFIG`, else `$XDG_CONFIG_HOME/corral/config.toml`,
 else `~/.config/corral/config.toml` (on macOS too). Every key is optional.

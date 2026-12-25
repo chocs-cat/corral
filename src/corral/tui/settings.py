@@ -2043,7 +2043,8 @@ class SettingsScreen(Screen[Config | None]):
         Without `check_ranges`, General's, Agents' and Advanced's numbers can be
         out of range, as they can in the file."""
 
-        def number(widget_id: str, what: str, low: float, high: float, unit="", kind=float):
+        def number(widget_id: str, what: str, key: str, unit="", kind=float, scale=1):
+            low, high = (n // scale if scale > 1 else n for n in config.RANGES[key])
             text = self.query_one(f"#{widget_id}", Input).value.strip()
             try:
                 value = kind(text)
@@ -2057,10 +2058,12 @@ class SettingsScreen(Screen[Config | None]):
         if not root_text:
             raise ConfigError("project root: enter a folder")
         root = config.expand_root(root_text)
-        depth = number("scan-depth", "scan depth", 0, 10, kind=int)
-        timeout = number("timeout", "start timeout", 1, 300, " seconds")
-        shell_timeout = number("shell-timeout", "shell timeout", 1, 300, " seconds")
-        refresh = number("refresh", "refresh interval", 0.5, 3600, " seconds")
+        depth = number("scan-depth", "scan depth", "scan_depth", kind=int)
+        timeout = number("timeout", "start timeout", "agent_timeout_ms", " seconds", scale=1000)
+        shell_timeout = number(
+            "shell-timeout", "shell timeout", "shell_timeout_ms", " seconds", scale=1000
+        )
+        refresh = number("refresh", "refresh interval", "refresh_seconds", " seconds")
         enabled = self.query_one("#util-enabled", Switch).value
         panes = []
         for i, p in enumerate(self.util_layout):
