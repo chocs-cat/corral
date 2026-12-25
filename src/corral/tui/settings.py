@@ -923,6 +923,19 @@ class SettingsScreen(Screen[Config | None]):
                     "seconds to wait for a new agent to be ready (max 300)", classes="hint"
                 )
                 with Horizontal(classes="row"):
+                    yield Label("Shell timeout", classes="field")
+                    yield Input(
+                        _seconds(c.shell_timeout_ms),
+                        type="number",
+                        id="shell-timeout",
+                        classes="short",
+                    )
+                yield Static(
+                    "seconds a new tab's shell gets to reach its prompt before its agent "
+                    "can start (max 300)",
+                    classes="hint",
+                )
+                with Horizontal(classes="row"):
                     yield Label("Orchestrator tab", classes="field")
                     yield Input(c.orchestrator_tab, id="orchestrator-tab")
                 yield Static(
@@ -1982,6 +1995,7 @@ class SettingsScreen(Screen[Config | None]):
         root = config.expand_root(root_text)
         depth = number("scan-depth", "scan depth", 0, 10, kind=int)
         timeout = number("timeout", "start timeout", 1, 300, " seconds")
+        shell_timeout = number("shell-timeout", "shell timeout", 1, 300, " seconds")
         refresh = number("refresh", "refresh interval", 0.5, 3600, " seconds")
         enabled = self.query_one("#util-enabled", Switch).value
         panes = []
@@ -2010,6 +2024,7 @@ class SettingsScreen(Screen[Config | None]):
             favorite_commands=tuple(self.commands),
             refresh_seconds=refresh,
             agent_timeout_ms=int(timeout * 1000),
+            shell_timeout_ms=int(shell_timeout * 1000),
             utility=utility,
             control_center=ControlCenter(tuple(self.control_tabs)),
             harnesses={h.name: self.harness_settings(h.name) for h in harnesses.HARNESSES},

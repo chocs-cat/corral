@@ -38,6 +38,7 @@ class FakeHerdr:
         self.agents: dict[str, dict] = {}  # pane -> {name, kind, args, status}
         self.focused: list[str] = []
         self.busy_once: set[str] = set()  # panes that report agent_pane_busy once
+        self.busy_starts = 0  # how many agent starts, in any pane, report it first
         self.fail_start: set[str] = set()  # agent kinds that fail to start
         self.fail_run: set[str] = set()  # commands that fail to launch in a pane
         # agent name -> the statuses it reports on each read after starting,
@@ -355,8 +356,9 @@ class FakeHerdr:
     ) -> None:
         self.calls.append(("agent_start", name, kind, pane, tuple(args)))
         self._need("pane", self.panes, pane)
-        if pane in self.busy_once:
+        if pane in self.busy_once or self.busy_starts:
             self.busy_once.discard(pane)
+            self.busy_starts = max(0, self.busy_starts - 1)
             raise fail("agent_pane_busy", f"pane {pane} is not an available shell")
         if kind in self.fail_start:
             raise fail("agent_start_failed", "did not start")

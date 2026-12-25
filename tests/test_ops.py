@@ -252,8 +252,26 @@ def test_agent_start_busy_pane_is_retried(herdr):
     herdr.create_workspace("/tmp", "x")
     pane = next(iter(herdr.panes))
     herdr.busy_once.add(pane)
-    assert ops.start_agent(herdr, "claude-a", "claude", pane, 1000, []) == "claude-a"
+    assert ops.start_agent(herdr, "claude-a", "claude", pane, 1000, [], 5000) == "claude-a"
     assert sum(1 for c in herdr.calls if c[0] == "agent_start") == 2
+
+
+def test_an_agent_waits_out_a_shell_that_takes_a_minute_to_start(herdr, cfg, root, clock):
+    herdr.busy_starts = 310  # 62 s of retries: `pyenv rehash` waits 60 for its lock (#65)
+    res = ops.up(herdr, cfg, root / "courses")
+    assert res.tabs[-1].action == "added"
+    assert clock.now > 60
+
+
+def test_a_shell_slower_than_the_setting_fails_the_tab_and_is_named(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    herdr.busy_starts = 10_000
+    cfg.shell_timeout_ms = 5000
+    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, timeout_ms=60000)
+    assert res.action == "failed"
+    assert res.error.startswith("agent_pane_busy: ")
+    assert "shell_timeout_ms" in res.error
+    assert 5 <= clock.now < 6  # --timeout isn't this wait
 
 
 def test_failed_agent_leaves_shell_and_reports(herdr, cfg, root):
@@ -1074,14 +1092,22 @@ def test_an_agent_idle_then_blocked_is_not_prompted(herdr, cfg, root, clock):
     assert not any(c[0] == "agent_prompt" for c in herdr.calls)
 
 
-def test_an_agent_never_ready_times_out(herdr, cfg, root, clock):
+@pytest.mark.parametrize(("option", "waited"), [(None, 40), (90000, 90)])
+def test_an_agent_never_ready_times_out(herdr, cfg, root, clock, option, waited):
+    cfg.agent_timeout_ms = 40000
     ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
     herdr.status_seq["claude-sonnet-medium"] = ["working"]
-    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt="go")
+    [res] = ops.tab(herdr, cfg, ["sonnet"], ws=ws, prompt="go", timeout_ms=option)
     assert not res.prompted
     assert "not ready in time" in res.prompt_error
-    assert clock.now >= ops.PROMPT_READY_S
+    assert waited <= clock.now < waited + 1
     assert herdr.prompts == []
+
+
+def test_idle_agents_are_prompted_however_short_the_wait(herdr, cfg, root, clock):
+    agents = ["opus/high", "sonnet"]
+    res = ops.up(herdr, cfg, root / "courses", agents=agents, prompt="go", timeout_ms=500)
+    assert [t.prompted for t in res.tabs[1:]] == [True, True]
 
 
 def test_a_herdr_error_while_waiting_fails_that_tab_only(herdr, cfg, root, clock):

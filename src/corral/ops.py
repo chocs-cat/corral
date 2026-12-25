@@ -249,22 +249,30 @@ def start_agent(
     pane: str,
     timeout_ms: int,
     args: list[str],
-    busy_wait: float = 15.0,
+    shell_timeout_ms: int,
 ) -> str:
     """Start an agent in `pane`; returns the name it got.
 
     A just-created pane isn't at its prompt yet and reports agent_pane_busy
-    for a beat -- retry. Agent names are unique across the whole herdr
-    session; on agent_name_taken fall back to <kind>-<pane-id>, unique by
-    construction."""
+    until its shell has started -- retry for `shell_timeout_ms` (DEC-48), then
+    say that the shell is what's slow. Agent names are unique across the whole
+    herdr session; on agent_name_taken fall back to <kind>-<pane-id>, unique
+    by construction."""
     alt = labels.agent_name(kind, pane) or "agent"
-    deadline = time.monotonic() + busy_wait
+    deadline = time.monotonic() + shell_timeout_ms / 1000
     while True:
         try:
             h.agent_start(name, kind, pane, timeout_ms, args)
             return name
         except HerdrError as e:
-            if e.code == "agent_pane_busy" and time.monotonic() < deadline:
+            if e.code == "agent_pane_busy":
+                if time.monotonic() >= deadline:
+                    raise HerdrError(
+                        e.code,
+                        f"the pane's shell wasn't at its prompt after {shell_timeout_ms / 1000:g} "
+                        "seconds; check what your shell runs when it starts, or raise "
+                        "shell_timeout_ms (Shell timeout in the settings)",
+                    ) from e
                 time.sleep(0.2)
             elif e.code == "agent_name_taken" and name != alt:
                 name = alt
@@ -274,7 +282,6 @@ def start_agent(
 
 # --- the first prompt (DEC-34) -------------------------------------------------
 
-PROMPT_READY_S = 30.0  # how long, after the tabs are started, agents get to be ready
 PROMPT_SETTLE_S = 1.0  # how long an agent must stay idle before it counts as ready
 PROMPT_POLL_S = 0.25
 
@@ -302,7 +309,8 @@ def wait_ready(h: Herdr, target: str, deadline: float) -> str:
     start` returns once the agent first looks ready, and a claude or codex
     agent in a new folder turns blocked at the trust dialog right after.
     A blocked agent is waiting on the user, so it fails at once: text typed
-    into that dialog could answer it."""
+    into that dialog could answer it. An agent idle at the deadline still gets
+    to settle, however short the wait."""
     idle_since: float | None = None
     status = "unknown"
     while True:
@@ -319,18 +327,21 @@ def wait_ready(h: Herdr, target: str, deadline: float) -> str:
                 return ""
         else:
             idle_since = None
-        if now >= deadline:
+        if now >= deadline and idle_since is None:
             return f"the agent was not ready in time (status {status})"
         time.sleep(PROMPT_POLL_S)
 
 
-def prompt_tabs(h: Herdr, results: list[TabResult], text: str, report: Report = _quiet) -> None:
+def prompt_tabs(
+    h: Herdr, results: list[TabResult], text: str, timeout_ms: int, report: Report = _quiet
+) -> None:
     """Give `text` to the agent of every tab in `results` that this command
     added, once it is ready; mark each prompted, or why not. Tabs only
     focused (have), failed, planned or without an agent get nothing. A
-    herdr error for one tab marks it not prompted and moves on.
+    herdr error for one tab marks it not prompted and moves on. The agents
+    share one wait of `timeout_ms`, the one each had to start (DEC-48).
     Submits and returns: the agent's turn is not waited for (DEC-34)."""
-    deadline = time.monotonic() + PROMPT_READY_S
+    deadline = time.monotonic() + timeout_ms / 1000
     for r in results:
         if r.action != "added" or not r.agent:
             continue
@@ -1785,6 +1796,7 @@ def make_agent_tab(
             pane,
             timeout_ms or cfg.agent_timeout_ms,
             model.args_for(effort),
+            cfg.shell_timeout_ms,
         )
     except HerdrError as e:
         report(
@@ -1946,7 +1958,7 @@ def up(
         _record_tab(h, cfg, report, res.tabs[-1], issue, pr)
         snap = h.snapshot()
     if prompt is not None:
-        prompt_tabs(h, res.tabs, prompt, report)
+        prompt_tabs(h, res.tabs, prompt, timeout_ms or cfg.agent_timeout_ms, report)
     if focus:
         try:
             h.focus_tab(tab1)
@@ -2019,7 +2031,7 @@ def tab(
         _record_tab(h, cfg, report, out[-1], issue, pr)
         snap = h.snapshot()
     if prompt is not None:
-        prompt_tabs(h, out, prompt, report)
+        prompt_tabs(h, out, prompt, timeout_ms or cfg.agent_timeout_ms, report)
     if focus and any(r.action == "added" for r in out):
         h.focus_workspace(ws)
     return out
@@ -2270,6 +2282,7 @@ def build_control_tab(
                 pane,
                 cfg.agent_timeout_ms,
                 model.args_for(effort),
+                cfg.shell_timeout_ms,
             )
         elif t.command and can_run(t.command, folder, report):
             h.pane_run(pane, t.command)

@@ -635,6 +635,7 @@ async def test_escapes_that_arrive_together_act_once(app, dirty):
     [
         ("scan_depth = 11", "#scan-depth", "4", "scan depth: use 0 to 10"),
         ("agent_timeout_ms = 500", "#timeout", "30", "start timeout: use 1 to 300 seconds"),
+        ("shell_timeout_ms = 0", "#shell-timeout", "120", "shell timeout: use 1 to 300 seconds"),
         ("refresh_seconds = inf", "#refresh", "5", "refresh interval: use 0.5 to 3600 seconds"),
     ],
 )
@@ -656,7 +657,9 @@ async def test_a_number_out_of_range_in_the_file_is_corrected_in_the_screen(
         await settle(pilot, app)
         assert not isinstance(app.screen, SettingsScreen)
     key = line.split()[0]
-    assert saved(cfg_path)[key] == {"#timeout": 30000}.get(field, int(good))
+    assert saved(cfg_path)[key] == {"#timeout": 30000, "#shell-timeout": 120000}.get(
+        field, int(good)
+    )
 
 
 async def test_bad_values_are_not_saved(app, cfg_path, tmp_path):

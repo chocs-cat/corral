@@ -681,6 +681,7 @@ def cmd_config(ctx: Ctx) -> int:
             "favorite_commands": list(cfg.favorite_commands),
             "refresh_seconds": cfg.refresh_seconds,
             "agent_timeout_ms": cfg.agent_timeout_ms,
+            "shell_timeout_ms": cfg.shell_timeout_ms,
             "utility": asdict(cfg.utility),
             "control_center": cfg.control_center.data(),
             "harnesses": {k: asdict(v) for k, v in cfg.harnesses.items()},
@@ -1088,7 +1089,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--new", action="store_true", help="build another workspace even if the label is taken"
     )
     up.add_argument("--no-focus", action="store_true", help="leave focus where it is")
-    up.add_argument("--timeout", type=int, metavar="MS", help="agent readiness timeout")
+    up.add_argument(
+        "--timeout",
+        type=int,
+        metavar="MS",
+        help="how long an agent gets to start, and then to be ready for --prompt "
+        "(default: config agent_timeout_ms)",
+    )
     up.add_argument(
         "--prompt",
         metavar="TEXT",
@@ -1114,7 +1121,13 @@ def build_parser() -> argparse.ArgumentParser:
     tab.add_argument("--cwd", help="agent directory (default: the workspace's)")
     tab.add_argument("--new", action="store_true", help="add another even if one exists")
     tab.add_argument("--no-focus", action="store_true", help="don't focus the new tab")
-    tab.add_argument("--timeout", type=int, metavar="MS", help="agent readiness timeout")
+    tab.add_argument(
+        "--timeout",
+        type=int,
+        metavar="MS",
+        help="how long an agent gets to start, and then to be ready for --prompt "
+        "(default: config agent_timeout_ms)",
+    )
     tab.add_argument(
         "--prompt",
         metavar="TEXT",

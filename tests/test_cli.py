@@ -62,6 +62,7 @@ def test_config_init_and_show(run, tmp_path, capsys):
     assert shown["file"] == str(target)
     assert shown["nested_folders"] is False
     assert shown["crew"] == {"finished": "close", "group": True, "pr_toasts": False}
+    assert shown["shell_timeout_ms"] == 90000
     assert list(shown).index("nested_folders") == list(shown).index("scan_depth") + 1
 
 

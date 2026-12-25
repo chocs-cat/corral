@@ -183,7 +183,7 @@ def test_agent_get_other_errors_raise(stub):
 def test_start_agent_retries_busy_pane(stub):
     busy = {"exit": 1, "stderr": err("agent_pane_busy", "pane w1:p2 is not an available shell")}
     stub(busy, busy, {"stdout": ok({})})
-    name = ops.start_agent(Herdr(), "claude-opus-high", "claude", "w1:p2", 1000, ["--x"])
+    name = ops.start_agent(Herdr(), "claude-opus-high", "claude", "w1:p2", 1000, ["--x"], 5000)
     assert name == "claude-opus-high"
     starts = stub.calls()
     assert len(starts) == 3
@@ -193,7 +193,7 @@ def test_start_agent_retries_busy_pane(stub):
 
 def test_start_agent_name_taken_falls_back(stub):
     stub({"exit": 1, "stderr": err("agent_name_taken")}, {"stdout": ok({})})
-    name = ops.start_agent(Herdr(), "claude-opus-high", "claude", "w1:p2", 1000, [])
+    name = ops.start_agent(Herdr(), "claude-opus-high", "claude", "w1:p2", 1000, [], 5000)
     assert name == "claude-w1-p2"
     assert [c[2] for c in stub.calls()] == ["claude-opus-high", "claude-w1-p2"]
 
@@ -201,7 +201,7 @@ def test_start_agent_name_taken_falls_back(stub):
 def test_start_agent_gives_up_on_other_errors(stub):
     stub({"exit": 1, "stderr": err("agent_start_failed")})
     with pytest.raises(HerdrError) as e:
-        ops.start_agent(Herdr(), "a", "claude", "w1:p2", 1000, [])
+        ops.start_agent(Herdr(), "a", "claude", "w1:p2", 1000, [], 5000)
     assert e.value.code == "agent_start_failed"
     assert len(stub.calls()) == 1
 
