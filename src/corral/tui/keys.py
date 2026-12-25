@@ -25,6 +25,7 @@ LEFT = ("open", "add_agent")
 RIGHT = ("keys", "settings", "quit_here")
 
 MOVE_UP, MOVE_DOWN = "move_favorite(-1)", "move_favorite(1)"
+DETAILS_UP, DETAILS_DOWN = "scroll_details(-1)", "scroll_details(1)"
 
 # The panel's groups, by the bindings' actions.
 GROUPS: dict[str, tuple[str, ...]] = {
@@ -40,6 +41,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "filter",
         "clear_filter",
         "rescan",
+        DETAILS_DOWN,
+        DETAILS_UP,
     ),
     "App": ("keys", "settings", "upgrades", "command_palette", "quit_here"),
 }
@@ -99,6 +102,9 @@ class KeysBar(Footer):
         if action == "move_favorite":  # one entry for the pair: "KJ Move"
             up, down = self.first[MOVE_UP], self.first[MOVE_DOWN]
             return [self._key(up, "", "-joined"), self._key(down, "Move")]
+        if action == "scroll_details":
+            down, up = self.first[DETAILS_DOWN], self.first[DETAILS_UP]
+            return [self._key(down, "", "-joined"), self._key(up, "Scroll")]
         b = self.first[action]
         return [self._key(b, b.description)]
 

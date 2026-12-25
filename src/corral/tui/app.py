@@ -21,7 +21,7 @@ from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal
+from textual.containers import Horizontal, VerticalScroll
 from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
@@ -191,6 +191,11 @@ class Log(RichLog, can_focus=False):
     """The log: the wheel scrolls it, and the project list keeps the keys (DEC-45)."""
 
 
+class Details(VerticalScroll, can_focus=False):
+    """The selected project's details: the wheel and the list's keys scroll
+    them, and the project list keeps the focus, as with the log (DEC-52)."""
+
+
 class FixedHeader(Header):
     """A Header that stays one line: Textual's grows taller on click."""
 
@@ -200,13 +205,16 @@ class FixedHeader(Header):
 
 class CorralApp(App):
     TITLE = "corral"
+    VERTICAL_BREAKPOINTS = [(0, "-short"), (30, "-tall")]
     CSS = """
     #filter { display: none; }
     #filter.visible { display: block; }
     #main { height: 1fr; }
     #projects { width: 3fr; }
     #details { width: 2fr; padding: 0 1; border-left: solid $panel; }
+    #details-text { height: auto; }
     #log { height: 10; border-top: solid $panel; }
+    .-short #log { height: 5; }  /* DEC-52 */
     #error { display: none; background: $error; color: $text; padding: 0 1; }
     #error.visible { display: block; }
     ModalScreen { align: center middle; }
@@ -263,6 +271,8 @@ class CorralApp(App):
             tooltip="Filter the list by path; enter or ↓ goes to it",
             priority=True,
         ),
+        Binding("ctrl+d", "scroll_details(1)", "Details down", tooltip="Scroll the details down"),
+        Binding("ctrl+u", "scroll_details(-1)", "Details up", tooltip="Scroll the details up"),
         Binding("g", "rescan", "Refresh", tooltip="Refresh the projects and their workspaces"),
         Binding(
             "U",
@@ -305,6 +315,7 @@ class CorralApp(App):
         self.asking = False  # a close question is being prepared or is on screen
         self.held: list[Notification] = []  # messages waiting for a question's answer
         self.filter_text = ""
+        self.detailed = ""  # the project whose details show
         self.self_ws = ops.self_workspace()
         self.in_control_center = False  # self_ws is labelled Control Center (DEC-35)
         self.scanned = False
@@ -340,7 +351,8 @@ class CorralApp(App):
         yield FilterBox(placeholder="filter projects (matches the path)…", id="filter")
         with Horizontal(id="main"):
             yield ProjectTable(id="projects", cursor_type="row", zebra_stripes=True)
-            yield Static(id="details")
+            with Details(id="details"):
+                yield Static(id="details-text")
         yield Log(id="log", markup=False, highlight=False, wrap=True, max_lines=2000)
         yield KeysBar(self.main_keys(), self.useful_actions, self.filter_keys)
 
@@ -355,6 +367,8 @@ class CorralApp(App):
         table.add_column("Agents", key="agents")
         table.add_column("Branch", key="branch")
         table.focus()
+        details = self.query_one(Details)
+        self.watch(details, "show_vertical_scrollbar", self.refresh_bindings, init=False)
         self.action_rescan()
         self.refresh_timer = self.set_interval(self.cfg.refresh_seconds, self.action_refresh)
         self.set_interval(RESCAN_SECONDS, self.action_rescan)
@@ -387,7 +401,7 @@ class CorralApp(App):
     MAIN_SCREEN_ACTIONS = frozenset(
         {"open", "add_agent", "add_command", "utility", "stop", "close_ws", "close_others",
          "reveal", "favorite", "move_favorite", "filter", "rescan", "clear_filter", "upgrades",
-         "keys", "settings", "quit_here"}
+         "keys", "settings", "quit_here", "scroll_details"}
     )  # fmt: skip
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
@@ -440,6 +454,8 @@ class CorralApp(App):
             out.append("move_favorite")
         if p and self.shown_children(p.rel) and not self.filter_text:
             out.append("toggle_fold")
+        if self.query_one(Details).show_vertical_scrollbar:
+            out.append("scroll_details")
         if p and self.cfg.favorite_commands:  # late: it takes no other key's room
             out.append("add_command")
         if self.release:
@@ -1117,8 +1133,11 @@ class CorralApp(App):
             await self._update_details()
 
     async def _update_details(self) -> None:
-        details = self.query_one("#details", Static)
+        details = self.query_one("#details-text", Static)
         p = self.current()
+        if (rel := p.rel if p else "") != self.detailed:  # a refresh keeps the place
+            self.detailed = rel
+            self.query_one(Details).scroll_home(animate=False)
         if not p:
             msg = (
                 "no match"
@@ -1173,6 +1192,12 @@ class CorralApp(App):
                 style="dim",
             )
         details.update(t)
+
+    def action_scroll_details(self, step: int) -> None:
+        """Half the pane down (`step` 1) or up (-1)."""
+        pane = self.query_one(Details)
+        rows = max(1, pane.size.height // 2)
+        pane.scroll_relative(y=step * rows, animate=False)
 
     # filter
 
@@ -1298,7 +1323,8 @@ class CorralApp(App):
             )
 
     def action_add_agent(self) -> None:
-        """Pick a model and effort, then a favorite command, if there are any."""
+        """Pick a model and effort, then a favorite command, if there are any.
+        Escape goes back a step (DEC-53)."""
         p = self.target()
         if not p:
             return
@@ -1314,15 +1340,21 @@ class CorralApp(App):
             )
 
             def chosen(command: str | None) -> None:
-                if command is not None:
+                if command is None:
+                    pick(at=spec)
+                else:
                     self.start_agent(p, spec, command)
 
             self.push_screen(CommandPicker(title, self.cfg.favorite_commands, True), chosen)
 
-        self.push_screen(AgentPicker(self.cfg, p.rel), picked)
+        def pick(at: str = "") -> None:
+            self.push_screen(AgentPicker(self.cfg, p.rel, at=at), picked)
+
+        pick()
 
     def action_add_command(self) -> None:
-        """Pick a favorite command, then the model and effort to run it."""
+        """Pick a favorite command, then the model and effort to run it.
+        Escape goes back a step (DEC-53)."""
         p = self.target()
         if not p:
             return
@@ -1340,15 +1372,20 @@ class CorralApp(App):
             def picked(spec: str | None) -> None:
                 if spec:
                     self.start_agent(p, spec, command)
+                else:
+                    pick(at=command)
 
             shown = command if len(command) <= 50 else command[:49] + "…"  # one line of it
             title = Content.assemble(
                 "New agent tab for ", (p.rel, "bold"), "\nFirst prompt: ", (shown, "bold")
             )
-            self.push_screen(AgentPicker(self.cfg, title=title), picked)
+            self.push_screen(AgentPicker(self.cfg, title=title, after=True), picked)
 
-        title = Content.assemble("Send a command to a new agent in ", (p.rel, "bold"))
-        self.push_screen(CommandPicker(title, self.cfg.favorite_commands, False), chosen)
+        def pick(at: str = "") -> None:
+            title = Content.assemble("Send a command to a new agent in ", (p.rel, "bold"))
+            self.push_screen(CommandPicker(title, self.cfg.favorite_commands, False, at), chosen)
+
+        pick()
 
     def spec_label(self, spec: str) -> str:
         key, effort = ops.parse_spec(spec)

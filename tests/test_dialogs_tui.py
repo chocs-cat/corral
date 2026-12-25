@@ -97,7 +97,9 @@ async def test_every_dialog_can_be_left_with_the_mouse(app, root, name):
     async with app.run_test(size=SIZE) as pilot:
         await settle(pilot, app)
         answers = await show(pilot, app, screens(app, root)[name])
-        await click_hint(pilot, app, "esc: close" if name == "keys" else "esc: cancel")
+        await click_hint(
+            pilot, app, {"keys": "esc: close", "command": "esc: back"}.get(name, "esc: cancel")
+        )
         assert answers == [None]
 
 
