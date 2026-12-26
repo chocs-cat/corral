@@ -731,6 +731,16 @@ Turned down:
 - New corral commands or shipped scripts for spawning and waiting: `corral tab`,
   `corral crew finish` and `herdr agent wait` already cover them.
 
+Changed 2026-12: waiting gets a corral command after all, `corral crew wait`
+(DEC-58), because `herdr agent wait` can't tell a result from a turn that ended
+with a job still running, and scripts written during a run missed agents that
+stopped without a closing line. The rules file also tells an agent to wait only
+for what its own result depends on, such as a pull request's checks before
+merging or handing over, not for what comes after it, such as the default
+branch's CI. The agent says what is still running and leaves nothing in the
+background; the orchestrator checks that itself when a later step depends on it.
+(#298)
+
 ## DEC-35: Control Center's TUI closes every other workspace (2026-12)
 
 `corral --fresh` refuses inside herdr (DEC-26), so once you are in Control
@@ -1243,3 +1253,34 @@ to two.
 - **Every job in `ci.yml` sets `enable-cache: false`.** Saving the cache on
   `master` so that pull requests find it, or keeping it as it was, were the
   alternatives. (#198)
+
+## DEC-58: `corral crew wait` says why an agent stopped (2026-12)
+
+An orchestrator needs to know when a worker has a result, and when it has
+stopped without one. herdr's states say only that a turn ended.
+
+- **`corral crew wait PANE` waits for one worker of the caller's own crew** and
+  returns the first of these outcomes:
+  - `done` or `blocked`: its latest turn ended with a `DONE:` or `BLOCKED:` line,
+    also when it left a job running;
+  - `dialog`: herdr shows it blocked;
+  - `idle`: it stayed settled for the idle time without such a line. The result
+    has its last lines;
+  - `gone`: its pane or its agent no longer exists;
+  - `timeout`: none of these in time.
+
+  Each is an answer, so each exits `0`. A top-level `corral wait` for any agent
+  was turned down: most agents don't end with these lines.
+- **The caller gives the idle time on every call.** The command has no default
+  and refuses to run without it, because only the orchestrator knows whether a
+  task has quiet stretches, such as waiting on CI. A default of one, three or
+  five minutes was the alternative.
+- **corral remembers which turn it last reported,** by the number herdr gives
+  each finished turn (`completion_seq`), and never reports that turn's closing
+  line again. The line must also end the agent's last message, with no prompt
+  after it. Having the orchestrator pass the number back was turned down, as one
+  that forgets it gets the old result again; so was going by the screen alone,
+  which shows the old line until a follow-up prompt starts.
+- **Where herdr gives no turn number, a closing line isn't trusted,** such as
+  after a herdr restart: the wait ends as `idle`, with the last lines to judge
+  by. So does a second wait on a turn already reported. (#298)
