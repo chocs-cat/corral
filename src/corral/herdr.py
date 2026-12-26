@@ -96,6 +96,7 @@ class Agent:
     # Changes when another turn ends; None while working, and when idle
     # without having ended one.
     completion_seq: int | None = None
+    terminal_id: str = ""  # its pane's
 
 
 @dataclass(frozen=True)
@@ -193,6 +194,7 @@ def _agent(a: dict) -> Agent:
         a.get("name") or "",
         a.get("cwd") or "",
         a.get("completion_seq"),
+        a.get("terminal_id") or "",
     )
 
 
@@ -621,3 +623,24 @@ class Herdr:
         if not a.get("agent"):
             return None
         return _agent(a)
+
+    def agent_read(self, target: str, lines: int = 200) -> str:
+        """The last `lines` of what the agent's screen shows, as plain text
+        with the terminal's own line breaks undone. HerdrError
+        "agent_not_idle" for a full-screen agent that is working: herdr has to
+        scroll it to read it."""
+        argv = [self.binary, "agent", "read", target, "--source", "recent-unwrapped"]
+        try:
+            r = subprocess.run(
+                [*argv, "--lines", str(lines)],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                stdin=subprocess.DEVNULL,
+            )
+        except FileNotFoundError as e:
+            raise HerdrError("herdr_missing", f"{self.binary} is not on PATH") from e
+        # Never looked for in what the agent wrote, which may hold any JSON.
+        if r.returncode != 0 or _json_doc(r.stderr).get("error"):
+            parse_response(r.returncode, "", r.stderr)
+        return r.stdout

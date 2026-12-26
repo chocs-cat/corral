@@ -533,3 +533,19 @@ def test_a_socket_nobody_answers_on_is_a_herdr_error(stub, tmp_path):
     with pytest.raises(HerdrError) as e:
         Herdr().agent_view()
     assert e.value.code == "herdr_unavailable"
+
+
+def test_agent_read_returns_the_text_as_it_is(stub):
+    text = 'It printed {"error": {"code": "x"}}\n\nDONE: ok\n'
+    stub({"stdout": text}, {"stdout": '{"error": {"code": "x"}}'})
+    assert Herdr().agent_read("w1:p1") == text
+    assert Herdr().agent_read("w1:p1") == '{"error": {"code": "x"}}'
+    argv = ["agent", "read", "w1:p1", "--source", "recent-unwrapped", "--lines", "200"]
+    assert stub.calls() == [argv, argv]
+
+
+def test_agent_read_of_a_working_agent_raises(stub):
+    stub({"exit": 1, "stderr": err("agent_not_idle", "cannot read 200 lines")})
+    with pytest.raises(HerdrError) as e:
+        Herdr().agent_read("w1:p1")
+    assert e.value.code == "agent_not_idle"

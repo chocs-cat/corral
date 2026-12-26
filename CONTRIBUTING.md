@@ -26,6 +26,7 @@ The code is laid out in layers, each depending only on the ones above it:
 | `selfupgrade.py` | corral's own releases (DEC-43): how the running corral was installed, the newest version that install can get, and upgrading it |
 | `notice.py` | noticing a new release (DEC-43): the day's look, in a process of its own, and what it found, kept for each install |
 | `plugin.py` | corral's agent plugin in each harness, read and changed through the harness's own plugin commands; the folder it is installed from (DEC-33), and the record of which corral keeps it and what Codex last took; what the TUI's and CLI's automatic offer does, and the cache of the CLI's last look, at it and at herdr |
+| `closing.py` | reading the `DONE:` or `BLOCKED:` line that ends an agent's last message off its screen (DEC-58), as Claude Code and Codex draw it |
 | `crew.py` | the records of each orchestrator's crew (DEC-40): the locked state file, and following herdr's panes through moves and restarts |
 | `goals.py` | an orchestrator's long goal, handed over in a file (DEC-50): writing it, the text that points to it, and clearing out old ones |
 | `sidebar.py` | what herdr's sidebar shows of the crews (DEC-41): each agent's name and values and each workspace's values, worked out from the records and a look at herdr; the order of the list; the layout for herdr's config; what earlier releases printed (`EARLIER`: a released part that changes goes there); and the text of corral's herdr plugin (DEC-42) |
