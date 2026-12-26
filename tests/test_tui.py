@@ -11,7 +11,7 @@ from itertools import pairwise
 import pytest
 from textual.binding import Binding
 from textual.events import Key, MouseScrollDown
-from textual.widgets import DataTable, Input, OptionList, RichLog
+from textual.widgets import DataTable, Input, OptionList, RichLog, Static
 from textual.widgets._footer import FooterKey
 from textual.widgets._header import HeaderTitle
 
@@ -554,6 +554,37 @@ async def test_project_names_use_the_normal_text_colour(herdr, cfg, root, favori
         app.move_to("courses")  # under the cursor: like the rest of the row
         await pilot.pause()
         assert colours("courses", "courses") == colours("courses", "main") != {"yellow"}
+
+
+async def test_an_exited_agent_leaves_the_agents_column_but_not_the_details(herdr, cfg):
+    ws = ops.up(herdr, cfg, cfg.root / "courses", agents=["sonnet", "opus/high"]).workspace
+    gone = next(p for p, a in herdr.agents.items() if "opus" in a["name"])
+    del herdr.agents[gone]  # its TUI was quit; the tab stays open
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        await settle(pilot, app)
+        assert [a.status for a in app.st("courses").agents].count("exited") == 1
+        cell = str(app.query_one("#projects", DataTable).get_cell("courses", "agents"))
+        assert "Sonnet" in cell
+        assert "Opus" not in cell
+        details = app.query_one("#details-text", Static)
+        await wait_for(pilot, lambda: f"○ Opus{B}high  exited" in str(details.render()))
+        assert ws in herdr.ws
+
+
+async def test_the_keys_bar_has_room_around_it_unless_the_terminal_is_short(herdr, cfg):
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        bar = app.query_one(KeysBar)
+        key = bar.query(FooterKey).first()
+        assert bar.region.y < key.region.y < bar.region.bottom - 1
+        assert bar.region.x < key.region.x
+        await pilot.resize_terminal(150, 24)
+        await wait_for(pilot, lambda: bar.outer_size.height == 1)
+        await wait_for(pilot, lambda: bar_fits(app))
 
 
 @pytest.fixture
