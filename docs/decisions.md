@@ -399,7 +399,8 @@ Each pane has:
   of the pane it splits. herdr's `--ratio` is the share the split pane
   keeps, so corral passes `1 - percent/100`.
 - `focus`: at most one pane sets it. Without one, the first pane whose
-  `command` is empty gets the focus, else the first pane.
+  `command` is empty gets the focus, else the first pane. A workspace built
+  without switching to it starts on its first pane instead (DEC-59).
 - `git_only`: outside a git work tree (as `git rev-parse
   --is-inside-work-tree` sees the project's folder, a folder inside a repo
   counting as in it; no `git` on PATH counts as outside) the pane opens a
@@ -1284,3 +1285,20 @@ stopped without one. herdr's states say only that a turn ended.
 - **Where herdr gives no turn number, a closing line isn't trusted,** such as
   after a herdr restart: the wait ends as `idle`, with the last lines to judge
   by. So does a second wait on a turn already reported. (#298)
+
+## DEC-59: The TUI leaves corral only when asked to, with `o` (2026-12)
+
+Opening a project used to switch herdr to its workspace, which took people out
+of corral in the middle of opening several.
+
+- **Enter, a double click and `u` build a workspace and stay in corral.** On a
+  project whose workspace is already open they change nothing, and a message
+  says that `o` switches to it. Having enter switch to an open workspace was
+  turned down: pressing it twice would leave corral by accident.
+- **`o` switches to the project's open workspace,** and builds nothing. It did
+  the same as enter before.
+- **The command line is unchanged:** `corral up` switches, unless `--no-focus`.
+- **What isn't switched to starts on the utility tab's first pane,** not on the
+  one DEC-27 picks: herdr (0.9) has no way to focus a pane without switching to
+  its workspace. Switching there and back was the alternative; what is typed in
+  between would go to the wrong pane.

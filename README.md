@@ -25,14 +25,14 @@ agents.
 ○ ▸ Archive/ · 3 repos                              │   ● Opus•xhigh  working  claude-opus-xhigh
 ○   dotfiles                              master    │
 ────────────────────────────────────────────────────┴───────────────────────────────────────────
-$ up blog
+$ up blog --no-focus
 workspace w2 'blog' -> /Users/you/Code/blog
   added  blog (yazi / shell / lazygit)
   added  Sonnet•medium (claude-sonnet-medium, w2:p4)
 ready: w2
   done
 ────────────────────────────────────────────────────────────────────────────────────────────────
-space Fold  o Open  a Add agent  c Command  u Utility  s Stop  x Close WS  r Reveal  / Filter  g Refresh  U Upgrades  , Settings
+space Fold  o Go  a Add agent  c Command  u Utility  s Stop  x Close WS  r Reveal  / Filter  g Refresh  U Upgrades  , Settings
 ```
 
 ## Install
@@ -566,10 +566,10 @@ on, as far as they fit. `?` lists every key; they all work whether or not the
 bar shows them. While you type a filter, the bar shows only the keys that work
 there. The keys in the bar and at the foot of a dialog can be clicked too.
 
-In the project list, a click selects a project, a double click opens it, and a
-click on `▸` or `▾` unfolds or folds it. The wheel scrolls the log, which never
-takes the keys from the list, and the details beside the list, which `ctrl+d`
-and `ctrl+u` scroll too. On a terminal of fewer than 30 rows the log is shorter,
+In the project list, a click selects a project, a double click builds its
+workspace, and a click on `▸` or `▾` unfolds or folds it. The wheel scrolls the
+log, which never takes the keys from the list, and the details beside the list,
+which `ctrl+d` and `ctrl+u` scroll too. On a terminal of fewer than 30 rows the log is shorter,
 to leave them more room. Only the left mouse button opens or folds a project,
 presses a key or a button, picks in a dialog's list or a drop-down, switches tab
 or flips a switch, so a paste or a menu click in the terminal doesn't.
@@ -583,10 +583,11 @@ answered. If you open another dialog or screen before the question for `x` or
 
 | Key | Action |
 |---|---|
-| `o` / enter | open: build the workspace, or switch to it |
+| enter | open: build the workspace, and stay in corral; one that is already open is left alone |
+| `o` | go: switch to the project's open workspace |
 | `a` | add an agent tab: pick a model, an effort, then a [favorite command](#favorite-commands) or none (always a new tab) |
 | `c` | send a favorite command to a new agent: pick the command, then the model and effort |
-| `u` | open with only the utility tab (switches to an existing workspace) |
+| `u` | open with only the utility tab; like enter, it stays in corral |
 | `s` | stop running agents: tick them with space, or all with `a`, then `s` |
 | `x` | close the workspace: shows what goes with it, runs on `y` |
 | `X` | close every other workspace: only in Control Center; asks first |
@@ -739,7 +740,9 @@ so any layout of right and down splits works. The first pane is the tab's
 own; every other one names the earlier pane it `split`s, a `direction`
 (`right` or `down`) and a `percent` (10 to 90), its share of the pane it
 splits. Names must be unique. `focus = true` on one pane picks the pane that
-starts focused; without it, the first plain shell does, else the first pane.
+starts focused; without it, the first plain shell does, else the first pane. A
+workspace built without switching to it (from the TUI, or with `--no-focus`)
+starts on its first pane instead: herdr can't focus another one without switching.
 A `git_only` pane opens a plain shell when the project isn't in a git repo.
 A `command` can be anything your shell runs, such as `cd web && npm run dev`,
 `$EDITOR notes.md` or a script in the project. `enabled = false` under

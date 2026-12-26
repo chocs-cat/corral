@@ -2024,15 +2024,18 @@ def build_utility_tab(
     label: str,
     report: Report,
     opened: list[str] | None = None,
+    *,
+    focus: bool = True,
 ) -> tuple[str, str]:
     """Label the tab and build the configured panes from its single one, in
     list order: each later pane splits an earlier one (DEC-27). Runs each
     pane's command (a git-only pane's only inside a git work tree). Returns
     the pane left with the focus, and the commands herdr wouldn't launch and
     why ("" if none): a failure, unlike a command skipped on purpose. `opened`
-    gets every pane of the tab."""
+    gets every pane of the tab. Without `focus` the first pane keeps the focus:
+    herdr can't give it to another without switching to the workspace."""
     u = cfg.utility
-    focused = u.focused()
+    focused = u.focused() if focus else u.panes[0]
     h.rename_tab(tab, label)
     ids = {u.panes[0].name: root_pane}
     for pane in u.panes[1:]:
@@ -2250,7 +2253,7 @@ def up(
     if existing:
         ws = existing.id
         label = existing.label  # a legacy basename-labelled match keeps its label
-        report(f"workspace '{label}' already exists ({ws}) — focusing it")
+        report(f"workspace '{label}' already exists ({ws})" + (" — focusing it" if focus else ""))
         if focus and not dry_run:
             h.focus_workspace(ws)
         return UpResult(ws, label, cwd, "focused")
@@ -2277,7 +2280,7 @@ def up(
     res = UpResult(ws, label, cwd, "created")
     opened = []
     if cfg.utility.enabled:
-        _, error = build_utility_tab(h, cfg, tab1, pane1, cwd, label, report, opened)
+        _, error = build_utility_tab(h, cfg, tab1, pane1, cwd, label, report, opened, focus=focus)
         res.tabs.append(TabResult(label, "failed" if error else "added", pane=pane1, error=error))
     else:
         h.rename_tab(tab1, label)
@@ -2302,6 +2305,13 @@ def up(
             h.focus_workspace(ws)
     report(f"ready: {ws}")
     return res
+
+
+def go_to(h: Herdr, ws: str, label: str, path: Path, *, report: Report = _quiet) -> UpResult:
+    """Switch to an open workspace, and build nothing when it is gone (DEC-59)."""
+    h.focus_workspace(ws)
+    report(f"switched to {ws} '{label}'")
+    return UpResult(ws, label, str(path), "focused")
 
 
 def workspace_cwd(snap: Snapshot, ws: str) -> str:

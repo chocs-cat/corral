@@ -135,7 +135,7 @@ async def test_a_failed_upgrade_stays_and_works_on(make_app, uv, machine):
         assert isinstance(app.screen, UpgradeScreen)
         assert any("exited with status 3" in n.message for n in app._notifications)
         await pilot.press("escape")
-        await pilot.press("o")
+        await pilot.press("enter")
         await wait_for(pilot, lambda: bool(app.herdr.ws))
         await settle(pilot, app)
     assert app.return_value is None
@@ -205,7 +205,7 @@ async def test_it_waits_for_work_and_starts_none(make_app, uv, machine, held, he
     async with app.run_test(size=(160, 60)) as pilot:
         await listed(pilot, app)
         rel = app.current_rel()
-        await pilot.press("o")
+        await pilot.press("enter")
         await wait_for(pilot, held[0].is_set)
         await upgrades(pilot, app)
         await confirm(pilot, app)
@@ -239,7 +239,7 @@ async def test_the_wait_can_be_cancelled(make_app, uv, machine, held):
     app = make_app()
     async with app.run_test(size=(160, 60), notifications=True) as pilot:
         await listed(pilot, app)
-        await pilot.press("o")
+        await pilot.press("enter")
         await wait_for(pilot, held[0].is_set)
         await upgrades(pilot, app)
         await confirm(pilot, app)
