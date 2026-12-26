@@ -418,21 +418,58 @@ The command exits `1` and the tab has `prompted: false` with the reason in
 
 ## Watching
 
+Wait for one agent with corral, by the pane id in your record:
+
 ```sh
-corral ls --open --json      # each workspace's agents and their status
-herdr agent wait <pane> --timeout 600000   # until that agent settles: idle, done or blocked
+corral crew wait w7:p3 --idle 300000 --json                      # five minutes
+corral crew wait w7:p3 --idle 1200000 --timeout 3000000 --json   # a task that waits on slow CI
 ```
 
-In `corral ls` find your agents by the pane ids in your record. `working`
-means busy; `idle` or `done` means its turn ended, with a result or with a
-question in its text; `blocked` means a dialog waits on a question or
-approval. `herdr agent wait` can return before an agent you just prompted has
-started working, so read the pane before you take it as settled.
+It returns as soon as the agent has stopped, and `action` says why:
 
-Read it (below). If it only asks to read the rules file, approve that yourself
-(*The rules file*). If it asks anything else, report the question to corral
-and ask the user before answering on their behalf, or, unattended, follow
-*Answering an agent* above.
+| `action` | What it means | What you do |
+|---|---|---|
+| `done` | its last message ended with the `DONE:` line in `line` | read its result (*Reading results*) and check the claim before you finish it |
+| `blocked` | its last message ended with the `BLOCKED:` line in `line` | it is a question: read the pane, then answer it or leave it for the user, as your mode says |
+| `dialog` | a dialog waits on a question or approval | read the pane. If it only asks to read the rules file, approve that yourself (*The rules file*); treat anything else as a question, as above |
+| `idle` | it stayed settled for the idle time without a new closing line; `tail` has the last lines on its screen | read the pane: it is **not done** until you see that it is. It may ask something in its text, wait for a job it left running, or have stopped without its closing line |
+| `gone` | its pane or its agent no longer exists | don't wait for it again. See what it left in the project, then finish it (*Finishing an agent*) and spawn another if you still need it |
+| `timeout` | none of these yet: it is still busy, or hasn't been settled for long enough | look at the pane, and wait again unless it is stuck |
+
+A question goes to corral and the user before you answer it, or, unattended,
+follows *Answering an agent* above.
+
+**You choose the idle time, for each task.** It has no default, because only
+you know how long this task can go quiet: an agent that waits on CI or a long
+build looks settled meanwhile. Give more than the longest such stretch you
+expect, and a `--timeout` well above it. For a task with none, a few minutes
+do. It delays only `idle`; the other answers come at once.
+
+Each closing line is given back once. After a follow-up, just wait again: you
+won't get the old one. If the wait is `refused` or `failed`, or exits `3`,
+`error` or stderr says why; read the pane, and don't take it for an answer
+about the agent.
+
+**Never write a waiting script of your own,** such as a loop that looks for
+`DONE:` on the screen: it misses an agent that stopped without that line, and
+takes an old or a quoted one for a result. With several agents, run one
+`corral crew wait` for each, side by side, in the background if your harness
+tells you when a command ends.
+
+For a look at all of them without waiting:
+
+```sh
+corral ls --open --json      # each workspace's agents and their status
+```
+
+Find your agents there by the pane ids in your record. `working` means busy;
+`idle` or `done` means only that a turn ended; `blocked` means a dialog waits.
+
+**If this session heads no crew**, `corral crew wait` refuses. Use `herdr agent
+wait <pane> --timeout 600000` instead, which returns once the agent is idle,
+done or blocked. It can return before an agent you just prompted has started
+working, and it doesn't say whether there is a result, so read the pane each
+time.
 
 ## Reading results
 

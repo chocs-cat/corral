@@ -15,6 +15,8 @@
 #   agent-is  PANE working|blocked|idle [TOPIC]: put the stand-in in PANE in that
 #             state, optionally with TOPIC in its title, and wait until herdr
 #             shows it; fails if herdr doesn't
+#   agent-says PANE MESSAGE: end the stand-in's turn with MESSAGE, drawn as
+#             Claude Code draws it; long lines aren't wrapped
 # To run corral as a pane's session, set HERDR_PANE_ID=<pane id> for it.
 #
 # herdr reads a claude's state from its screen and title, so the stand-in draws
@@ -84,6 +86,12 @@ while :; do
         printf '%s\n' ──────────────────────────────────────── 'Do you want to proceed?' \
           '❯ 1. Yes' '  2. No' '' 'Enter to confirm · Esc to cancel'
         ;;
+      says)
+        rule=$(printf '─%.0s' $(seq 80))
+        printf '\033]0;✳ Claude Code\007'
+        sed -e '1s/^/⏺ /' -e '2,$s/^\(.\)/  \1/' "$wish.message"
+        printf '\n✻ Worked for 1s\n\n%s\n❯ \n%s\n' "$rule" "$rule"
+        ;;
       *) printf '\033]0;✳ %s\007Ready.\n' "${topic:-Claude Code}" ;;
     esac
     shown=$now
@@ -103,6 +111,10 @@ for _ in $(seq 50); do # a stand-in just started may not be listening yet
   sleep 0.1
 done
 [ -n "$terminal" ] && [ -e "$wish" ] || { echo "no stand-in agent in $pane" >&2; exit 1; }
+if [ -n "${SAYS:-}" ]; then
+  printf '%s\n' "$SAYS" >"$wish.message"
+  state=says topic=$(uuidgen) # another message is a change, too
+fi
 echo "$state${topic:+ $topic}" >"$wish.new" && mv "$wish.new" "$wish"
 for _ in $(seq 100); do
   herdr agent get "$pane" 2>/dev/null | grep -q "\"agent_status\": *\"\($shows\)\"" && exit 0
@@ -112,6 +124,11 @@ echo "herdr doesn't show $pane as $state:" >&2
 herdr agent get "$pane" >&2
 exit 1
 STATE
+cat >"$dir/bin/agent-says" <<'SAY'
+#!/bin/bash
+[ $# = 2 ] && [ -n "$2" ] || { echo "usage: agent-says PANE MESSAGE" >&2; exit 2; }
+SAYS=$2 exec agent-is "$1" idle
+SAY
 chmod +x "$dir"/bin/*
 
 finish() {
