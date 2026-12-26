@@ -518,6 +518,9 @@ lists what it closes, what it keeps and why. A repository's main workspace also
 stays while a worktree's does. One that an agent starts in before you say yes is
 kept.
 
+Neither runs while corral is still working on something else, such as opening a
+project, and nothing else starts while they close workspaces.
+
 ### Projects and labels
 
 Every directory in the root is a project. So is every git repo nested up to

@@ -963,6 +963,111 @@ async def test_close_inactive_shows_what_it_keeps_then_closes(herdr, cfg, inside
             assert set(herdr.ws) == left
 
 
+def held(monkeypatch, where, name):
+    """Hold up `where.name` while the first event is clear; the second says a
+    call has arrived."""
+    go, reached = threading.Event(), threading.Event()
+    real = getattr(where, name)
+
+    def slow(*args, **kwargs):
+        reached.set()
+        assert go.wait(LIMIT_S)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(where, name, slow)
+    return go, reached
+
+
+@pytest.mark.parametrize("key", ["X", "T"])
+async def test_closing_many_never_runs_beside_a_build(herdr, cfg, inside, monkeypatch, key):
+    app = CorralApp(cfg, herdr)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(message))
+    started, starting = held(monkeypatch, herdr, "agent_start")
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+        app.move_to("scratch")
+        await pilot.press("enter")
+        await wait_for(pilot, starting.is_set)  # its workspace is there, its agent isn't
+        app.move_to("shop")
+        await pilot.press(key)
+        await wait_for(pilot, lambda: any(f"press {key} again" in n for n in notes))
+        assert not isinstance(app.screen, Confirm)
+        started.set()
+        await settle(pilot, app)
+        assert set(inside) < set(herdr.ws)
+        assert app.st("scratch").agents
+
+
+@pytest.mark.parametrize("key", ["X", "T"])
+async def test_a_build_begun_during_the_last_look_stops_closing_many(
+    herdr, cfg, inside, monkeypatch, key
+):
+    app = CorralApp(cfg, herdr)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(message))
+    name = {"X": "plan_close_inactive", "T": "plan_teardown"}[key]
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+        if key == "T":  # it looks again after the yes
+            await pilot.press("T")
+            await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        looked, looking = held(monkeypatch, ops, name)
+        started, starting = held(monkeypatch, herdr, "agent_start")
+        await pilot.press("y" if key == "T" else "X")
+        await wait_for(pilot, lambda: looking.is_set() and len(app.screen_stack) == 1)
+        app.move_to("scratch")
+        await pilot.press("enter")
+        await wait_for(pilot, starting.is_set)
+        looked.set()
+        await wait_for(pilot, lambda: any(f"press {key} again" in n for n in notes))
+        assert not isinstance(app.screen, Confirm)
+        started.set()
+        await settle(pilot, app)
+        assert set(inside) < set(herdr.ws)
+        assert app.st("scratch").agents
+
+
+async def test_an_operation_begun_by_the_yes_stops_close_inactive(herdr, cfg, inside):
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+        await pilot.press("X")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        app.busy.add("scratch")
+        await pilot.press("y")
+        await settle(pilot, app)
+        assert set(herdr.ws) == set(inside)
+
+
+async def test_nothing_starts_while_the_inactive_ones_close(herdr, cfg, inside, monkeypatch):
+    _, _, shop, mcps = inside
+    app = CorralApp(cfg, herdr)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(message))
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        await pilot.press("X")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        close, closing = held(monkeypatch, ops, "_inactive")
+        await pilot.press("y")
+        await wait_for(pilot, lambda: closing.is_set() and len(app.screen_stack) == 1)
+        app.move_to("shop")
+        for key in ("a", "enter"):
+            notes.clear()
+            await pilot.press(key)
+            await wait_for(pilot, lambda: bool(notes))
+            assert "closing the inactive" in notes[-1]
+            assert len(app.screen_stack) == 1
+        # what a picker opened before the close would do once answered
+        app.start_agent(app.ptree.nodes["shop"], "sonnet:medium")
+        close.set()
+        await settle(pilot, app)
+        assert not {shop, mcps} & set(herdr.ws)
+        assert len(herdr.agents) == 1
+
+
 async def test_teardown_asks_until_a_yes_covers_everything(herdr, cfg, inside, monkeypatch):
     monkeypatch.setattr(dialogs, "OFFER_PAUSE", 0)
     app = CorralApp(cfg, herdr, tui_command="corral --root /x")

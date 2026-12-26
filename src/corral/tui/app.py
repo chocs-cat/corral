@@ -1273,12 +1273,41 @@ class CorralApp(App):
 
         return report
 
+    def closing_many(self) -> bool:
+        """Whether corral is closing many workspaces, saying so if it is: nothing
+        may start in one that is about to go (DEC-35, DEC-60)."""
+        if TEARDOWN in self.busy:
+            self.notify("corral is tearing everything down", severity="warning")
+        elif INACTIVE in self.busy:
+            self.notify("corral is closing the inactive workspaces", severity="warning")
+        return bool(self.busy & {INACTIVE, TEARDOWN})
+
+    def still_working(self, key: str) -> bool:
+        """Whether any operation runs, saying so if one does. What closes many
+        workspaces never runs beside another: a workspace being built has no
+        agent yet, and is in no question asked before."""
+        if self.busy:
+            self.notify(
+                f"corral is still working in herdr -- press {key} again when it is done",
+                severity="warning",
+            )
+        return bool(self.busy)
+
+    def run_op(self, rel: str, title: str, fn, *args, **kwargs) -> None:
+        """Run an ops.* function in a worker, unless what closes many workspaces
+        is in the way: a dialog may have been open since before it began. The row
+        is busy from this call on, not from when the worker starts, so nothing
+        can begin between a caller's check and the mark."""
+        if self.closing_many():
+            return
+        self.busy.add(rel)
+        self._run_op(rel, title, fn, *args, **kwargs)
+
     @work(group="ops")
-    async def run_op(self, rel: str, title: str, fn, *args, **kwargs) -> None:
+    async def _run_op(self, rel: str, title: str, fn, *args, **kwargs) -> None:
         """Run an ops.* function in a thread; stream its report lines. The log
         ends in "failed" when it raised or its result says any part failed."""
         self.query_one("#log", RichLog).write(Text(f"$ {title}", style="bold"))
-        self.busy.add(rel)
         self.render_table()
         ok = True
         try:
@@ -1329,8 +1358,7 @@ class CorralApp(App):
         p = self.current()
         if not p:
             return None
-        if TEARDOWN in self.busy:
-            self.notify("corral is tearing everything down", severity="warning")
+        if self.closing_many():
             return None
         if p.rel in self.busy:
             self.notify(f"{p.rel}: an operation is still running", severity="warning", markup=False)
@@ -1550,14 +1578,12 @@ class CorralApp(App):
     @work(group="ops")
     async def action_close_inactive(self) -> None:
         """Close the workspaces without an open agent session (DEC-35), after a
-        question naming them and those it keeps."""
-        if self.busy & {INACTIVE, TEARDOWN}:
-            self.notify("corral is still closing workspaces", severity="warning")
-            return
+        question naming them and those it keeps. Not beside another operation,
+        which can begin while herdr is read."""
         p = self.current()
         selected = self.st(p.rel).ws if p else None
         with self.asking_once() as first:
-            if not first:
+            if not first or self.still_working("X"):
                 return
             try:
                 plan = await asyncio.to_thread(
@@ -1571,34 +1597,34 @@ class CorralApp(App):
                     str(e), title="Can't close the inactive ones", severity="error", markup=False
                 )
                 return
+            if self.still_working("X"):
+                return
             if not plan.workspaces:
                 self.notify("No inactive workspaces to close")
                 return
-            if await self.ask_to_close("close inactive", "X", inactive_question(plan)):
+            yes = await self.ask_to_close("close inactive", "X", inactive_question(plan))
+            if yes and not self.still_working("X"):
                 self.run_op(INACTIVE, "close inactive", ops.close_inactive, plan)
 
     @work(group="ops")
     async def action_teardown(self) -> None:
         """Stop and close everything, and start over with a new Control Center
         (DEC-60). A yes covers only what the question listed: when more has
-        opened by then, it asks again."""
+        opened by then, it asks again. Not beside another operation, which can
+        begin while herdr is read."""
         with self.asking_once() as first:
-            if not first:
+            if not first or self.still_working("T"):
                 return
             asked: ops.TeardownPlan | None = None
             while True:
-                if self.busy:
-                    self.notify(
-                        "corral is still working in herdr -- press T again when it is done",
-                        severity="warning",
-                    )
-                    return
                 try:
                     plan = await asyncio.to_thread(
                         ops.plan_teardown, self.herdr, self.self_ws, asked
                     )
                 except (HerdrError, ConfigError) as e:
                     self.notify(str(e), title="Can't tear down", severity="error", markup=False)
+                    return
+                if self.still_working("T"):  # nothing is awaited from here to run_op
                     return
                 if asked and not plan.new_agents and not plan.new_workspaces:
                     break

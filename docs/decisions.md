@@ -756,6 +756,8 @@ background; the orchestrator checks that itself when a later step depends on it.
   workspace, and keeps one that an agent has started in since. It closes only
   the workspaces it named; one that fails to close is reported and the rest
   still go.
+- **It never runs beside another of corral's operations.** A workspace still being
+  built has no agent yet, and would look inactive.
 - **It runs anywhere inside herdr.** Keeping it to Control Center was turned
   down: it no longer closes anything in use.
 - **TUI only.** The behaviour lives in `ops.py`, but there is no CLI command
@@ -1308,6 +1310,8 @@ from there, in whichever workspace corral runs.
 - **It always asks,** listing every workspace and every running agent. A yes
   covers only what it listed: when a workspace or an agent has appeared since, it
   asks again.
+- **It never runs beside another of corral's operations,** one begun since the
+  yes included: what that opens would be in no question.
 - **corral's own workspace goes last,** once herdr shows the new Control Center.
   That ends corral, so a process of its own closes it, and after it the main
   workspace of its repository when corral runs in a worktree's.
