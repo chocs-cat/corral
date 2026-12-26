@@ -8,12 +8,17 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import termios
+import time
 from pathlib import Path
 
 import pytest
+from catkit_py import selfupgrade
 
 import corral
-from corral import __version__, cli, selfupgrade
+from corral import __version__, cli, releases
+from corral.harnesses import _fetch_json
 from tests import install_layouts as layouts
 from tests.install_layouts import LIB, NEW, ROUTES, real_python
 
@@ -92,13 +97,12 @@ def test_pip(machine, pip, capfd):
     code, result, _ = upgrade_json(capfd)
     assert (code, result["action"], result["via"]) == (cli.EXIT_OK, "upgraded", "pip")
     assert result["commands"] == [
-        [str(pip.python), "-P", "-m", "pip", "install", "--upgrade", "corral-herdr"]
+        [str(pip.python), "-P", "-m", "pip", "install", "--upgrade", "--no-user", "corral-herdr"]
     ]
 
 
 @pytest.mark.parametrize("route", ROUTES)
 def test_no_installer_runs_in_the_users_folder(machine, project, capfd, request, route):
-    """pip's stub also logs the question for the version."""
     request.getfixturevalue(route)
     assert upgrade_json(capfd)[1]["action"] == "upgraded"
     assert len(machine.folders) == len(machine.runs) > 0
@@ -228,14 +232,6 @@ def test_the_installed_corral_doesnt_answer(machine, uv, capfd):
     assert "doesn't say its version" in result["error"]
 
 
-def test_output_can_be_collected(machine, uv, capfd):
-    machine.installer(machine.bin / "uv", 'echo "no space left" >&2', code=1)
-    install = uv.detect()
-    result = selfupgrade.run(install, selfupgrade.plan(install), capture=True)
-    assert "no space left" in result.error
-    assert capfd.readouterr() == ("", "")
-
-
 def test_an_editable_install(machine, capfd):
     """What the tests themselves run on."""
     code, result, _ = upgrade_json(capfd)
@@ -260,8 +256,9 @@ def test_it_asks_nothing(machine, uv, capfd, monkeypatch):
 
 DRIVER = f"""
 import sys
-from corral import cli, selfupgrade
-selfupgrade._fetch = lambda url: '  url "https://x/corral_herdr-{NEW}.tar.gz"'
+from catkit_py import selfupgrade
+from corral import cli
+selfupgrade.latest = lambda tool, install: "{NEW}"
 code = cli.main(["upgrade", "--json"])
 sys.exit(code)
 """
@@ -296,6 +293,76 @@ def test_homebrew_deletes_the_running_corral(machine):
     result = json.loads(done.stdout)
     assert (result["action"], result["after"], result["via"]) == ("upgraded", NEW, "homebrew")
     assert not keg.exists()
+
+
+CTRL_C = f"""
+import fcntl, sys, termios
+from pathlib import Path
+from catkit_py import selfupgrade
+from corral import cli, releases
+from tests import install_layouts as layouts
+
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+selfupgrade.latest = lambda tool, install: "{NEW}"
+releases.detect = layouts.Layout(Path(sys.argv[1])).detect
+sys.exit(cli.main(["upgrade"]))
+"""
+
+
+@pytest.mark.parametrize("route", ["uv", "brewed"])
+def test_ctrl_c_is_the_installers_to_act_on(machine, request, route):
+    """On a real terminal. The stubs note it and finish: uv's upgrade was the only
+    command, and after `brew update` the other one isn't started."""
+    at = request.getfixturevalue(route)
+    started, pressed = machine.top / "started", machine.top / "pressed"
+    machine.installer(
+        machine.bin / {"uv": "uv", "brewed": "brew"}[route],
+        f'trap \'echo > "{pressed}"\' INT\necho > "{started}"\n'
+        f'while [ ! -e "{pressed}" ]; do sleep 0.02; done\n'
+        f'[ "$1" = update ] || {machine.sets_new}',
+    )
+    keyboard, tty = os.openpty()
+    # No echo: on macOS, a program can't end while its terminal has output to read.
+    settings = termios.tcgetattr(tty)
+    settings[3] &= ~termios.ECHO
+    termios.tcsetattr(tty, termios.TCSANOW, settings)
+    done = subprocess.Popen(
+        [sys.executable, "-c", CTRL_C, at.prefix],
+        cwd=Path(__file__).parent.parent,
+        stdin=tty,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not started.exists():
+            assert done.poll() is None
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        os.write(keyboard, b"\x03")
+        said, _ = done.communicate(timeout=30)
+    finally:
+        done.kill()
+        os.close(tty)
+        os.close(keyboard)
+    if route == "uv":
+        assert done.returncode == cli.EXIT_OK, said
+        assert f"{__version__} → {NEW}" in said
+    else:
+        assert done.returncode == cli.EXIT_FAILED, said
+        assert f"interrupted before {UPGRADE}" in said
+        assert f"corral {__version__} is installed now" in said
+        assert machine.runs == [UPDATE]
+
+
+def test_no_test_reaches_the_network(tmp_path):
+    """Nothing is stubbed here but what conftest.py blocks for every test."""
+    for at in (layouts.environment(tmp_path / "venv", "pip"), layouts.homebrew(tmp_path)):
+        with pytest.raises(selfupgrade.LookupFailed, match="couldn't reach"):
+            selfupgrade.latest(releases.TOOL, at.detect())
+    assert _fetch_json("https://pypi.org") is None
 
 
 def test_the_skill_describes_the_json():

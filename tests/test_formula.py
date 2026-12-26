@@ -1,14 +1,18 @@
 """scripts/formula.py, which writes the Homebrew formula after a release."""
 
 import importlib.util
+import io
 import sys
+import tomllib
+import urllib.request
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+from catkit_py import selfupgrade
 from packaging.requirements import Requirement
 
-from corral import __version__
+from corral import __version__, releases
 
 ROOT = Path(__file__).parent.parent
 PYPROJECT_0_1_0 = '[project]\nname = "corral-herdr"\nversion = "0.1.0"\n'
@@ -47,6 +51,25 @@ def test_render():
     assert 'shell_output("#{bin}/corral --version")' in text
     assert 'assert_match "\\"project\\": \\"demo\\"", projects' in text
     assert text.endswith("  end\nend\n")
+
+
+def test_corral_upgrade_reads_the_version_from_it(monkeypatch):
+    """catkit-py does, from the sdist's name; the resources have one too."""
+    text = formula.render(
+        formula.Download("corral-herdr", "https://files/corral_herdr-0.5.1.tar.gz", "a" * 64),
+        [formula.Download("textual", "https://files/textual-8.2.8.tar.gz", "c" * 64)],
+    )
+    asked = []
+
+    def urlopen(request, timeout):
+        asked.append(request.full_url)
+        return io.BytesIO(text.encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    install = selfupgrade.Install("homebrew")
+    assert selfupgrade.latest(releases.TOOL, install) == "0.5.1"
+    tap = "https://raw.githubusercontent.com/chocs-cat/homebrew-tap/HEAD"
+    assert asked == [f"{tap}/Formula/corral-herdr.rb"]
 
 
 def _file(filename: str) -> dict:
@@ -93,6 +116,9 @@ def test_platform_markers():
 def test_pins_are_the_locked_runtime_dependencies():
     pins = {r.name: str(r.specifier) for r in formula.pins()}
     assert pins["textual"].startswith("==")
+    lock = tomllib.loads((ROOT / "uv.lock").read_text())
+    (locked,) = [p["version"] for p in lock["package"] if p["name"] == "catkit-py"]
+    assert pins["catkit-py"] == f"=={locked}"
     assert "pytest" not in pins  # dev dependencies stay out
     assert "corral-herdr" not in pins
 

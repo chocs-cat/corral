@@ -9,7 +9,10 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from corral import __version__, selfupgrade
+from catkit_py import selfupgrade
+from catkit_py.selfupgrade import Install
+
+from corral import __version__, releases
 
 NEW = "99.1.0"
 LIB = f"python{sys.version_info[0]}.{sys.version_info[1]}"  # of the Python running the tests
@@ -29,8 +32,9 @@ class Layout:
     def python(self) -> Path:
         return self.prefix / "bin" / "python"
 
-    def detect(self) -> selfupgrade.Install:
-        return selfupgrade.detect_in(self.prefix, self.package, self.python)
+    def detect(self) -> Install:
+        folder = self.package.parent
+        return selfupgrade._detect_in(releases.TOOL, self.prefix, folder, self.python, [folder])
 
 
 def environment(
@@ -98,10 +102,11 @@ class Machine:
         path.write_text(f"#!/bin/sh\n{body}\n")
         path.chmod(0o755)
 
-    def installer(self, path: Path, then: str = "", code: int = 0) -> None:
+    def installer(self, path: Path, then: str = "", code: int = 0, first: str = "") -> None:
+        """`first` comes before it logs that it ran."""
         log = f'echo "$(basename "$0") $*" >> "{self.top}/log"\necho "installer output"'
         log += f'\npwd -P >> "{self.top}/folders"'
-        self.script(path, f"{log}\n{then}\nexit {code}")
+        self.script(path, f"{first}\n{log}\n{then}\nexit {code}")
 
     def installed(self, path: Path) -> None:
         """The installed corral's command."""

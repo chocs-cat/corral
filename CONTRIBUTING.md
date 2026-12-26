@@ -23,8 +23,7 @@ The code is laid out in layers, each depending only on the ones above it:
 | `projects.py` | scanning the root, workspace matching |
 | `tools.py` | the program a pane's command runs and whether it's installed; installing yazi and lazygit |
 | `harnesses.py` | the agent CLIs (Claude Code, Codex): versions, install method, upgrading them |
-| `selfupgrade.py` | corral's own releases (DEC-43): how the running corral was installed, the newest version that install can get, and upgrading it |
-| `notice.py` | noticing a new release (DEC-43): the day's look, in a process of its own, and what it found, kept for each install |
+| `releases.py` | corral's own releases (DEC-43): what catkit-py, which looks for them and installs them, has to know of corral; it goes by `crew.py`'s state folder |
 | `plugin.py` | corral's agent plugin in each harness, read and changed through the harness's own plugin commands; the folder it is installed from (DEC-33), and the record of which corral keeps it and what Codex last took; what the TUI's and CLI's automatic offer does, and the cache of the CLI's last look, at it and at herdr |
 | `closing.py` | reading the `DONE:` or `BLOCKED:` line that ends an agent's last message off its screen (DEC-58), as Claude Code and Codex draw it |
 | `crew.py` | the records of each orchestrator's crew (DEC-40): the locked state file, and following herdr's panes through moves and restarts |

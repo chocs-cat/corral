@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "John Foland", email = "john@johnfoland.net" }]
 requires-python = ">=3.11"
 dependencies = [
+    "catkit-py>=0.1,<0.2",
     "textual>=8,<9",
     # Before 0.15.3, replacing the entries of an array of tables (a changed
     # list of models or panes) writes a file that doesn't load. Capped because
