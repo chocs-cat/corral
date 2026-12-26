@@ -846,7 +846,8 @@ def cmd_tui(ctx: Ctx) -> int:
             raise ConfigError(f"root is not a directory: {ctx.cfg.root}")
     # A bad root from the config file opens the TUI's settings instead.
     path = config.config_file(ctx.args.config)
-    upgraded = run(ctx.cfg, path, override, look=_may_offer(ctx))
+    command = _tui_command(ctx, override)
+    upgraded = run(ctx.cfg, path, override, look=_may_offer(ctx), tui_command=command)
     return EXIT_OK if upgraded is None else _restart(ctx, upgraded)
 
 
@@ -1085,14 +1086,15 @@ def _release_note(ctx: Ctx) -> None:
     notice.look_if_due(install)
 
 
-def _tui_command(ctx: Ctx) -> str:
+def _tui_command(ctx: Ctx, root: str | None = None) -> str:
     """The command the Corral tab runs (DEC-26): corral from PATH, else this
-    interpreter, with --root and --config when this run chose them, since a
+    interpreter, with --root (or `root`, `corral tui DIR`'s) and --config when
+    this run chose them, since a
     pane the server starts doesn't inherit this environment. Paths are
     absolute: the pane starts in ~, not here."""
     a = ctx.args
     argv = ["corral"] if shutil.which("corral") else [sys.executable, "-P", "-m", "corral"]
-    if config.root_override(a.root):
+    if root or config.root_override(a.root):
         argv += ["--root", str(ctx.cfg.root.absolute())]
     if a.config or os.environ.get("CORRAL_CONFIG"):
         path = config.config_file(a.config)

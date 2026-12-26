@@ -765,12 +765,12 @@ async def test_the_bar_shows_what_the_row_can_use_and_fits(herdr, cfg, monkeypat
             if rel == "shop" and width == 80:
                 want = want - {"Command"}  # it pushes no other key out
             await wait_for(pilot, lambda want=want: footer(app) == want and bar_fits(app))
-        # In Control Center the favorite has more to show than 80 columns hold.
+        # With inactive workspaces around, the favorite has more to show than 80 columns hold.
         monkeypatch.setattr(app, "self_ws", cc)
         app.action_refresh()
-        want = FIXED - {"Command", "Open"} | {"Close others", "Go", "Stop", "Close WS"}
+        want = FIXED - {"Command", "Open"} | {"Go", "Stop", "Close WS"}
+        want |= {"Close inactive" if width > 80 else "Fold"}
         await wait_for(pilot, lambda: footer(app) >= want and bar_fits(app))
-        assert ("Fold" in footer(app)) == (width > 80)
 
 
 async def test_the_keys_panel_lists_every_key(herdr, cfg):
@@ -897,21 +897,20 @@ async def test_a_favorite_that_cant_be_saved_is_reported(herdr, root, fav_file, 
         assert "courses" not in rows(app)[:1]
 
 
-# --- close the others from Control Center (DEC-35) ------------------------------
+# --- close the inactive ones, and teardown (DEC-35, DEC-60) -----------------------
 
 
-async def test_close_others_only_in_control_center(herdr, cfg, monkeypatch):
-    blog = ops.up(herdr, cfg, cfg.root / "courses").workspace
-    monkeypatch.setenv("HERDR_WORKSPACE_ID", blog)
+async def test_closing_many_does_nothing_outside_herdr(herdr, cfg):
+    ops.up(herdr, cfg, cfg.root / "courses", no_agent=True)
     app = CorralApp(cfg, herdr)
     async with app.run_test(size=(200, 40)) as pilot:
         await settle(pilot, app)
-        await wait_for(pilot, lambda: "Open" in footer(app))
-        assert "Close others" not in footer(app)
-        await pilot.press("X")
+        await wait_for(pilot, lambda: "Quit" in footer(app))
+        assert "Close inactive" not in footer(app)
+        await pilot.press("X", "T")
         await settle(pilot, app)
         assert not isinstance(app.screen, Confirm)
-        assert blog in herdr.ws
+        assert len(herdr.ws) == 1
 
 
 async def test_close_says_why_a_main_workspace_cant_close_and_asks_nothing(herdr, cfg, monkeypatch):
@@ -931,98 +930,197 @@ async def test_close_says_why_a_main_workspace_cant_close_and_asks_nothing(herdr
     assert list(herdr.ws) == [main, tree]
 
 
-async def test_close_others_asks_naming_agents_then_closes(herdr, cfg, monkeypatch):
-    cc, _, _ = herdr.create_workspace("/home", config.CONTROL_CENTER)
-    courses = ops.up(herdr, cfg, cfg.root / "courses").workspace
-    shop = ops.up(herdr, cfg, cfg.root / "shop", no_agent=True).workspace
-    monkeypatch.setenv("HERDR_WORKSPACE_ID", cc)
+@pytest.fixture
+def inside(herdr, cfg, monkeypatch):
+    """corral's own workspace, one with an agent, and two without."""
+    me, _, _ = herdr.create_workspace("/", "me")
+    monkeypatch.setenv("HERDR_WORKSPACE_ID", me)
+    courses = ops.up(herdr, cfg, cfg.root / "courses", focus=False).workspace
+    shop, mcps = (
+        ops.up(herdr, cfg, cfg.root / n, no_agent=True, focus=False).workspace
+        for n in ("shop", "MCPs")
+    )
+    return me, courses, shop, mcps
+
+
+async def test_close_inactive_shows_what_it_keeps_then_closes(herdr, cfg, inside):
+    me, courses, shop, mcps = inside
     app = CorralApp(cfg, herdr)
     async with app.run_test(size=(200, 40)) as pilot:
         await settle(pilot, app)
-        await wait_for(pilot, lambda: "Close others" in footer(app))
-        await pilot.press("X")
-        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
-        assert isinstance(app.screen, Confirm)
-        body = app.screen.body
-        assert {courses, shop} <= {w.split()[0] for w in body.splitlines() if w.strip()}
-        assert f"claude-sonnet-medium in {courses} 'courses' — idle" in body
-        await pilot.press("n")
-        await settle(pilot, app)
-        assert set(herdr.ws) == {cc, courses, shop}
-        await pilot.press("X")
-        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
-        await pilot.press("y")
-        await settle(pilot, app)
-        assert list(herdr.ws) == [cc]
+        app.move_to("shop")
+        await wait_for(pilot, lambda: "Close inactive" in footer(app))
+        for answer, left in (("n", {me, courses, shop, mcps}), ("y", {me, courses, shop})):
+            await pilot.press("X")
+            await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+            assert isinstance(app.screen, Confirm)
+            closes, keeps = app.screen.body.split("Keeps:")
+            assert mcps in closes
+            assert all(ws in keeps and ws not in closes for ws in (me, courses, shop))
+            assert "claude-sonnet-medium (idle)" in keeps
+            await pilot.press(answer)
+            await settle(pilot, app)
+            assert set(herdr.ws) == left
 
 
-async def test_close_others_asks_again_about_an_agent_started_meanwhile(herdr, cfg, monkeypatch):
-    cc, _, _ = herdr.create_workspace("/home", config.CONTROL_CENTER)
-    shop = ops.up(herdr, cfg, cfg.root / "shop", no_agent=True).workspace
-    monkeypatch.setenv("HERDR_WORKSPACE_ID", cc)
+def held(monkeypatch, where, name):
+    """Hold up `where.name` while the first event is clear; the second says a
+    call has arrived."""
+    go, reached = threading.Event(), threading.Event()
+    real = getattr(where, name)
 
-    def start(name: str) -> None:
-        _, pane = herdr.create_tab(shop, "/", name)
-        herdr.agent_start(name, "claude", pane, 0, [])
+    def slow(*args, **kwargs):
+        reached.set()
+        assert go.wait(LIMIT_S)
+        return real(*args, **kwargs)
 
-    app = CorralApp(cfg, herdr)
-    async with app.run_test(size=(200, 40)) as pilot:
-        await settle(pilot, app)
-
-        async def asked_again(name: str) -> None:
-            await wait_for(
-                pilot, lambda: isinstance(app.screen, ConfirmAgain) and name in app.screen.body
-            )
-
-        await pilot.press("X")
-        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
-        start("late1")
-        monkeypatch.setattr(dialogs, "OFFER_PAUSE", 60.0)
-        await pilot.press("y")
-        await asked_again("late1")
-        await pilot.press("y")  # a second y, typed for the first question
-        await pilot.pause()
-        assert isinstance(app.screen, ConfirmAgain)
-        await pilot.press("n")
-        await settle(pilot, app)
-        assert set(herdr.ws) == {cc, shop}
-        assert len(herdr.agents) == 1
-
-        monkeypatch.setattr(dialogs, "OFFER_PAUSE", 0)
-        await pilot.press("X")
-        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
-        for name in ("late2", "late3"):  # as often as it takes
-            start(name)
-            await pilot.press("y")
-            await asked_again(name)
-            again = app.screen
-            assert isinstance(again, ConfirmAgain)
-            await wait_for(pilot, lambda again=again: again.quiet_since < math.inf)  # shown
-        await pilot.press("y")
-        await settle(pilot, app)
-        assert list(herdr.ws) == [cc]
+    monkeypatch.setattr(where, name, slow)
+    return go, reached
 
 
-async def test_close_others_closes_nothing_when_it_cant_look_again(herdr, cfg, monkeypatch):
-    cc, _, _ = herdr.create_workspace("/home", config.CONTROL_CENTER)
-    shop = ops.up(herdr, cfg, cfg.root / "shop").workspace
-    monkeypatch.setenv("HERDR_WORKSPACE_ID", cc)
+@pytest.mark.parametrize("key", ["X", "T"])
+async def test_closing_many_never_runs_beside_a_build(herdr, cfg, inside, monkeypatch, key):
     app = CorralApp(cfg, herdr)
     notes = []
-    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(kw.get("title")))
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(message))
+    started, starting = held(monkeypatch, herdr, "agent_start")
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+        app.move_to("scratch")
+        await pilot.press("enter")
+        await wait_for(pilot, starting.is_set)  # its workspace is there, its agent isn't
+        app.move_to("shop")
+        await pilot.press(key)
+        await wait_for(pilot, lambda: any(f"press {key} again" in n for n in notes))
+        assert not isinstance(app.screen, Confirm)
+        started.set()
+        await settle(pilot, app)
+        assert set(inside) < set(herdr.ws)
+        assert app.st("scratch").agents
 
-    def unreadable(*args):
-        raise fail("herdr_error", "no answer")
 
+@pytest.mark.parametrize("key", ["X", "T"])
+async def test_a_build_begun_during_the_last_look_stops_closing_many(
+    herdr, cfg, inside, monkeypatch, key
+):
+    app = CorralApp(cfg, herdr)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(message))
+    name = {"X": "plan_close_inactive", "T": "plan_teardown"}[key]
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+        if key == "T":  # it looks again after the yes
+            await pilot.press("T")
+            await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        looked, looking = held(monkeypatch, ops, name)
+        started, starting = held(monkeypatch, herdr, "agent_start")
+        await pilot.press("y" if key == "T" else "X")
+        await wait_for(pilot, lambda: looking.is_set() and len(app.screen_stack) == 1)
+        app.move_to("scratch")
+        await pilot.press("enter")
+        await wait_for(pilot, starting.is_set)
+        looked.set()
+        await wait_for(pilot, lambda: any(f"press {key} again" in n for n in notes))
+        assert not isinstance(app.screen, Confirm)
+        started.set()
+        await settle(pilot, app)
+        assert set(inside) < set(herdr.ws)
+        assert app.st("scratch").agents
+
+
+async def test_an_operation_begun_by_the_yes_stops_close_inactive(herdr, cfg, inside):
+    app = CorralApp(cfg, herdr)
     async with app.run_test(size=(200, 40)) as pilot:
         await settle(pilot, app)
         await pilot.press("X")
         await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
-        monkeypatch.setattr(ops, "recheck_close_others", unreadable)
+        app.busy.add("scratch")
         await pilot.press("y")
         await settle(pilot, app)
-        assert "Can't close the others" in notes
-        assert set(herdr.ws) == {cc, shop}
+        assert set(herdr.ws) == set(inside)
+
+
+async def test_nothing_starts_while_the_inactive_ones_close(herdr, cfg, inside, monkeypatch):
+    _, _, shop, mcps = inside
+    app = CorralApp(cfg, herdr)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(message))
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        await pilot.press("X")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        close, closing = held(monkeypatch, ops, "_inactive")
+        await pilot.press("y")
+        await wait_for(pilot, lambda: closing.is_set() and len(app.screen_stack) == 1)
+        app.move_to("shop")
+        for key in ("a", "enter"):
+            notes.clear()
+            await pilot.press(key)
+            await wait_for(pilot, lambda: bool(notes))
+            assert "closing the inactive" in notes[-1]
+            assert len(app.screen_stack) == 1
+        # what a picker opened before the close would do once answered
+        app.start_agent(app.ptree.nodes["shop"], "sonnet:medium")
+        close.set()
+        await settle(pilot, app)
+        assert not {shop, mcps} & set(herdr.ws)
+        assert len(herdr.agents) == 1
+
+
+async def test_teardown_asks_until_a_yes_covers_everything(herdr, cfg, inside, monkeypatch):
+    monkeypatch.setattr(dialogs, "OFFER_PAUSE", 0)
+    app = CorralApp(cfg, herdr, tui_command="corral --root /x")
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+        await pilot.press("T")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        assert isinstance(app.screen, Confirm)
+        assert all(ws in app.screen.body for ws in inside)
+        assert "claude-sonnet-medium" in app.screen.body
+        await pilot.press("n")
+        await settle(pilot, app)
+        assert set(herdr.ws) == set(inside)
+
+        await pilot.press("T")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        late, _, _ = herdr.create_workspace("/", "late")
+        await pilot.press("y")
+        await wait_for(pilot, lambda: isinstance(app.screen, ConfirmAgain))
+        again = app.screen
+        assert isinstance(again, ConfirmAgain)
+        assert late in again.body.split("Closes:")[0]
+        await wait_for(pilot, lambda: again.quiet_since < math.inf)  # shown
+        await pilot.press("y")
+        await settle(pilot, app)
+    assert [w["label"] for w in herdr.ws.values()] == [config.CONTROL_CENTER]
+    assert ["corral --root /x"] in [p["ran"] for p in herdr.panes.values()]
+
+
+async def test_teardown_waits_for_no_operation_and_says_what_failed(
+    herdr, cfg, inside, monkeypatch
+):
+    app = CorralApp(cfg, herdr)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append((message, kw)))
+
+    def stuck(ws):
+        raise fail("busy", "won't close")
+
+    async with app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, app)
+        app.busy.add("shop")
+        await pilot.press("T")
+        await settle(pilot, app)
+        assert "still working" in notes[-1][0]
+        app.busy.clear()
+        monkeypatch.setattr(herdr, "close_workspace", stuck)
+        await pilot.press("T")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        await pilot.press("y")
+        await settle(pilot, app)
+        assert notes[-1][1].get("title") == "Teardown not finished"
+        assert set(inside) < set(herdr.ws)
 
 
 async def test_linked_worktree_is_listed_while_it_has_a_workspace(herdr, cfg, worktree):

@@ -408,6 +408,34 @@ def test_start_server_without_herdr_on_path():
     assert time.monotonic() - t < 1
 
 
+@pytest.mark.parametrize("stuck", [False, True])
+def test_close_last_closes_in_order_from_another_session(tmp_path, stuck):
+    script, state = tmp_path / "herdr", tmp_path / "w1"
+    state.touch()
+    listed = ok({"workspaces": [{"workspace_id": "w1", "label": "me"}]})
+    script.write_text(
+        f"""#!/bin/sh
+cd "{tmp_path}" || exit 9
+if [ "$2" = list ]; then
+  if [ -e w1 ]; then echo '{listed}'; else echo '{ok({"workspaces": []})}'; fi
+  exit
+fi
+echo "$2 $3" >>log
+"{sys.executable}" -c 'import os; print(os.getsid(0))' >>sessions
+[ "$3" != w1 ] || {"exit 1" if stuck else "[ ! -e w2 ] && rm w1"}
+"""
+    )
+    script.chmod(0o755)
+    assert Herdr(str(script)).close_last(["w1", "w2"], 0.5 if stuck else 30) is not stuck
+    log = tmp_path / "log"
+    deadline = time.monotonic() + 30
+    while not log.exists() or log.read_text().count("\n") < 2:  # it goes on by itself
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    assert log.read_text().splitlines() == ["close w1", "close w2"]
+    assert str(os.getsid(0)) not in (tmp_path / "sessions").read_text().split()
+
+
 def test_fake_start_server(herdr):
     herdr.unavailable = True
     assert herdr.start_server() is True

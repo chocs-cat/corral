@@ -384,9 +384,10 @@ When the user wants to start over, tell them to run `corral --fresh` from a
 plain terminal (`--dry-run` first shows what it would close). Control Center
 belongs to no project: `corral ls --json` lists it under `other_workspaces`.
 
-Inside herdr, the user can close every other workspace from the TUI in
-Control Center. It has no CLI command; don't try to do the same with
-`corral close`.
+Inside herdr, the user has two TUI keys for this: `T` (stop and teardown) closes
+everything, running agents included, and opens a new Control Center; `X` (close
+inactive) closes only the workspaces with no open agent session. Neither has a
+CLI command; don't try to do the same with `corral close`.
 
 ## Revealing a folder
 

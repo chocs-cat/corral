@@ -344,6 +344,9 @@ def test_tui_command_root_and_config_are_absolute(
     assert tui_command("--config", "c.toml") == shlex.join(
         ["corral", "--config", str(tmp_path / "c.toml")]
     )
+    ctx = cli.Ctx(cli.build_parser().parse_args(["tui", "Code"]))
+    ctx.cfg.root = root  # as cmd_tui sets it
+    assert cli._tui_command(ctx, "Code") == shlex.join(["corral", "--root", str(root)])
     monkeypatch.setenv("CORRAL_ROOT", "Code")
     monkeypatch.setenv("CORRAL_CONFIG", "e.toml")
     assert tui_command() == shlex.join(

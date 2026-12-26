@@ -47,7 +47,7 @@ from corral import (
     selfupgrade,
     tools,
 )
-from corral.config import CONTROL_CENTER, Config, ConfigError
+from corral.config import Config, ConfigError
 from corral.crew import CrewError
 from corral.herdr import Agent, Herdr, HerdrError, Workspace
 from corral.herdr_config import EditError
@@ -272,12 +272,19 @@ class CorralApp(App):
         Binding("u", "utility", "Utility", tooltip="Build the workspace with only the utility tab"),
         Binding("s", "stop", "Stop", tooltip="Stop running agents: pick which"),
         Binding("x", "close_ws", "Close WS", tooltip="Close the project's workspace; asks first"),
-        # runs only in Control Center (DEC-35; check_action)
+        # These two run only inside herdr (DEC-35, DEC-60; check_action).
         Binding(
             "X",
-            "close_others",
-            "Close others",
-            tooltip="Close all other workspaces (Control Center only)",
+            "close_inactive",
+            "Close inactive",
+            tooltip="Close the workspaces with no agent session, but the selected one; asks first",
+        ),
+        Binding(
+            "T",
+            "teardown",
+            "Teardown",
+            tooltip="Stop every agent, close every workspace, and open a new Control Center; "
+            "asks first",
         ),
         Binding("r", "reveal", "Reveal", tooltip="Open the folder in the file manager"),
         Binding(
@@ -318,9 +325,11 @@ class CorralApp(App):
         config_path: Path | None = None,
         root_override: str | None = None,
         look: bool = True,
+        tui_command: str = "corral",
     ) -> None:
         super().__init__()
         self.cfg = cfg
+        self.tui_command = tui_command  # what a new Control Center runs (DEC-60)
         self.look = look  # whether to look_around at start
         self.herdr = herdr or Herdr()
         # Settings are written here; root_override (--root, $CORRAL_ROOT, or
@@ -339,7 +348,7 @@ class CorralApp(App):
         self.filter_text = ""
         self.detailed = ""  # the project whose details show
         self.self_ws = ops.self_workspace()
-        self.in_control_center = False  # self_ws is labelled Control Center (DEC-35)
+        self.inactive: set[str] = set()  # the workspaces without an open agent session
         self.scanned = False
         self.favorites_lock = asyncio.Lock()  # a save, or a rescan reading the list
         # The plugin look at start (DEC-33): "" until it starts, then
@@ -421,9 +430,9 @@ class CorralApp(App):
     # App bindings apply on every screen, so without this, `x` pressed in a
     # dialog or in Settings would act on the project list behind it.
     MAIN_SCREEN_ACTIONS = frozenset(
-        {"open", "go_to", "add_agent", "add_command", "utility", "stop", "close_ws", "close_others",
-         "reveal", "favorite", "move_favorite", "filter", "rescan", "clear_filter", "upgrades",
-         "keys", "settings", "quit_here", "scroll_details"}
+        {"open", "go_to", "add_agent", "add_command", "utility", "stop", "close_ws",
+         "close_inactive", "teardown", "reveal", "favorite", "move_favorite", "filter", "rescan",
+         "clear_filter", "upgrades", "keys", "settings", "quit_here", "scroll_details"}
     )  # fmt: skip
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
@@ -438,8 +447,8 @@ class CorralApp(App):
             with contextlib.suppress(NoMatches):  # before the list is mounted
                 return self.current_rel() in self.favs
             return False
-        if action == "close_others":
-            return self.in_control_center
+        if action in ("close_inactive", "teardown"):
+            return bool(self.self_ws)
         return True
 
     # keys
@@ -472,14 +481,14 @@ class CorralApp(App):
             out.append("stop")
         if s.ws and s.ws.id != self.self_ws:  # its own workspace it won't close
             out.append("close_ws")
-        if self.in_control_center:
-            out.append("close_others")
         if p and p.rel in self.favs:
             out.append("move_favorite")
         if p and self.shown_children(p.rel) and not self.filter_text:
             out.append("toggle_fold")
         if self.query_one(Details).show_vertical_scrollbar:
             out.append("scroll_details")
+        if self.self_ws and any(w != self.self_ws for w in self.inactive):
+            out.append("close_inactive")
         if p and self.cfg.favorite_commands:  # late: it takes no other key's room
             out.append("add_command")
         if self.release:
@@ -756,9 +765,9 @@ class CorralApp(App):
         """What the app is still doing, but for the worker that asks, in words;
         what it has started since `stand_still` too, so ask until there is none."""
         me = get_current_worker()
-        out = [f"working on {rel}" for rel in sorted(self.busy - {OTHERS})]
-        if OTHERS in self.busy:
-            out.append("closing the other workspaces")
+        out = [f"working on {rel}" for rel in sorted(self.busy - {INACTIVE, TEARDOWN})]
+        if self.busy & {INACTIVE, TEARDOWN}:
+            out.append("closing workspaces")
         groups = {w.group for w in self.workers if w is not me and not w.is_finished}
         out += [what for group, what in DOING.items() if group in groups]
         if not out and groups:
@@ -929,10 +938,10 @@ class CorralApp(App):
         except HerdrError as e:
             snap, error = None, f"herdr not reachable -- start herdr ({e.message})"
         state: dict[str, NodeState] = {}
-        me = snap.workspace(self.self_ws) if snap and self.self_ws else None
-        in_cc = bool(me and me.label == CONTROL_CENTER)
-        if in_cc != self.in_control_center:
-            self.in_control_center = in_cc
+        inactive = {w.id for w in snap.workspaces} if snap else set()
+        inactive -= {a.workspace_id for a in snap.agents if a.status != "exited"} if snap else set()
+        if inactive != self.inactive:
+            self.inactive = inactive
             self.refresh_bindings()
         if snap:
             # The tree as it is now: a rescan may have replaced it, without a
@@ -1213,7 +1222,7 @@ class CorralApp(App):
             default = ", ".join(self.cfg.default_agents) or "no agents"
             t.append("no workspace\n", style="dim")
             t.append(
-                f"o/enter builds '{p.rel}' with {default};\na builds it with the agent you pick.\n",
+                f"enter builds '{p.rel}' with {default};\na builds it with the agent you pick.\n",
                 style="dim",
             )
         details.update(t)
@@ -1264,12 +1273,41 @@ class CorralApp(App):
 
         return report
 
+    def closing_many(self) -> bool:
+        """Whether corral is closing many workspaces, saying so if it is: nothing
+        may start in one that is about to go (DEC-35, DEC-60)."""
+        if TEARDOWN in self.busy:
+            self.notify("corral is tearing everything down", severity="warning")
+        elif INACTIVE in self.busy:
+            self.notify("corral is closing the inactive workspaces", severity="warning")
+        return bool(self.busy & {INACTIVE, TEARDOWN})
+
+    def still_working(self, key: str) -> bool:
+        """Whether any operation runs, saying so if one does. What closes many
+        workspaces never runs beside another: a workspace being built has no
+        agent yet, and is in no question asked before."""
+        if self.busy:
+            self.notify(
+                f"corral is still working in herdr -- press {key} again when it is done",
+                severity="warning",
+            )
+        return bool(self.busy)
+
+    def run_op(self, rel: str, title: str, fn, *args, **kwargs) -> None:
+        """Run an ops.* function in a worker, unless what closes many workspaces
+        is in the way: a dialog may have been open since before it began. The row
+        is busy from this call on, not from when the worker starts, so nothing
+        can begin between a caller's check and the mark."""
+        if self.closing_many():
+            return
+        self.busy.add(rel)
+        self._run_op(rel, title, fn, *args, **kwargs)
+
     @work(group="ops")
-    async def run_op(self, rel: str, title: str, fn, *args, **kwargs) -> None:
+    async def _run_op(self, rel: str, title: str, fn, *args, **kwargs) -> None:
         """Run an ops.* function in a thread; stream its report lines. The log
         ends in "failed" when it raised or its result says any part failed."""
         self.query_one("#log", RichLog).write(Text(f"$ {title}", style="bold"))
-        self.busy.add(rel)
         self.render_table()
         ok = True
         try:
@@ -1278,6 +1316,10 @@ class CorralApp(App):
             ok = all(r.ok for r in results)
             if fn is ops.up and out.action == "focused":  # opened since the last refresh
                 self.say_open(rel)
+            if isinstance(out, ops.FreshResult) and not out.ok:
+                self.notify(
+                    out.error, title="Teardown not finished", severity="error", markup=False
+                )
             agent = results[-1] if results else None  # add_agent's tab for it is the last
             if isinstance(agent, ops.TabResult) and agent.failed:
                 why = agent.prompt_error or agent.error
@@ -1315,6 +1357,8 @@ class CorralApp(App):
     def target(self, need_ws: bool = False) -> Project | None:
         p = self.current()
         if not p:
+            return None
+        if self.closing_many():
             return None
         if p.rel in self.busy:
             self.notify(f"{p.rel}: an operation is still running", severity="warning", markup=False)
@@ -1532,42 +1576,70 @@ class CorralApp(App):
                 self.run_op(p.rel, f"close {ws.id}", ops.close, [ws.id])
 
     @work(group="ops")
-    async def action_close_others(self) -> None:
-        """Close every workspace but this Control Center (DEC-35), after a
-        question naming them and any agent still running in them. A yes covers
-        only the agents it listed: when another one runs in them by then, it
-        asks again."""
-        if OTHERS in self.busy:
-            self.notify("closing the others is still running", severity="warning")
-            return
+    async def action_close_inactive(self) -> None:
+        """Close the workspaces without an open agent session (DEC-35), after a
+        question naming them and those it keeps. Not beside another operation,
+        which can begin while herdr is read."""
+        p = self.current()
+        selected = self.st(p.rel).ws if p else None
         with self.asking_once() as first:
-            if not first:
+            if not first or self.still_working("X"):
                 return
-            asked: ops.OthersPlan | None = None
+            try:
+                plan = await asyncio.to_thread(
+                    ops.plan_close_inactive,
+                    self.herdr,
+                    selected.id if selected else "",
+                    self.self_ws,
+                )
+            except (HerdrError, ConfigError) as e:
+                self.notify(
+                    str(e), title="Can't close the inactive ones", severity="error", markup=False
+                )
+                return
+            if self.still_working("X"):
+                return
+            if not plan.workspaces:
+                self.notify("No inactive workspaces to close")
+                return
+            yes = await self.ask_to_close("close inactive", "X", inactive_question(plan))
+            if yes and not self.still_working("X"):
+                self.run_op(INACTIVE, "close inactive", ops.close_inactive, plan)
+
+    @work(group="ops")
+    async def action_teardown(self) -> None:
+        """Stop and close everything, and start over with a new Control Center
+        (DEC-60). A yes covers only what the question listed: when more has
+        opened by then, it asks again. Not beside another operation, which can
+        begin while herdr is read."""
+        with self.asking_once() as first:
+            if not first or self.still_working("T"):
+                return
+            asked: ops.TeardownPlan | None = None
             while True:
                 try:
-                    if asked is None:
-                        plan = await asyncio.to_thread(
-                            ops.plan_close_others, self.herdr, self.self_ws
-                        )
-                    else:
-                        plan = await asyncio.to_thread(ops.recheck_close_others, self.herdr, asked)
-                except (HerdrError, ConfigError) as e:
-                    self.notify(
-                        str(e), title="Can't close the others", severity="error", markup=False
+                    plan = await asyncio.to_thread(
+                        ops.plan_teardown, self.herdr, self.self_ws, asked
                     )
+                except (HerdrError, ConfigError) as e:
+                    self.notify(str(e), title="Can't tear down", severity="error", markup=False)
                     return
-                if not plan.workspaces:
-                    self.notify("No other workspaces to close", markup=False)
+                if self.still_working("T"):  # nothing is awaited from here to run_op
                     return
-                if asked is not None and not plan.unlisted:
+                if asked and not plan.new_agents and not plan.new_workspaces:
                     break
-                kind = Confirm if asked is None else ConfirmAgain
-                question = kind(others_question(plan), others_body(plan))
-                if not await self.ask_to_close("close others", "X", question):
+                question = teardown_question(plan, again=asked is not None)
+                if not await self.ask_to_close("teardown", "T", question):
                     return
                 asked = plan
-            self.run_op(OTHERS, "close others", ops.close_others, plan)
+            self.run_op(
+                TEARDOWN,
+                "stop and teardown",
+                ops.teardown,
+                self.cfg,
+                plan,
+                tui_command=self.tui_command,
+            )
 
     def action_reveal(self) -> None:
         # Revealing changes nothing in herdr, so a busy row or one without a
@@ -1638,31 +1710,50 @@ class CorralApp(App):
             self.move_to(rel)
 
 
-OTHERS = "\0others"  # busy key for close-others, which is no project's row
+# busy keys for what works on many workspaces, which are no project's row
+INACTIVE = "\0inactive"
+TEARDOWN = "\0teardown"
 
 
-def others_question(plan: ops.OthersPlan) -> Content:
+def _named(w: Workspace) -> str:
+    return f"  {w.id} '{w.label}'"
+
+
+def inactive_question(plan: ops.InactivePlan) -> Confirm:
     n = len(plan.workspaces)
-    what = "the other workspace" if n == 1 else f"all {n} other workspaces"
-    return Content(f"Close {what}? Every tab, pane and agent in them goes. This cannot be undone.")
+    what = "1 inactive workspace" if n == 1 else f"{n} inactive workspaces"
+    lines = ["Closes:", *map(_named, plan.workspaces)]
+    lines += ["", "Keeps:", *(f"{_named(w)} — {why}" for w, why in plan.kept)]
+    title = f"Close {what}? Every tab and pane in them goes. This cannot be undone."
+    return Confirm(Content(title), "\n".join(lines))
 
 
-def others_body(plan: ops.OthersPlan) -> str:
-    lines = [f"  {w.id} '{w.label}'" for w in plan.workspaces]
+def teardown_question(plan: ops.TeardownPlan, again: bool) -> Confirm:
     label = {w.id: w.label for w in plan.workspaces}
 
     def listed(agents: list[Agent]) -> list[str]:
         return [
-            f"  {a.name or a.pane_id} in {a.workspace_id} '{label[a.workspace_id]}' — {a.status}"
+            f"  {a.name or a.pane_id} in {a.workspace_id} '{label.get(a.workspace_id, '')}'"
+            f" — {a.status}"
             for a in agents
         ]
 
-    if plan.unlisted:
-        new = ["Started since you were asked; yes stops these too:", *listed(plan.unlisted), ""]
-        lines = new + lines
-    if rest := [a for a in plan.agents if a not in plan.unlisted]:
-        lines += ["", "Still running; yes stops every one of them first:", *listed(rest)]
-    return "\n".join(lines)
+    lines = []
+    if again:
+        lines += ["Opened since you were asked:"]
+        lines += [*map(_named, plan.new_workspaces), *listed(plan.new_agents), ""]
+    lines += ["Closes:"]
+    lines += [
+        _named(w) + (" — corral runs in it; goes last" if w.id == plan.me else "")
+        for w in plan.workspaces
+    ]
+    if plan.agents:
+        lines += ["", "Stops these agents, whatever they are doing:", *listed(plan.agents)]
+    title = (
+        "Stop every agent, close every workspace and start over with a new Control Center? "
+        "This cannot be undone."
+    )
+    return (ConfirmAgain if again else Confirm)(Content(title), "\n".join(lines))
 
 
 def _git_dirty_count(path: Path) -> int:
@@ -1684,7 +1775,15 @@ def run(
     root_override: str | None = None,
     *,
     look: bool,
+    tui_command: str = "corral",
 ) -> selfupgrade.Install | None:
     """`look`: whether corral may offer things, and update what it installed, by itself.
+    `tui_command` starts this corral again, in a new Control Center.
     Returns the install that was upgraded, for the caller to start it again."""
-    return CorralApp(cfg, config_path=config_path, root_override=root_override, look=look).run()
+    return CorralApp(
+        cfg,
+        config_path=config_path,
+        root_override=root_override,
+        look=look,
+        tui_command=tui_command,
+    ).run()
