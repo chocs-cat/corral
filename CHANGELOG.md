@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.22.1](https://github.com/chocs-cat/corral/compare/v0.22.0...v0.22.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **tui:** keep red for blocked agents, and give the keys bar room ([#295](https://github.com/chocs-cat/corral/issues/295)) ([1658599](https://github.com/chocs-cat/corral/commit/1658599cf96906c0341264a135921201179cdab2))
+* **tui:** space the shortcut keys out on every screen ([#297](https://github.com/chocs-cat/corral/issues/297)) ([0fcaf76](https://github.com/chocs-cat/corral/commit/0fcaf76d191fc7f5f9a2e6a7d1c78452bee8856c))
+
 ## [0.22.0](https://github.com/chocs-cat/corral/compare/v0.21.0...v0.22.0) (2026-12-25)
 
 
