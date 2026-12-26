@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.23.0](https://github.com/chocs-cat/corral/compare/v0.22.1...v0.23.0) (2026-12-26)
+
+
+### Features
+
+* **crew:** corral crew wait says why an agent stopped ([#302](https://github.com/chocs-cat/corral/issues/302)) ([dbed5f3](https://github.com/chocs-cat/corral/commit/dbed5f3bb9adffe649d79811d8732029122eea43)), refs [#298](https://github.com/chocs-cat/corral/issues/298)
+
+
+### Bug Fixes
+
+* **plugin:** stop agents waiting for what comes after their result ([#300](https://github.com/chocs-cat/corral/issues/300)) ([e271f39](https://github.com/chocs-cat/corral/commit/e271f399269d0e99d4b3e7d6062e1cc8f553f5c9))
+
 ## [0.22.1](https://github.com/chocs-cat/corral/compare/v0.22.0...v0.22.1) (2026-12-26)
 
 
