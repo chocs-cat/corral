@@ -39,7 +39,7 @@ corral's agent plugin (DEC-33); corral.plugin does the rest.
 that connection up to date (DEC-42); corral.ops does the rest.
 
 [upgrade] `check` is the off switch for looking for corral's new releases by
-itself (DEC-43); corral.notice does the looking.
+itself (DEC-43); corral.releases has where that is kept.
 
 [crew] `finished` says whether finishing a worker closes its tab (DEC-40), and
 `group` whether herdr's agents list keeps crews together, and `pr_toasts`

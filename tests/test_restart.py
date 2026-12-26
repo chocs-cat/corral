@@ -7,15 +7,17 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import signal
 import subprocess
 import threading
 from pathlib import Path
 
 import pytest
+from catkit_py import selfupgrade
 from textual.widgets import Button
 
 import corral
-from corral import __version__, cli, config, harnesses, notice, ops, plugin, selfupgrade
+from corral import __version__, cli, config, harnesses, ops, plugin, releases, sidebar
 from corral.tui import app as tui_app
 from corral.tui.app import Confirm, CorralApp
 from corral.tui.upgrades import Standstill, UpgradeScreen
@@ -96,7 +98,7 @@ async def test_corral_comes_first(make_app, uv, machine):
         assert "uv tool upgrade corral-herdr)" in str(s.query_one("#u-corral-command").render())
         button = s.query(Button).first()
         assert (button.id, button.has_class("hidden")) == ("u-corral-upgrade", False)
-        assert notice.news(uv.detect()) == NEW
+        assert releases.notices().news(uv.detect()) == NEW
         assert app.release == NEW  # the mark follows what the screen finds
     assert app.return_value is None
     assert machine.runs == []
@@ -110,6 +112,45 @@ async def test_an_install_it_cant_upgrade_says_why(make_app):
         assert s.query_one("#u-corral-upgrade").has_class("hidden")
 
 
+INSTALLED = "99.0.5"  # by something else, while the TUI was open
+
+
+async def test_an_older_copy_says_so(make_app, uv, use, machine):
+    machine.says(INSTALLED)
+    use(uv, INSTALLED)
+    app = make_app()
+    async with app.run_test(size=(160, 60), notifications=True) as pilot:
+        s = await upgrades(pilot, app)
+        shown = str(s.query_one("#u-corral-status").render())
+        assert f"{__version__} running, {INSTALLED} installed" in shown
+        assert "older copy" in shown
+        assert "the latest" not in shown
+        assert s.query_one("#u-corral-upgrade").has_class("hidden")
+        await pilot.press("a")
+        await wait_for(
+            pilot,
+            lambda: any(
+                "older copy" in n.message and INSTALLED in n.message for n in app._notifications
+            ),
+        )
+    assert machine.runs == []
+    assert app.return_value is None
+
+
+async def test_an_older_copy_upgrades_to_something_newer_still(make_app, uv, machine):
+    machine.says(INSTALLED)
+    app = make_app()
+    async with app.run_test(size=(160, 60)) as pilot:
+        s = await upgrades(pilot, app)
+        shown = str(s.query_one("#u-corral-status").render())
+        assert f"{__version__} running, {INSTALLED} installed" in shown
+        assert f"{NEW} available" in shown
+        await confirm(pilot, app)
+        await exited(pilot, app)
+    assert app.return_value == releases.Upgraded(uv.detect(), NEW)
+    assert machine.runs == ["uv tool upgrade corral-herdr"]
+
+
 @pytest.mark.parametrize("suspends", [True, False])
 async def test_it_exits_to_restart(make_app, uv, machine, monkeypatch, suspends):
     app = make_app()
@@ -119,13 +160,14 @@ async def test_it_exits_to_restart(make_app, uv, machine, monkeypatch, suspends)
         await upgrades(pilot, app)
         await confirm(pilot, app)
         await exited(pilot, app)
-    assert app.return_value == uv.detect()
+    assert app.return_value == releases.Upgraded(uv.detect(), NEW)
     assert machine.runs == ["uv tool upgrade corral-herdr"]
     assert machine.folders == ["/"]
 
 
 async def test_a_failed_upgrade_stays_and_works_on(make_app, uv, machine):
-    machine.installer(machine.bin / "uv", code=3)
+    """With no terminal to hand over, the error has the installer's last lines."""
+    machine.installer(machine.bin / "uv", 'echo "no space left" >&2', code=3)
     app = make_app()
     async with app.run_test(size=(160, 60), notifications=True) as pilot:
         await upgrades(pilot, app)
@@ -133,7 +175,8 @@ async def test_a_failed_upgrade_stays_and_works_on(make_app, uv, machine):
         await wait_for(pilot, lambda: bool(machine.runs) and not app.standstill)
         await settle(pilot, app)
         assert isinstance(app.screen, UpgradeScreen)
-        assert any("exited with status 3" in n.message for n in app._notifications)
+        (said,) = [n.message for n in app._notifications if "exited with status 3" in n.message]
+        assert "no space left" in said
         await pilot.press("escape")
         await pilot.press("enter")
         await wait_for(pilot, lambda: bool(app.herdr.ws))
@@ -158,7 +201,7 @@ async def test_upgrade_all_does_corral_last_and_shows_what_failed(make_app, uv, 
         assert not app._exit
         await pilot.press("enter")
         await exited(pilot, app)
-    assert app.return_value == uv.detect()
+    assert app.return_value == releases.Upgraded(uv.detect(), NEW)
 
 
 async def test_a_failure_is_shown_in_the_terminal_too(make_app, uv, codex, monkeypatch, capsys):
@@ -174,6 +217,31 @@ async def test_a_failure_is_shown_in_the_terminal_too(make_app, uv, codex, monke
     assert len(asked) == 1
     assert "no space left" in asked[0]
     assert "restart" in asked[0]
+
+
+async def test_ctrl_c_at_a_harness_keeps_corrals_from_starting(
+    make_app, uv, machine, codex, monkeypatch
+):
+    asked = []
+    monkeypatch.setattr("builtins.input", asked.append)
+    upgrade = harnesses.upgrade
+
+    def interrupted(name, settings=None, *, dry_run=False, **kw):
+        if not dry_run:
+            signal.raise_signal(signal.SIGINT)
+        return upgrade(name, settings, dry_run=dry_run, **kw)
+
+    monkeypatch.setattr(harnesses, "upgrade", interrupted)
+    app = make_app()
+    monkeypatch.setattr(app, "suspend", contextlib.nullcontext)
+    async with app.run_test(size=(160, 60)) as pilot:
+        await upgrades(pilot, app)
+        await confirm(pilot, app, "all")
+        await wait_for(pilot, lambda: bool(asked) and not app.standstill)
+        await settle(pilot, app)
+    assert machine.runs == ["codex"]
+    assert "interrupted before uv tool upgrade" in asked[0]
+    assert app.return_value is None
 
 
 # --- the wait ---------------------------------------------------------------------
@@ -323,18 +391,20 @@ def tui(monkeypatch, tmp_path, root):
     """Runs the CLI with a TUI that ends as told."""
     monkeypatch.setattr(cli, "_on_terminal", lambda: True)
 
-    def _tui(result, *argv: str) -> int:
-        monkeypatch.setattr(tui_app, "run", lambda *a, **kw: result)
-        monkeypatch.setattr("sys.argv", ["corral", *argv])
+    def _tui(result, *argv: str, argv0: str = "corral") -> int:
+        run = result if callable(result) else lambda *a, **kw: result
+        monkeypatch.setattr(tui_app, "run", run)
+        monkeypatch.setattr("sys.argv", [argv0, *argv])
         return cli.main()
 
     return _tui
 
 
 @pytest.mark.parametrize("route", ROUTES)
-def test_each_install_starts_its_new_corral(tui, execs, request, route):
+def test_each_install_starts_its_new_corral(tui, machine, execs, request, route):
     at = request.getfixturevalue(route)
-    tui(at.detect(), "--root", ".", "tui")
+    machine.says(NEW)
+    tui(releases.Upgraded(at.detect(), NEW), "--root", ".", "tui")
     want = {
         "brewed": [str(at.prefix.parents[3].resolve() / "opt/corral-herdr/bin/corral")],
         "pip": [str(at.python), "-P", "-m", "corral"],
@@ -354,34 +424,42 @@ def test_a_restart_that_fails_says_how_to_start_it(tui, uv, project, monkeypatch
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(os, "execv", execv)
-    assert tui(uv.detect(), "--root", "a b", "tui") == cli.EXIT_FAILED
+    assert tui(releases.Upgraded(uv.detect(), NEW), "--root", "a b", "tui") == cli.EXIT_FAILED
     err = capsys.readouterr().err
     assert err.count("\n") == 1
     assert "corral was upgraded" in err
     assert "`corral --root 'a b' tui`" in err
 
 
-def test_it_goes_by_the_name_it_was_started_by(machine, uv, pip, tmp_path):
+@pytest.mark.parametrize("leads_to", ["the new corral", "an old one", "nothing"])
+def test_it_goes_by_the_command_noted_before(
+    tui, execs, machine, uv, tmp_path, monkeypatch, leads_to
+):
     """The record of who keeps the plugins has that name: with another one the
-    new corral would leave them to the old."""
+    new corral would leave them to the old. What the command is goes by files,
+    so it isn't asked again after the upgrade."""
     link = tmp_path / "on-path/corral"
     link.parent.mkdir()
     link.symlink_to(uv.prefix / "bin/corral")
-    assert selfupgrade.restart_command(uv.detect(), str(link)) == [str(link)]
-    other = tmp_path / "other/corral"
-    machine.script(other, "")
-    own = [str(uv.prefix / "bin/corral")]
-    assert selfupgrade.restart_command(uv.detect(), str(other)) == own
-    link.unlink()
-    assert selfupgrade.restart_command(uv.detect(), str(link)) == own
-    machine.script(pip.prefix / "bin/corral", "")
-    script = str(pip.prefix / "bin/corral")
-    assert selfupgrade.restart_command(pip.detect(), script) == [script]
+
+    def upgraded(*args, **kw) -> releases.Upgraded:
+        monkeypatch.setattr(sidebar, "own_command", lambda argv0: pytest.fail("asked again"))
+        machine.says(NEW)
+        if leads_to != "the new corral":
+            link.unlink()
+        if leads_to == "an old one":
+            machine.script(link, f"echo corral {__version__}")
+        return releases.Upgraded(uv.detect(), NEW)
+
+    tui(upgraded, argv0=str(link))
+    own = str(uv.prefix / "bin/corral")
+    assert execs == [[str(link) if leads_to == "the new corral" else own]]
 
 
 DRIVER = f"""
 import asyncio, os, sys
-from corral import cli, selfupgrade
+from catkit_py import selfupgrade
+from corral import cli
 from corral.tui import app as tui
 from corral.tui.upgrades import UpgradeScreen
 from corral.tui.app import Confirm
@@ -417,7 +495,7 @@ async def pilot(p):
     await p.press("y")
 
 
-selfupgrade._fetch = lambda url: '  url "https://x/corral_herdr-{NEW}.tar.gz"'
+selfupgrade.latest = lambda tool, install: "{NEW}"
 selfupgrade.run, os.execv = run, execv
 real = tui.CorralApp.run
 tui.CorralApp.run = lambda self: real(self, headless=True, auto_pilot=pilot)

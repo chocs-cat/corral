@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import json
 import os
 import select
 import subprocess
@@ -11,18 +10,19 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from catkit_py import notice, selfupgrade
 
 from corral import (
     __version__,
     cli,
     config,
     harnesses,
-    notice,
     ops,
     plugin,
-    selfupgrade,
+    releases,
     sidebar,
     tools,
 )
@@ -311,16 +311,14 @@ def use(machine, monkeypatch):
     """Runs `corral upgrade` as the corral of a layout, with `newest` out."""
 
     def _use(at: layouts.Layout, newest: str | None = NEW) -> None:
-        monkeypatch.setattr(selfupgrade, "detect", at.detect)
+        monkeypatch.setattr(releases, "detect", at.detect)
 
-        def fetch(url: str) -> str:
+        def latest(tool: selfupgrade.Tool, install: selfupgrade.Install) -> str:
             if newest is None:
                 raise selfupgrade.LookupFailed("couldn't reach it")
-            if url == selfupgrade.FORMULA_URL:
-                return f'  url "https://x/corral_herdr-{newest}.tar.gz"\n'
-            return json.dumps({"releases": {newest: [{"requires_python": ">=3.11"}]}})
+            return newest
 
-        monkeypatch.setattr(selfupgrade, "_fetch", fetch)
+        monkeypatch.setattr(selfupgrade, "latest", latest)
 
     return _use
 
@@ -359,7 +357,7 @@ def pip(machine, use) -> layouts.Layout:
     at = layouts.environment(machine.top / "venv", "pip")
     says = f'case "$*" in *--version) cat "{machine.top}/version"; exit;; esac'
     machine.says(__version__)
-    machine.installer(at.python, f"{says}\n{machine.sets_new}")
+    machine.installer(at.python, machine.sets_new, first=says)
     at.python.write_text(at.python.read_text().replace('echo "installer output"', "", 1))
     use(at)
     return at
@@ -375,11 +373,17 @@ def project(machine, monkeypatch) -> Path:
 
 
 @pytest.fixture(autouse=True)
-def looks(monkeypatch) -> list[bool]:
+def looks(monkeypatch) -> list[list[str]]:
     """No test starts a process that looks for a release, which would use the
-    network: the starts are counted instead."""
-    started: list[bool] = []
-    monkeypatch.setattr(notice, "start_look", lambda: started.append(True))
+    network: the commands are kept instead, each as one that has ended."""
+    started: list[list[str]] = []
+
+    def popen(argv: list[str], **kw: object) -> SimpleNamespace:
+        started.append(argv)
+        return SimpleNamespace(poll=lambda: 0)
+
+    fake = SimpleNamespace(Popen=popen, DEVNULL=subprocess.DEVNULL)
+    monkeypatch.setattr(notice, "subprocess", fake)
     return started
 
 

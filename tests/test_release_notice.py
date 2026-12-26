@@ -9,17 +9,16 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
 import pytest
+from catkit_py import notice
 
-import corral
-from corral import __version__, cli, config, notice, selfupgrade
-from tests import install_layouts as layouts
-from tests.install_layouts import LIB, NEW, real_python
+from corral import __version__, cli, config, releases
+from tests.install_layouts import NEW
 
-REAL_START = notice.start_look
 DAY = 24 * 3600
 
 
@@ -46,7 +45,7 @@ def term(capfd, monkeypatch, tmp_path):
 def now(monkeypatch):
     """Sets the clock."""
     at = [1_000_000.0]
-    monkeypatch.setattr(notice.time, "time", lambda: at[0])
+    monkeypatch.setattr(time, "time", lambda: at[0])
 
     def later(seconds: float) -> None:
         at[0] += seconds
@@ -73,7 +72,7 @@ def test_a_command_starts_one_look_a_day_and_says_nothing(term, uv, looks, now):
 
 def test_the_line_comes_once_a_day(term, uv, now):
     quiet = term()
-    notice.keep(uv.detect(), NEW)
+    releases.notices().keep(uv.detect(), NEW)
     code, out, err = term()
     assert (code, out) == quiet[:2]
     assert err.count("\n") == 1
@@ -84,7 +83,7 @@ def test_the_line_comes_once_a_day(term, uv, now):
 
 
 def test_the_exit_code_stays_the_commands(term, uv):
-    notice.keep(uv.detect(), NEW)
+    releases.notices().keep(uv.detect(), NEW)
     code, _, err = term("config", "init")
     assert code == cli.EXIT_FAILED
     assert NEW in err
@@ -92,14 +91,14 @@ def test_the_exit_code_stays_the_commands(term, uv):
 
 @pytest.mark.parametrize("latest", [__version__, "0.1.0", "99.1.0rc1", "\x1b[31m99", "9" * 5000])
 def test_nothing_newer_was_found(term, uv, latest):
-    notice.keep(uv.detect(), latest)
+    releases.notices().keep(uv.detect(), latest)
     assert term()[2] == ""
 
 
 @pytest.mark.parametrize("how", ["stdin", "stdout", "stderr", "--json", "off"])
-def test_silence(term, uv, looks, tmp_path, how):
-    notice.keep(uv.detect(), NEW)
-    notice._write(uv.detect(), notice.LOOKED, "0")
+def test_silence(term, uv, looks, now, tmp_path, how):
+    releases.notices().keep(uv.detect(), NEW)
+    now(DAY + 1)
     if how == "off":
         switch_off(tmp_path)
     argv = ["config", "path", "--json"] if how == "--json" else ["config", "path"]
@@ -109,15 +108,15 @@ def test_silence(term, uv, looks, tmp_path, how):
 
 def test_an_editable_install_never_looks(term, looks):
     """What the tests themselves run on."""
-    assert selfupgrade.detect().via is None
+    assert releases.detect().via is None
     assert term()[::2] == (0, "")
     assert looks == []
 
 
 @pytest.mark.parametrize("argv", [("upgrade", "--dry-run"), ("herdr", "print")])
-def test_commands_that_leave_it_alone(term, uv, looks, argv):
-    notice.keep(uv.detect(), NEW)
-    notice._write(uv.detect(), notice.LOOKED, "0")
+def test_commands_that_leave_it_alone(term, uv, looks, now, argv):
+    releases.notices().keep(uv.detect(), NEW)
+    now(DAY + 1)
     assert "is out" not in term(*argv)[2]
     assert looks == []
 
@@ -125,40 +124,19 @@ def test_commands_that_leave_it_alone(term, uv, looks, argv):
 def test_corral_upgrade_keeps_what_it_finds_even_when_off(term, uv, looks, tmp_path):
     switch_off(tmp_path)
     term("upgrade", "--dry-run")
-    assert notice.news(uv.detect()) == NEW
+    assert releases.notices().news(uv.detect()) == NEW
     (tmp_path / "config.toml").write_text('root = "/tmp"\n[plugin]\ninstall = false\n')
     assert NEW in term()[2]
     assert looks == []  # it was the day's look
 
 
-def test_a_failed_look_keeps_what_was_found(uv, use):
-    notice.keep(uv.detect(), NEW)
-    use(uv, None)
-    notice.look()
-    assert notice.news(uv.detect()) == NEW
-
-
-def test_each_install_has_its_own(machine, uv, looks):
-    notice.keep(uv.detect(), NEW)
-    brewed = layouts.homebrew(machine.top).detect()
-    assert notice.news(brewed) is None
-    assert notice.look_if_due(brewed) is None
-    assert len(looks) == 1
-
-
-def test_an_upgraded_homebrew_install_is_the_same_one(machine):
-    old = layouts.homebrew(machine.top)
-    new = dataclasses.replace(old, prefix=machine.top / "Cellar/corral-herdr/0.18.0/libexec")
-    notice.keep(old.detect(), NEW)
-    assert notice.news(new.detect()) == NEW
-
-
 @pytest.mark.parametrize("broken", ["damaged", "a folder", "unwritable"])
 def test_files_it_cant_use(term, uv, looks, home, broken):
     install = uv.detect()
-    notice.keep(install, NEW)
-    files = [notice._folder(install) / n for n in ("latest", "looked", "said")]
+    releases.notices().keep(install, NEW)
     state = home / ".local/state"
+    [kept] = (state / "corral/releases").iterdir()
+    files = [kept / n for n in ("latest", "looked", "said")]
     if broken == "unwritable":
         shutil.rmtree(state)
         state.write_text("")
@@ -174,6 +152,25 @@ def test_files_it_cant_use(term, uv, looks, home, broken):
     assert len(looks) == (1 if broken == "damaged" else 0)
 
 
+def test_a_relative_state_folder_is_in_the_users(term, uv, looks, project, monkeypatch):
+    """The process that looks runs elsewhere, so it is told the whole path."""
+    monkeypatch.setenv("XDG_STATE_HOME", "state")
+    assert term()[::2] == (0, "")
+    assert len(looks) == 1
+    assert str(project.resolve() / "state/corral") in looks[0][-1]
+    releases.notices().keep(uv.detect(), NEW)
+    assert NEW in term()[2]
+    assert (project / "state/corral/releases").is_dir()
+
+
+def test_without_a_state_folder_there_is_no_news(term, uv, looks, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", "~no-such-user/state")
+    releases.notices().keep(uv.detect(), NEW)
+    assert term()[::2] == (0, "")
+    assert looks == []
+    assert cli.main(["upgrade", "--dry-run"]) == cli.EXIT_OK
+
+
 # --- the process that looks ---------------------------------------------------------
 
 
@@ -183,7 +180,12 @@ def test_a_command_doesnt_wait_for_its_look(term, uv, machine, monkeypatch):
     machine.script(machine.top / "python", f'read _ < "{gate}"')
     monkeypatch.setattr(sys, "executable", str(machine.top / "python"))
     started = []
-    monkeypatch.setattr(notice, "start_look", lambda: started.append(REAL_START()))
+
+    def popen(*args, **kw):
+        started.append(subprocess.Popen(*args, **kw))
+        return started[0]
+
+    monkeypatch.setattr(notice.subprocess, "Popen", popen)
     try:
         assert term()[::2] == (0, "")
         assert started[0].poll() is None
@@ -191,35 +193,6 @@ def test_a_command_doesnt_wait_for_its_look(term, uv, machine, monkeypatch):
         with gate.open("w") as f:
             f.write("go\n")
         started[0].wait(10)
-
-
-def test_the_look_runs_nothing_from_the_users_folder(machine, project, monkeypatch):
-    """The real process, of a corral installed with uv, started from a cloned
-    project. Its state directory is relative, as a user may set it."""
-    at = layouts.uv_tool(machine.top, lib=LIB)
-    shutil.rmtree(at.package)
-    shutil.copytree(Path(corral.__file__).parent, at.package)
-    real_python(at)
-    dependencies = Path(pytest.__file__).parent.parent
-    (at.package.parent / "dependencies.pth").write_text(f"{dependencies}\n")
-    pypi = machine.top / "pypi.json"
-    pypi.write_text(json.dumps({"releases": {NEW: [{}]}}))
-    code = at.package / "selfupgrade.py"
-    code.write_text(
-        code.read_text().replace("https://pypi.org/pypi/{PACKAGE}/json", f"file://{pypi}")
-    )
-    trace = machine.top / "trace"
-    for planted in ("corral", "json"):
-        (project / f"{planted}.py").write_text(f"open({str(trace)!r}, 'w')\n")
-    monkeypatch.setenv("PYTHONPATH", ".")
-    monkeypatch.setenv("XDG_STATE_HOME", "state")
-    monkeypatch.setattr(sys, "executable", str(at.python))
-    process = REAL_START()
-    assert isinstance(process, subprocess.Popen)
-    assert process.wait(30) == 0
-    assert notice.news(at.detect()) == NEW
-    assert (project / "state/corral/releases").is_dir()
-    assert not trace.exists()
 
 
 # --- the setting ------------------------------------------------------------------

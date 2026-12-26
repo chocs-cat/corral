@@ -3,17 +3,18 @@ tests/install_layouts.py, and what a look found is written by the test."""
 
 from __future__ import annotations
 
+import subprocess
 import sys
+import time
 
 import pytest
+from catkit_py import notice
 
-from corral import __version__, config, notice
+from corral import __version__, config, releases
 from corral.tui.app import CorralApp
 from corral.tui.keys import KeysBar
 from tests.install_layouts import NEW
 from tests.tui_helpers import settle, wait_for
-
-REAL_START = notice.start_look
 
 
 @pytest.fixture
@@ -40,7 +41,7 @@ def marked(app) -> bool:
 
 
 async def test_a_kept_result_is_shown_at_start(make_app, uv, looks, notes):
-    notice.keep(uv.detect(), NEW)
+    releases.notices().keep(uv.detect(), NEW)
     app = make_app()
     async with app.run_test(size=(160, 40)) as pilot:
         await settle(pilot, app)
@@ -52,7 +53,7 @@ async def test_a_kept_result_is_shown_at_start(make_app, uv, looks, notes):
 
 async def test_a_day_passes_while_it_is_open(make_app, uv, looks, notes, monkeypatch):
     now = [1_000_000.0]
-    monkeypatch.setattr(notice.time, "time", lambda: now[0])
+    monkeypatch.setattr(time, "time", lambda: now[0])
     app = make_app()
     async with app.run_test(size=(160, 40)) as pilot:
         await settle(pilot, app)
@@ -62,7 +63,7 @@ async def test_a_day_passes_while_it_is_open(make_app, uv, looks, notes, monkeyp
         now[0] += 24 * 3600 + 1
         app.look_for_release()
         assert len(looks) == 2
-        notice.keep(uv.detect(), NEW)  # as that look does
+        releases.notices().keep(uv.detect(), NEW)  # as that look does
         app.look_for_release()
         await wait_for(pilot, lambda: marked(app))
         assert sum(NEW in n for n in notes) == 1
@@ -71,7 +72,7 @@ async def test_a_day_passes_while_it_is_open(make_app, uv, looks, notes, monkeyp
 async def test_the_list_doesnt_wait_for_a_look(make_app, uv, machine, monkeypatch):
     machine.script(machine.top / "python", "exec sleep 60")
     monkeypatch.setattr(sys, "executable", str(machine.top / "python"))
-    monkeypatch.setattr(notice, "start_look", REAL_START)
+    monkeypatch.setattr(notice, "subprocess", subprocess)
     app = make_app()
     async with app.run_test(size=(160, 40)) as pilot:
         await settle(pilot, app)
@@ -87,9 +88,10 @@ async def test_the_list_doesnt_wait_for_a_look(make_app, uv, machine, monkeypatc
 
 
 @pytest.mark.parametrize("how", ["off", "no look"])
-async def test_silence(make_app, uv, looks, notes, how):
-    notice.keep(uv.detect(), NEW)
-    notice._write(uv.detect(), notice.LOOKED, "0")
+async def test_silence(make_app, uv, looks, notes, monkeypatch, how):
+    releases.notices().keep(uv.detect(), NEW)
+    tomorrow = time.time() + 24 * 3600 + 1
+    monkeypatch.setattr(time, "time", lambda: tomorrow)
     app = make_app("[upgrade]\ncheck = false\n") if how == "off" else make_app(look=False)
     async with app.run_test(size=(160, 40)) as pilot:
         await settle(pilot, app)
@@ -101,7 +103,7 @@ async def test_silence(make_app, uv, looks, notes, how):
 
 
 async def test_turning_it_off_takes_the_mark_away(make_app, uv, tmp_path):
-    notice.keep(uv.detect(), NEW)
+    releases.notices().keep(uv.detect(), NEW)
     app = make_app()
     async with app.run_test(size=(160, 40)) as pilot:
         await settle(pilot, app)

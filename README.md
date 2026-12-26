@@ -75,7 +75,16 @@ for the others, and does nothing when there is none your install can get.
 It exits `1` with the reason when the upgrade fails, or when the version
 hasn't changed afterwards, as for an install pinned to a version: corral leaves
 the pin to you. It can't upgrade a checkout, an install from git, a file or a
-URL, or one made some other way, such as `uv pip install`, and says so.
+URL, one made some other way, such as `uv pip install`, or a corral that runs from
+outside the environment it would upgrade, as with `PYTHONPATH`, and says so.
+
+What counts is the installed version. When corral was upgraded since the one you
+run was started, as under a TUI left open, there is nothing to install: `corral
+upgrade` and the upgrades screen then say that this is an older copy, and which
+version is installed.
+
+Ctrl-C goes to the installer. corral waits for it to end, starts no further
+command, and says which version is installed.
 
 In the TUI, `U` opens the upgrades screen, with corral first. After its own
 upgrade the TUI restarts as the new version, in the same terminal and with the
