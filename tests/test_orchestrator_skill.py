@@ -113,6 +113,31 @@ def test_every_agent_gets_the_rules_file():
     assert "except to read the rules file" in folded  # attended
 
 
+def test_nobody_waits_for_what_comes_after_an_agents_result():
+    # DEC-34. The agent's rules are in the template, the orchestrator's outside it.
+    text = SKILL.read_text(encoding="utf-8")
+    [template] = re.findall(r"^```markdown\n(.*?)^```", text, re.M | re.S)
+    ending = " ".join(template.partition("## Ending\n")[2].split())
+    for rule in (
+        "Wait only for what your own result depends on",
+        "Never report unchecked work as done",
+        "Don't wait for what comes after your result",
+        "even where the project's instructions say to",
+        "Leave nothing you started running in the background",
+        "Say in your last message what is still running elsewhere",
+    ):
+        assert rule in ending, rule
+    assert ending.index("still running elsewhere") < ending.index("`DONE:`")  # stays last
+
+    own = " ".join(text.replace(template, "").split())
+    for rule in (
+        "is yours to check, not the agent's: never ask it to watch that",
+        "when a later step depends on the outcome",
+        "Looking is all this allows",
+    ):
+        assert rule in own, rule
+
+
 def test_the_skill_knows_a_goal_in_a_file():
     # DEC-50: corral's line has these words, and the skill must look for them.
     text = SKILL.read_text(encoding="utf-8")

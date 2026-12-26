@@ -296,7 +296,17 @@ Never skip or weaken a check to make it pass.
 - Never stash, reset, clean or commit work that isn't yours.
 
 ## Ending
-End your last message with one line:
+- Wait only for what your own result depends on, such as a pull request's
+  checks before you merge it or hand it over. Never report unchecked work as
+  done.
+- Don't wait for what comes after your result, such as the default branch's CI
+  once your pull request is merged, even where the project's instructions say
+  to. The checks they ask for before that still count.
+- Leave nothing you started running in the background: let it finish if your
+  result depends on it, and stop it otherwise.
+- Say in your last message what is still running elsewhere, and where to look.
+
+Then end that message with one line:
 - `DONE:` and the result, or
 - `BLOCKED:` and what you need, leaving everything as it is.
 ```
@@ -436,6 +446,12 @@ request number corral doesn't have yet. Then decide: give the same agent a
 follow-up (`herdr agent prompt <pane> '…'`), spawn another, or wrap up.
 Unattended, a follow-up stays within *What stays with the user* above.
 
+**What an agent left running**, such as the default branch's CI after a merge,
+is yours to check, not the agent's: never ask it to watch that. Look yourself,
+when a later step depends on the outcome, before you start that step.
+Looking is all this allows: a rerun, a fix or a revert is a step of its own,
+under the same limits as any other.
+
 `herdr --skill` is the authority on herdr's own commands and their syntax. It
 also says to ask the user before answering a blocked agent: attended, do that,
 except when it only asks to read the rules file; unattended, this skill's rules
@@ -451,8 +467,9 @@ it can't see a question that is only in the agent's text. So, in this order:
 
 1. Read the end of its last turn (*Reading results*). If it asks something, it
    isn't finished: answer it or leave it for the user, as your mode says.
-2. Write down its result, with anything you will need for your report, and
-   report its missing issue or pull request number.
+   Something it left running elsewhere is no reason to keep it.
+2. Write down its result, what it left running, and anything else you will need
+   for your report, and report its missing issue or pull request number.
 3. Decide on any follow-up. If there is one, send it instead of finishing.
 4. Finish it, by the pane id you recorded:
 
