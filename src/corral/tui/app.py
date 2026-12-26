@@ -85,7 +85,7 @@ STATUS_STYLE = {
     "blocked": "bold red",
     "done": "cyan",
     "unknown": "dim",
-    "exited": "dim red",
+    "exited": "dim",  # red is for blocked, which needs someone
 }
 RESCAN_SECONDS = 30.0
 RELEASE_SECONDS = 5.0  # between reads of what is known of corral's releases
@@ -102,7 +102,7 @@ class NodeState:
 
 
 def status_text(status: str) -> Text:
-    return Text("●", style=STATUS_STYLE.get(status, "dim"))
+    return Text("○" if status == "exited" else "●", style=STATUS_STYLE.get(status, "dim"))
 
 
 class Threads(ThreadPoolExecutor):
@@ -207,6 +207,7 @@ class FixedHeader(Header):
 
 class CorralApp(App):
     TITLE = "corral"
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (100, "-wide")]
     VERTICAL_BREAKPOINTS = [(0, "-short"), (30, "-tall")]
     CSS = """
     #filter { display: none; }
@@ -217,6 +218,9 @@ class CorralApp(App):
     #details-text { height: auto; }
     #log { height: 10; border-top: solid $panel; }
     .-short #log { height: 5; }  /* DEC-52 */
+    KeysBar { height: 3; padding: 1 0; }
+    .-wide KeysBar { padding: 1; }  /* at 80 columns the keys need them all */
+    .-short KeysBar { height: 1; padding: 0; }
     #error { display: none; background: $error; color: $text; padding: 0 1; }
     #error.visible { display: block; }
     ModalScreen { align: center middle; }
@@ -1046,7 +1050,8 @@ class CorralApp(App):
                     name.append(f" · {n_open} open", style="green")
 
             agents = Text()
-            for i, a in enumerate(s.agents):
+            # only what runs: a tab whose agent exited is listed in the details
+            for i, a in enumerate(a for a in s.agents if a.running):
                 if i:
                     agents.append("  ")
                 agents.append_text(status_text(a.status))
