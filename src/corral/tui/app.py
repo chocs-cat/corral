@@ -40,11 +40,10 @@ from corral import (
     __version__,
     config,
     labels,
-    notice,
     ops,
     plugin,
     projects,
-    selfupgrade,
+    releases,
     tools,
 )
 from corral.config import Config, ConfigError
@@ -357,7 +356,7 @@ class CorralApp(App):
         self.herdr_look_state = ""  # the same for the connection to herdr (DEC-42)
         # A newer corral (DEC-43): this install, once mounted, the release the
         # header shows, those a notification named, and the look under way.
-        self.install: selfupgrade.Install | None = None
+        self.install: releases.Install | None = None
         self.release: str | None = None
         self.announced: set[str] = set()
         self.release_look: subprocess.Popen[bytes] | None = None
@@ -415,7 +414,7 @@ class CorralApp(App):
             self.notify("No settings file yet -- press , to set corral up", timeout=10)
         if self.look:
             self.look_around()
-            self.install = selfupgrade.detect()
+            self.install = releases.detect()
             self.look_for_release()
             self.set_interval(RELEASE_SECONDS, self.look_for_release)
         if self.cfg.utility.enabled and (gone := tools.missing(self.cfg)):
@@ -699,14 +698,14 @@ class CorralApp(App):
         if self.release_look is not None and self.release_look.poll() is not None:
             self.release_look = None  # it ended
         if self.cfg.upgrade_check and self.release_look is None and not self.standstill:
-            self.release_look = notice.look_if_due(self.install)
+            self.release_look = releases.notices().look_if_due(self.install)
         self.show_release()
 
     def show_release(self) -> None:
         """Mark a newer release in the header while there is one, and name it in a
         notification the first time."""
         on = self.install is not None and self.cfg.upgrade_check
-        found = notice.news(self.install) if on and self.install else None
+        found = releases.notices().news(self.install) if on and self.install else None
         if found != self.release:
             self.release = found
             self.title = f"corral {__version__}" + (f"{MARK}{found}: press U" if found else "")
@@ -1776,10 +1775,10 @@ def run(
     *,
     look: bool,
     tui_command: str = "corral",
-) -> selfupgrade.Install | None:
+) -> releases.Upgraded | None:
     """`look`: whether corral may offer things, and update what it installed, by itself.
     `tui_command` starts this corral again, in a new Control Center.
-    Returns the install that was upgraded, for the caller to start it again."""
+    Returns what was upgraded, when corral itself was, for the caller to start it again."""
     return CorralApp(
         cfg,
         config_path=config_path,

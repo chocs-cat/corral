@@ -22,7 +22,7 @@ from pathlib import Path
 
 import tomlkit
 
-from corral import __version__, labels, selfupgrade
+from corral import __version__, labels, releases
 from corral.config import CONTROL_CENTER, Config, expand_user
 from corral.crew import Crew, Worker
 from corral.herdr import Agent, Pane, Snapshot
@@ -517,7 +517,7 @@ def own_command(argv0: str) -> list[str]:
     path = Path(argv0)
     if path.name == "corral" and path.is_file():
         return [str(path.absolute())]
-    command = Path(next(iter(selfupgrade.detect().ask), ""))
+    command = Path(next(iter(releases.detect().ask), ""))
     if command.name == "corral" and command.is_file():
         return [str(command)]
     # -P: not a `corral` folder in the current directory.
@@ -545,7 +545,7 @@ def _same_environment(a: str, b: str) -> bool:
     def folder(python: str) -> tuple[str, int]:
         found = os.path.realpath(Path(python).parent)
         # Every version of a Homebrew install is in a folder of its own.
-        return re.subn(rf"/Cellar/{selfupgrade.PACKAGE}/[^/]+/", "/", found)
+        return re.subn(rf"/Cellar/{releases.KEG}/[^/]+/", "/", found)
 
     (in_a, keg), (in_b, _) = folder(a), folder(b)
     # A folder such as /usr/bin may have several Pythons, each with its packages.

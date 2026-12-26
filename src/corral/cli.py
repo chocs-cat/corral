@@ -45,16 +45,17 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
+from catkit_py import selfupgrade
+
 from corral import (
     __version__,
     config,
     harnesses,
     labels,
-    notice,
     ops,
     plugin,
     projects,
-    selfupgrade,
+    releases,
     sidebar,
     tools,
 )
@@ -737,16 +738,18 @@ def cmd_plugin_install(ctx: Ctx) -> int:
 
 
 def cmd_upgrade(ctx: Ctx) -> int:
-    install = selfupgrade.detect()
-    res = selfupgrade.plan(install)
-    notice.keep(install, res.latest)
+    install = releases.detect()
+    res = selfupgrade.plan(releases.TOOL, install)
+    releases.notices().keep(install, res.latest)
     if res.action == "planned" and not ctx.args.dry_run:
         ctx.report(f"upgrade corral: {selfupgrade.by_hand(install)}")
-        res = selfupgrade.run(install, res, stdout=sys.stderr if ctx.json else None)
+        output = sys.stderr if ctx.json else None
+        res = selfupgrade.run(releases.TOOL, install, res, output=output)
     if res.action == "upgraded":
         ctx.report(f"  upgraded corral: {res.before} → {res.after}")
     elif res.action == "current":
-        ctx.report(f"  current  corral {res.after} is the latest")
+        latest = f"corral {res.after} is the latest"
+        ctx.report(f"  current  {releases.older_copy(res) or latest}")
     elif res.action == "planned":
         for argv in res.commands:
             ctx.report(f"  would run  {selfupgrade.by_hand(install, argv)}")
@@ -754,7 +757,7 @@ def cmd_upgrade(ctx: Ctx) -> int:
     else:
         ctx.report(f"  FAILED {res.error}", error=True)
     ctx.emit(res)
-    return EXIT_OK if res.ok else EXIT_FAILED
+    return EXIT_OK if releases.ok(res) else EXIT_FAILED
 
 
 def cmd_config(ctx: Ctx) -> int:
@@ -847,15 +850,21 @@ def cmd_tui(ctx: Ctx) -> int:
     # A bad root from the config file opens the TUI's settings instead.
     path = config.config_file(ctx.args.config)
     command = _tui_command(ctx, override)
+    # Noted now: it goes by files that an upgrade may move or delete.
+    started = sidebar.own_command(sys.argv[0])
     upgraded = run(ctx.cfg, path, override, look=_may_offer(ctx), tui_command=command)
-    return EXIT_OK if upgraded is None else _restart(ctx, upgraded)
+    return EXIT_OK if upgraded is None else _restart(ctx, started, upgraded)
 
 
-def _restart(ctx: Ctx, upgraded: selfupgrade.Install) -> int:
-    """Become the corral that has just replaced this one, with the same options,
-    environment and folder (DEC-43). This one's files may be gone, so nothing
-    here may import anything."""
-    command = selfupgrade.restart_command(upgraded, sys.argv[0])
+def _restart(ctx: Ctx, started: list[str], upgraded: releases.Upgraded) -> int:
+    """Become the corral that has just replaced this one, which `started` runs,
+    with the same options, environment and folder (DEC-43). By that same command
+    where it leads to the new one: the record of which corral keeps its plugins
+    up to date knows it by it (DEC-33, DEC-42). This one's files may be gone, so
+    nothing here may import anything."""
+    # Ctrl-C while the new corral is asked its version mustn't leave a bare shell.
+    with selfupgrade.ctrl_c_noted():
+        command = selfupgrade.restart_command(upgraded.install, started, upgraded.version)
     sys.stdout.flush()
     sys.stderr.flush()
     selfupgrade.forget_typing()
@@ -1077,13 +1086,13 @@ def _release_note_wanted(ctx: Ctx) -> bool:
 def _release_note(ctx: Ctx) -> None:
     """After a command: one line a day when an earlier look found a newer corral,
     and the day's look, which the command doesn't wait for."""
-    install = selfupgrade.detect()
-    if (found := notice.news(install)) and notice.may_say(install):
+    install, notices = releases.detect(), releases.notices()
+    if (found := notices.news(install)) and notices.may_say(install):
         print(
             f"corral: {found} is out (this is {__version__}): `corral upgrade` installs it",
             file=sys.stderr,
         )
-    notice.look_if_due(install)
+    notices.look_if_due(install)
 
 
 def _tui_command(ctx: Ctx, root: str | None = None) -> str:
