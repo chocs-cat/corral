@@ -54,3 +54,12 @@ def notices() -> Notices:
 def ok(result: UpgradeResult) -> bool:
     """Whether an upgrade, or a dry run, came to what was asked."""
     return result.action in ("upgraded", "current", "planned")
+
+
+def older_copy(result: UpgradeResult) -> str:
+    """What to say instead of "the latest" when nothing newer is out than the
+    installed corral, but this is another one, as when it was upgraded under a TUI
+    left open (DEC-43); "" when this is the installed one, or one can be got."""
+    if result.action != "current" or result.before == __version__:
+        return ""
+    return f"this is an older copy of corral, {__version__}: {result.before} is installed"

@@ -576,7 +576,8 @@ that installed it: Homebrew, uv, pipx or pip. As with the harnesses, run it with
 `--dry-run` first to show the commands and versions, and ask before upgrading.
 `--json` gives one object, `{action, commands, before, after, latest, via, error}`:
 
-- `action`: `upgraded`, `current` (nothing newer is out; nothing was run),
+- `action`: `upgraded`, `current` (nothing newer than the installed corral is
+  out; nothing was run),
   `planned` (`--dry-run`), `failed` or `unsupported`. The last two exit 1, and
   `error` says why.
 - `commands`: what it ran, or would run, in order, each an argv list; `[]` for
@@ -585,11 +586,12 @@ that installed it: Homebrew, uv, pipx or pip. As with the harnesses, run it with
   as a shell line. Run that line, not the argv lists: it also sets the
   environment variables they need, and changes to `/` first, as corral does.
   In a project's folder, an installer could run that project's code.
-- `before` and `after`: the version before, and the one installed now (null
-  when `planned`, or when the installed corral doesn't say).
+- `before` and `after`: the version installed before, and the one installed now
+  (null when `planned`, or when the installed corral doesn't say). `before` can be
+  newer than the corral you ran, when that is an older copy.
 - `latest`: the newest version this install can get, null when unknown.
 - `via`: `homebrew`, `uv`, `pipx` or `pip`; null when `unsupported`, as for a
-  checkout.
+  checkout, or a corral run from outside the environment it would upgrade.
 
 An install the user pinned to a version stays as it is and is `failed`: leave
 the pin alone unless they ask.

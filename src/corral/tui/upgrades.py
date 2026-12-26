@@ -61,19 +61,24 @@ def harness_status(st: harnesses.HarnessStatus, checking: bool = False) -> Text:
 
 
 def corral_status(mine: UpgradeResult | None) -> Text:
-    """corral's version, and the latest one its install can get; None while
-    that is looked up."""
+    """The version of the corral that is running, the installed one when that is
+    another, and the latest one its install can get; None while that is looked up."""
+    here = f"✓ {__version__}"
+    if mine and mine.before != __version__:
+        here += f" running, {mine.before} installed"
     if mine is None:
         newest = ("checking for a newer version…", "dim")
     elif mine.action == "planned":
         newest = (f"→ {mine.latest} available", "yellow")
+    elif releases.older_copy(mine):
+        newest = ("this is an older copy: quit and start corral again", "yellow")
     elif mine.action == "current":
         newest = ("the latest", "green")
     elif mine.action == "unsupported":
         newest = (mine.error, "yellow")
     else:
         newest = (mine.error, "red")
-    return Text.assemble((f"✓ {__version__}", "green"), " ", newest)
+    return Text.assemble((here, "green"), " ", newest)
 
 
 class Standstill(ModalScreen[None]):
@@ -409,7 +414,8 @@ class UpgradeScreen(Screen[None]):
         titles = [title_of(p.name) for p in planned]
         if mine:
             titles.append("corral")
-            lines.append(f"corral {mine.before} → {mine.latest}")
+            running = "" if mine.before == __version__ else f" ({__version__} is running)"
+            lines.append(f"corral {mine.before} → {mine.latest}{running}")
             lines += [f"    {selfupgrade.by_hand(self.install, c)}" for c in mine.commands]
         after = "restart as the new version" if mine else "come back here"
         if not await self.app.push_screen_wait(
@@ -515,7 +521,8 @@ class UpgradeScreen(Screen[None]):
 
     def report_corral(self, r: UpgradeResult) -> None:
         if r.action == "current":
-            self.notify(f"corral {r.after} is already the latest", markup=False)
+            latest = f"corral {r.after} is already the latest"
+            self.notify(releases.older_copy(r) or latest, markup=False)
         else:
             self.notify(
                 r.error,

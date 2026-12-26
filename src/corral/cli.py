@@ -748,7 +748,8 @@ def cmd_upgrade(ctx: Ctx) -> int:
     if res.action == "upgraded":
         ctx.report(f"  upgraded corral: {res.before} → {res.after}")
     elif res.action == "current":
-        ctx.report(f"  current  corral {res.after} is the latest")
+        latest = f"corral {res.after} is the latest"
+        ctx.report(f"  current  {releases.older_copy(res) or latest}")
     elif res.action == "planned":
         for argv in res.commands:
             ctx.report(f"  would run  {selfupgrade.by_hand(install, argv)}")

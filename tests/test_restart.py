@@ -112,6 +112,45 @@ async def test_an_install_it_cant_upgrade_says_why(make_app):
         assert s.query_one("#u-corral-upgrade").has_class("hidden")
 
 
+INSTALLED = "99.0.5"  # by something else, while the TUI was open
+
+
+async def test_an_older_copy_says_so(make_app, uv, use, machine):
+    machine.says(INSTALLED)
+    use(uv, INSTALLED)
+    app = make_app()
+    async with app.run_test(size=(160, 60), notifications=True) as pilot:
+        s = await upgrades(pilot, app)
+        shown = str(s.query_one("#u-corral-status").render())
+        assert f"{__version__} running, {INSTALLED} installed" in shown
+        assert "older copy" in shown
+        assert "the latest" not in shown
+        assert s.query_one("#u-corral-upgrade").has_class("hidden")
+        await pilot.press("a")
+        await wait_for(
+            pilot,
+            lambda: any(
+                "older copy" in n.message and INSTALLED in n.message for n in app._notifications
+            ),
+        )
+    assert machine.runs == []
+    assert app.return_value is None
+
+
+async def test_an_older_copy_upgrades_to_something_newer_still(make_app, uv, machine):
+    machine.says(INSTALLED)
+    app = make_app()
+    async with app.run_test(size=(160, 60)) as pilot:
+        s = await upgrades(pilot, app)
+        shown = str(s.query_one("#u-corral-status").render())
+        assert f"{__version__} running, {INSTALLED} installed" in shown
+        assert f"{NEW} available" in shown
+        await confirm(pilot, app)
+        await exited(pilot, app)
+    assert app.return_value == releases.Upgraded(uv.detect(), NEW)
+    assert machine.runs == ["uv tool upgrade corral-herdr"]
+
+
 @pytest.mark.parametrize("suspends", [True, False])
 async def test_it_exits_to_restart(make_app, uv, machine, monkeypatch, suspends):
     app = make_app()

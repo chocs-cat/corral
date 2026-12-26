@@ -177,6 +177,32 @@ def test_nothing_newer(machine, uv, use, capfd, newest):
     assert cli.main(["upgrade"]) == cli.EXIT_OK
 
 
+INSTALLED = "99.0.5"  # by something else, since this corral started
+
+
+@pytest.mark.parametrize("flags", [[], ["--dry-run"]])
+def test_an_older_copy_says_so(machine, uv, use, capfd, flags):
+    """The newest release is the installed one, so there is nothing to run."""
+    machine.says(INSTALLED)
+    use(uv, INSTALLED)
+    code, result, _ = upgrade_json(capfd, *flags)
+    assert (code, result["action"], result["commands"]) == (cli.EXIT_OK, "current", [])
+    assert result["before"] == result["after"] == result["latest"] == INSTALLED
+    assert cli.main(["upgrade", *flags]) == cli.EXIT_OK
+    out = capfd.readouterr().out
+    assert all(word in out for word in ("older copy", __version__, INSTALLED))
+    assert "the latest" not in out
+    assert machine.runs == []
+
+
+def test_an_older_copy_upgrades_to_something_newer_still(machine, uv, capfd):
+    machine.says(INSTALLED)
+    code, result, _ = upgrade_json(capfd)
+    assert (code, result["action"]) == (cli.EXIT_OK, "upgraded")
+    assert (result["before"], result["after"]) == (INSTALLED, NEW)
+    assert machine.runs == ["uv tool upgrade corral-herdr"]
+
+
 def test_dry_run(machine, brewed, capfd):
     code, result, _ = upgrade_json(capfd, "--dry-run")
     assert (code, result["action"]) == (cli.EXIT_OK, "planned")
