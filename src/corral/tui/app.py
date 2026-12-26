@@ -139,7 +139,7 @@ class ProjectTable(DataTable):
     """DataTable whose left/right fold the tree instead of moving columns.
 
     With the mouse, a click selects the row, whatever the column, a double click
-    opens its project, and a click on a fold marker folds or unfolds (DEC-45)."""
+    builds its project's workspace, and a click on a fold marker folds or unfolds (DEC-45)."""
 
     clicked: str | None = None  # the project a second click would open
 
@@ -247,7 +247,16 @@ class CorralApp(App):
 
     BINDINGS = [
         # The label is for the keys bar, the tooltip for the ? panel (tui/keys.py).
-        Binding("o", "open", "Open", tooltip="Build the project's workspace, or switch to it"),
+        # The list has its own enter (row_selected); this one is for the keys bar
+        # and the panel.
+        Binding(
+            "enter",
+            "open",
+            "Open",
+            key_display="enter",
+            tooltip="Build the project's workspace, and stay in corral",
+        ),
+        Binding("o", "go_to", "Go", tooltip="Switch to the project's open workspace"),
         Binding(
             "a",
             "add_agent",
@@ -260,7 +269,7 @@ class CorralApp(App):
             "Command",
             tooltip="Send a favorite command to a new agent tab",
         ),
-        Binding("u", "utility", "Utility", tooltip="Open with only the utility tab"),
+        Binding("u", "utility", "Utility", tooltip="Build the workspace with only the utility tab"),
         Binding("s", "stop", "Stop", tooltip="Stop running agents: pick which"),
         Binding("x", "close_ws", "Close WS", tooltip="Close the project's workspace; asks first"),
         # runs only in Control Center (DEC-35; check_action)
@@ -412,7 +421,7 @@ class CorralApp(App):
     # App bindings apply on every screen, so without this, `x` pressed in a
     # dialog or in Settings would act on the project list behind it.
     MAIN_SCREEN_ACTIONS = frozenset(
-        {"open", "add_agent", "add_command", "utility", "stop", "close_ws", "close_others",
+        {"open", "go_to", "add_agent", "add_command", "utility", "stop", "close_ws", "close_others",
          "reveal", "favorite", "move_favorite", "filter", "rescan", "clear_filter", "upgrades",
          "keys", "settings", "quit_here", "scroll_details"}
     )  # fmt: skip
@@ -457,6 +466,8 @@ class CorralApp(App):
         s = self.st(p.rel) if p else NodeState()
         if filtering:
             out.append("clear_filter")
+        if s.ws:
+            out.append("go_to")  # in the place of Open
         if any(a.running and a.pane_id for a in s.agents):
             out.append("stop")
         if s.ws and s.ws.id != self.self_ws:  # its own workspace it won't close
@@ -482,7 +493,7 @@ class CorralApp(App):
             box = self.query_one("#filter", FilterBox)
             if box.screen.focused is box:
                 keys = [*Binding.make_bindings(FilterBox.BINDINGS), *self.main_keys()]
-                return [b for b in keys if b.action == "clear_filter" or b.key == "enter"]
+                return [b for b in keys if b.action in ("clear_filter", "submit") and b.show]
         return []
 
     def action_keys(self) -> None:
@@ -1265,6 +1276,8 @@ class CorralApp(App):
             out = await asyncio.to_thread(fn, self.herdr, *args, report=self._reporter(), **kwargs)
             results = out if isinstance(out, list) else [out]
             ok = all(r.ok for r in results)
+            if fn is ops.up and out.action == "focused":  # opened since the last refresh
+                self.say_open(rel)
             agent = results[-1] if results else None  # add_agent's tab for it is the last
             if isinstance(agent, ops.TabResult) and agent.failed:
                 why = agent.prompt_error or agent.error
@@ -1308,34 +1321,46 @@ class CorralApp(App):
             return None
         if need_ws and not self.st(p.rel).ws:
             self.notify(
-                f"{p.rel} has no workspace yet -- press o to build one",
+                f"{p.rel} has no workspace yet -- press enter to build one",
                 severity="warning",
                 markup=False,
             )
             return None
         return p
 
-    def ws_label(self, p: Project) -> str:
-        s = self.st(p.rel)
-        return s.ws.label if s.ws else p.rel
-
     # actions
 
+    def say_open(self, rel: str) -> None:
+        self.notify(f"{rel} is already open -- press o to switch to it", markup=False)
+
+    def build(self, no_agent: bool = False) -> None:
+        """Build the project's workspace, never leaving corral (DEC-59)."""
+        p = self.target()
+        if not p:
+            return
+        if self.st(p.rel).ws:
+            self.say_open(p.rel)
+            return
+        self.run_op(
+            p.rel,
+            f"up {p.rel} --no-focus" + (" --no-agent" if no_agent else ""),
+            ops.up,
+            self.cfg,
+            p.path,
+            label=p.rel,
+            no_agent=no_agent,
+            focus=False,
+        )
+
     def action_open(self) -> None:
-        if p := self.target():
-            self.run_op(p.rel, f"up {p.rel}", ops.up, self.cfg, p.path, label=self.ws_label(p))
+        self.build()
 
     def action_utility(self) -> None:
-        if p := self.target():
-            self.run_op(
-                p.rel,
-                f"up {p.rel} --no-agent",
-                ops.up,
-                self.cfg,
-                p.path,
-                label=self.ws_label(p),
-                no_agent=True,
-            )
+        self.build(no_agent=True)
+
+    def action_go_to(self) -> None:
+        if (p := self.target(need_ws=True)) and (ws := self.st(p.rel).ws):
+            self.run_op(p.rel, f"go to {p.rel}", ops.go_to, ws.id, ws.label, p.path)
 
     def action_add_agent(self) -> None:
         """Pick a model and effort, then a favorite command, if there are any.

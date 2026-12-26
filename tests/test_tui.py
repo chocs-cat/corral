@@ -51,7 +51,7 @@ async def test_tree_folds_and_open_builds_nested_workspace(herdr, cfg):
         assert "shop/api" in rows(app)
         await pilot.press("right")  # step into the first child
         assert app.current_rel() == "shop/api"
-        await pilot.press("o")
+        await pilot.press("enter")
         await settle(pilot, app)
         assert [w["label"] for w in herdr.ws.values()] == ["shop/api"]
         assert app.st("shop/api").ws is not None
@@ -60,6 +60,50 @@ async def test_tree_folds_and_open_builds_nested_workspace(herdr, cfg):
         assert "shop/api" not in rows(app)
         await pilot.press("space")  # space toggles the fold
         assert "shop/api" in rows(app)
+
+
+@pytest.mark.parametrize("key", ["enter", "u"])
+async def test_only_o_leaves_corral(herdr, cfg, monkeypatch, key):
+    app = CorralApp(cfg, herdr)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(message))
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        await pilot.press("o")  # nothing to switch to
+        await settle(pilot, app)
+        assert "press enter" in notes[-1]
+        assert not herdr.ws
+        await pilot.press(key)
+        await settle(pilot, app)
+        (ws,) = herdr.ws
+        before = dict(herdr.tabs)
+        await pilot.press(key)
+        await settle(pilot, app)
+        assert "press o" in notes[-1]
+        assert herdr.focused == []
+        assert herdr.tabs == before
+        await pilot.press("o")
+        await settle(pilot, app)
+        assert herdr.focused == [ws]
+
+
+async def test_a_workspace_opened_since_the_last_refresh_is_not_switched_to(
+    herdr, cfg, monkeypatch
+):
+    app = CorralApp(cfg, herdr)
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(message))
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        app.move_to("courses")
+        monkeypatch.setattr(app, "action_refresh", lambda: None)
+        ops.up(herdr, cfg, cfg.root / "courses", focus=False)
+        await pilot.press("enter")
+        await settle(pilot, app)
+    assert "press o" in notes[-1]
+    assert herdr.focused == []
+    assert len(herdr.ws) == 1
 
 
 async def test_plain_nested_folder_shows_and_opens(herdr, cfg, root):
@@ -75,7 +119,7 @@ async def test_plain_nested_folder_shows_and_opens(herdr, cfg, root):
         await pilot.press("right")
         await pilot.press("right")  # step into the first child
         assert app.current_rel() == "scratch/drafts"
-        await pilot.press("o")
+        await pilot.press("enter")
         await settle(pilot, app)
         assert [w["label"] for w in herdr.ws.values()] == ["scratch/drafts"]
         want = str((root / "scratch" / "drafts").resolve())
@@ -99,7 +143,7 @@ async def test_home_stays_first_and_opens_as_tilde(herdr, cfg, root, home):
         await settle(pilot, app)
         assert rows(app)[:2] == ["~", "scratch"]  # ...but below ~
         app.move_to("~")
-        await pilot.press("o")
+        await pilot.press("enter")
         await settle(pilot, app)
         ws = next(k for k, w in herdr.ws.items() if w["label"] == "~")
         assert {p["cwd"] for p in herdr.panes.values() if p["ws"] == ws} == {str(home.resolve())}
@@ -287,7 +331,7 @@ async def test_the_log_ends_in_failed_when_part_of_an_operation_failed(
         await settle(pilot, app)
         app.move_to("courses")
         if op == "up":
-            await pilot.press("o")
+            await pilot.press("enter")
         elif op == "utility":
             await pilot.press("u")
         elif op == "add":  # builds the workspace, utility tab included
@@ -518,11 +562,11 @@ async def test_favorites_have_a_section_and_each_project_shows_once(herdr, cfg, 
         assert rows(app) == [*favs[:3], "shop/web-app", "cSolveWordle"]
         app.action_clear_filter()
         app.move_to("shop/api")
-        await pilot.press("o")  # actions work on a favorite row
+        await pilot.press("enter")  # actions work on a favorite row
         await settle(pilot, app)
         assert [w["label"] for w in herdr.ws.values()] == ["shop/api"]
         app.move_to("scratch")
-        await pilot.press("o")
+        await pilot.press("enter")
         await settle(pilot, app)
         # open workspaces don't move favorites; scratch sorts first below them
         assert rows(app) == [*favs, "scratch", "Archive", "cSolveWordle", "MCPs"]
@@ -710,19 +754,21 @@ async def test_the_bar_shows_what_the_row_can_use_and_fits(herdr, cfg, monkeypat
         await settle(pilot, app)
         for rel, extra in {
             "scratch": set(),
-            "courses": {"Stop", "Close WS"},
-            "MCPs": {"Close WS", "Fold"},  # open, no agents
-            "shop": {"Stop", "Close WS", "", "Move", "Fold"},  # "" is K, beside J Move
+            "courses": {"Go", "Stop", "Close WS"},
+            "MCPs": {"Go", "Close WS", "Fold"},  # open, no agents
+            "shop": {"Go", "Stop", "Close WS", "", "Move", "Fold"},  # "" is K, beside J Move
         }.items():
             app.move_to(rel)
             want = FIXED | extra
+            if "Go" in extra:
+                want -= {"Open"}
             if rel == "shop" and width == 80:
                 want = want - {"Command"}  # it pushes no other key out
             await wait_for(pilot, lambda want=want: footer(app) == want and bar_fits(app))
         # In Control Center the favorite has more to show than 80 columns hold.
         monkeypatch.setattr(app, "self_ws", cc)
         app.action_refresh()
-        want = FIXED - {"Command"} | {"Close others", "Stop", "Close WS"}
+        want = FIXED - {"Command", "Open"} | {"Close others", "Go", "Stop", "Close WS"}
         await wait_for(pilot, lambda: footer(app) >= want and bar_fits(app))
         assert ("Fold" in footer(app)) == (width > 80)
 
@@ -741,7 +787,7 @@ async def test_the_keys_panel_lists_every_key(herdr, cfg):
         assert all(b.tooltip for b in bound)
         cells = [str(c) for c in panel.listing().columns[0].cells]
         names = {n for c in cells for n in c.split(", ")}
-        assert {app.get_key_display(b) for b in bound} | {"enter"} <= names
+        assert {app.get_key_display(b) for b in bound} <= names
         await pilot.press("question_mark")
         await wait_for(pilot, lambda: not isinstance(app.screen, KeysPanel))
 

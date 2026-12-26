@@ -20,7 +20,8 @@ from textual.widgets import Static
 from corral.tui.dialogs import KeyHints
 from corral.tui.mouse import Footer, FooterKey
 
-# Always in the bar, at its left and right ends.
+# Always in the bar, at its left and right ends. Go takes the place of Open
+# on a project whose workspace is open.
 LEFT = ("open", "add_agent")
 RIGHT = ("keys", "settings", "quit_here")
 
@@ -32,7 +33,7 @@ DETAILS_UP, DETAILS_DOWN = "scroll_details(-1)", "scroll_details(1)"
 # The panel's groups, by the bindings' actions.
 GROUPS: dict[str, tuple[str, ...]] = {
     "Agents": ("add_agent", "add_command", "stop"),
-    "Workspace": ("open", "utility", "close_ws", "close_others", "reveal"),
+    "Workspace": ("open", "go_to", "utility", "close_ws", "close_others", "reveal"),
     "List": (
         "expand",
         "collapse",
@@ -53,7 +54,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
 # The panel's last group: what the mouse does in the project list (DEC-45).
 MOUSE = (
     ("click", "Select a project; on ▸ or ▾, unfold or fold it"),
-    ("double click", "Open the project"),
+    ("double click", "Build the project's workspace, as enter does"),
 )
 
 
@@ -86,13 +87,18 @@ class KeysBar(Footer):
         if only := self.instead():
             yield from (self._key(b, b.description) for b in only)
             return
-        room = self.size.width - sum(self._width(a) for a in LEFT + RIGHT) + self.gap
+        useful = self.useful()
+        fixed = LEFT
+        if "go_to" in useful:
+            useful.remove("go_to")
+            fixed = tuple("go_to" if a == "open" else a for a in LEFT)
+        room = self.size.width - sum(self._width(a) for a in fixed + RIGHT) + self.gap
         shown = []
-        for action in self.useful():
+        for action in useful:
             if (width := self._width(action)) <= room:
                 shown.append(action)
                 room -= width
-        left = [k for action in (*LEFT, *shown) for k in self._keys(action)]
+        left = [k for action in (*fixed, *shown) for k in self._keys(action)]
         right = [k for action in RIGHT for k in self._keys(action)]
         for end in (left[-1], right[-1]):
             end.add_class("-end")  # the gap is its margin
@@ -169,8 +175,6 @@ class KeysPanel(ModalScreen[None]):
             for action in actions:
                 bound = self.keys[action]
                 names = [self.app.get_key_display(b) for b in bound]
-                if action == "open":
-                    names.append("enter")  # the list's own key for a row
                 table.add_row(Text(", ".join(names), style="bold"), Text(bound[0].tooltip))
         table.add_row()
         table.add_row(Text("Mouse", style="bold underline"))
