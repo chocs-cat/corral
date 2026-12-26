@@ -23,7 +23,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
-from corral import config, crew, goals, harnesses, herdr_config, labels, sidebar, tools
+from corral import closing, config, crew, goals, harnesses, herdr_config, labels, sidebar, tools
 from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
 from corral.crew import Crew, CrewError
 from corral.goals import GoalError
@@ -142,6 +142,22 @@ class CrewResult:
     closed: bool = False  # finish: the worker's pane is closed
     note: str = ""  # finish: why it wasn't, when it was meant to be
     left: list[str] = field(default_factory=list)  # end: the panes still open
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return not self.error
+
+
+@dataclass
+class WaitResult:
+    """Why a worker stopped (DEC-58)."""
+
+    # done | blocked | dialog | idle | gone | timeout | refused | failed
+    action: str
+    pane: str = ""  # the worker's, where it is now
+    line: str = ""  # done, blocked: the closing line
+    tail: str = ""  # idle: the last lines on its screen
     error: str = ""
 
     @property
@@ -287,6 +303,9 @@ def start_agent(
 
 PROMPT_SETTLE_S = 1.0  # how long an agent must stay idle before it counts as ready
 PROMPT_POLL_S = 0.25
+WAIT_TIMEOUT_MS = 600_000  # of `crew wait`, in all
+WAIT_POLL_S = 1.0
+WAIT_REREAD_S = 3.0  # when it reads a settled agent's screen a second time
 
 
 def check_prompt(text: str | None) -> str | None:
@@ -814,6 +833,139 @@ def crew_finish(
         if res.error:
             report(f"FAILED — {res.error}", error=True)
     return res
+
+
+@dataclass
+class _Watched:
+    """The worker `crew wait` waits for, followed in memory only: other
+    commands change the records meanwhile, and may drop it from them."""
+
+    crew: str  # the id of the crew it is in
+    seat: crew.Worker
+    name: str = ""  # herdr's name for the agent, which another one there won't have
+
+    def look(self, h: Herdr) -> Agent | None:
+        """Its agent as it is now; None when that or its pane is gone."""
+        agent = h.agent_get(self.seat.pane)
+        if agent is None or agent.terminal_id != self.seat.terminal:
+            # Gone, moved, or herdr restarted.
+            terminal, snap = self.seat.terminal, h.snapshot()
+            if not self.seat.look(snap):
+                return None
+            if self.seat.terminal != terminal:
+                self.name = ""  # a restart drops the names
+            agent = snap.agent_in(self.seat.pane)
+        elif agent.pane_id:
+            self.seat.pane = agent.pane_id  # asked for by the id before a move
+        if agent is None or (self.name and not agent.name):
+            return None
+        self.name = agent.name
+        return agent
+
+
+def _watch(h: Herdr, pane: str) -> _Watched | None:
+    """The worker of this session's crew in `pane`; None when its pane is gone,
+    though the crew still has it."""
+    found = crew.load(h.socket())
+    workers = {c.id: list(c.workers) for c in found}
+    snap = h.snapshot()
+    crew.reconcile(found, snap)
+    mine = _own_crew(found, h.own_pane())
+    mine.workers = workers[mine.id]  # with those that just turned out to be gone
+    worker = _own_worker(found, h.own_pane(), pane)
+    return _Watched(mine.id, worker) if worker.open else None
+
+
+def _read_screen(h: Herdr, pane: str) -> str | None:
+    """What the agent's screen shows; None when it can't be read just now, as
+    it started working or went away."""
+    try:
+        return h.agent_read(pane)
+    except HerdrError as e:
+        if e.code in ("agent_not_idle", "agent_not_found", "pane_not_found"):
+            return None
+        raise
+
+
+def _claim_turn(h: Herdr, who: _Watched, seq: int) -> bool:
+    """Record that the turn `seq` of this worker is reported. False when it was
+    before, or when the agent has moved on since its screen was read."""
+    with crew.changing(h.socket()) as found:
+        agent = who.look(h)
+        if agent is None or agent.status not in ("idle", "done") or agent.completion_seq != seq:
+            return False
+        mine = next((c for c in found if c.id == who.crew), None)
+        if mine is None:  # the crew is over, so nobody can wait for it again
+            return True
+        if mine.reported.get(who.seat.terminal) == seq:
+            return False
+        mine.reported[who.seat.terminal] = seq
+        return True
+
+
+def crew_wait(
+    h: Herdr,
+    cfg: Config,
+    pane: str,
+    *,
+    idle_ms: int,
+    timeout_ms: int = WAIT_TIMEOUT_MS,
+    report: Report = _quiet,
+) -> WaitResult:
+    """Wait until a worker of this session's crew stops, and say why (DEC-58).
+    It holds no lock meanwhile, and changes nothing but which turn was last
+    reported."""
+    need_pane()
+    who = None
+    try:
+        who = _watch(h, pane)
+        res = _wait(h, who, idle_ms / 1000, timeout_ms / 1000) if who else WaitResult("gone")
+    except (_Refused, CrewError) as e:
+        action = "refused" if isinstance(e, _Refused) else "failed"
+        report(f"{action.upper()} — {e}", error=True)
+        return WaitResult(action, who.seat.pane if who else "", error=str(e))
+    res.pane = who.seat.pane if who else pane
+    report(f"{res.pane}: {res.action}")
+    return res
+
+
+def _wait(h: Herdr, who: _Watched, idle: float, timeout: float) -> WaitResult:
+    deadline = time.monotonic() + timeout
+    since: float | None = None  # when it settled, None while it isn't
+    turn: int | None = None  # the turn it settled after
+    reads: list[float] = []  # when to read its screen for that turn's closing line
+    while True:
+        agent = who.look(h)
+        now = time.monotonic()
+        if agent is None:
+            return WaitResult("gone")
+        if agent.status == "blocked":
+            return WaitResult("dialog")
+        if agent.status not in ("idle", "done"):
+            since = None
+        else:
+            if since is None or agent.completion_seq != turn:
+                since, turn = now, agent.completion_seq
+                # Not at every look, as herdr scrolls the agent's screen to
+                # read it; twice, as the end may not be drawn yet.
+                reads = [now, now + WAIT_REREAD_S]
+            settled = now - since >= idle
+            if settled or (turn is not None and reads and now >= reads[0]):
+                screen = _read_screen(h, who.seat.pane)
+                if screen is not None:
+                    reads = reads[1:]
+                    line = closing.closing_line(screen) if turn is not None else ""
+                    if turn is not None and line and _claim_turn(h, who, turn):
+                        return WaitResult(
+                            "done" if line.startswith("DONE") else "blocked", line=line
+                        )
+                    # The claim takes a moment, so look again before calling it idle.
+                    still = who.look(h) if settled else None
+                    if still and still.status in ("idle", "done") and still.completion_seq == turn:
+                        return WaitResult("idle", tail=closing.last_lines(screen))
+        if now >= deadline:
+            return WaitResult("timeout")
+        time.sleep(min(WAIT_POLL_S, max(deadline - now, 0)))
 
 
 def crew_end(h: Herdr, cfg: Config, *, report: Report = _quiet) -> CrewResult:

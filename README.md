@@ -249,6 +249,7 @@ corral crew goal "Release 0.18"         # what the run is for
 corral crew add w5:p3                   # an agent it opened before it headed a crew
 corral crew report w5:p3 --issue 149 --pr 168
 corral crew report w5:p3 --needs-you "Shall I push?"   # a question for you
+corral crew wait w5:p3 --idle 300000    # wait until it stops, and say why
 corral crew finish w5:p3                # its result is recorded: close its tab
 corral crew end                         # the run is over
 ```
@@ -262,6 +263,17 @@ corral then says that it isn't allowed to connect. The orchestrator reports for
 it instead. Codex can allow a single socket, but don't allow herdr's: whatever
 can connect to it can type into any pane, and so run commands outside the
 sandbox.
+
+`wait` returns as soon as it knows why the agent stopped: `done` or `blocked`
+when its last message ends with a `DONE:` or `BLOCKED:` line, as the orchestrator
+skill asks of its agents; `dialog` when it waits at one; `idle` when it stayed
+settled for the `--idle` time, in milliseconds, without such a line; `gone` when
+its pane or agent is; or `timeout`, after `--timeout` (ten minutes by default).
+Each of these exits `0`. `--idle` has no default, because only the caller knows
+how long a task can go quiet, such as while it waits on CI. corral reads the line
+off the agent's screen, in Claude Code and Codex, and gives each turn's back only
+once. When it can't tell, as after a herdr restart, the answer is `idle`, with
+the last lines of the screen.
 
 `finish` closes the agent's tab by default, but not a pane you split beside it.
 `finished = "keep"` under `[crew]` (settings screen: Agents) leaves it open, and

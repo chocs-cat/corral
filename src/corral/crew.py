@@ -180,6 +180,11 @@ class Crew:
     # The ids of `spaces` recorded before a herdr restart, which may be other
     # workspaces by now: not kept once the crew is over.
     unsure: list[str] = field(default_factory=list)
+    # The turn `crew wait` last reported a closing line of (DEC-58), herdr's
+    # completion_seq, by the worker's terminal: a pane keeps that when it moves,
+    # and a herdr restart, which counts turns anew, gives it another. Kept here
+    # and not in Worker, as `opened` is.
+    reported: dict[str, int] = field(default_factory=dict)
 
     @property
     def over(self) -> bool:
@@ -293,6 +298,7 @@ def reconcile(crews: list[Crew], snap: Snapshot) -> None:
             # Dropped now, not when the crew is over: it may start the run again.
             c.spaces = []
         c.opened = [t for t in c.opened if t in terminals]
+        c.reported = {t: n for t, n in c.reported.items() if t in terminals}
         # After a restart, an id under another name is another workspace's.
         c.spaces = [
             Space(w.id, w.label)
@@ -370,6 +376,7 @@ def _from_data(data: dict) -> list[Crew]:
             workers=[Worker(**w) for w in c["workers"]],
             opened=c.get("opened", []),  # as goal_no
             unsure=c.get("unsure", []),
+            reported=c.get("reported", {}),
         )
         for c in data["crews"]
     ]

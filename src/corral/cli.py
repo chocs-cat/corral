@@ -5,7 +5,8 @@
     corral up [DIR] ...         build / focus a project workspace
     corral tab SPEC... ...      open agent tab(s)
     corral name-orchestrator    make this session an orchestrator, and name its tab
-    corral crew [goal|add|report|finish|end]  an orchestrator's crew: show or update it
+    corral crew [goal|add|report|wait|finish|end]  an orchestrator's crew: show or
+                                update it, or wait for one of its agents
     corral herdr [install|remove|print|sync]  crews in herdr's sidebar: what is
                                 connected; connect; disconnect; the layout for
                                 herdr's config; report them again
@@ -224,6 +225,31 @@ def cmd_crew_report(ctx: Ctx) -> int:
 
 def cmd_crew_finish(ctx: Ctx) -> int:
     return _crew_change(ctx, ops.crew_finish, ctx.args.pane, close=ctx.args.close)
+
+
+def cmd_crew_wait(ctx: Ctx) -> int:
+    a = ctx.args
+    if a.idle is None:
+        raise ConfigError(
+            "crew wait needs --idle MS, how long the agent may sit without a DONE: or BLOCKED: "
+            "line before it counts as stopped: only you know how long this task goes quiet, such "
+            "as while it waits on CI"
+        )
+    if a.idle <= 0 or a.timeout <= 0:
+        raise ConfigError("--idle and --timeout take a number of milliseconds above 0")
+    if a.idle >= a.timeout:
+        raise ConfigError(
+            f"--idle {a.idle} is never reached within --timeout {a.timeout}: give it longer"
+        )
+    ops.need_pane()
+    ctx.need_herdr()
+    res = ops.crew_wait(
+        ctx.herdr, ctx.cfg, a.pane, idle_ms=a.idle, timeout_ms=a.timeout, report=ctx.report
+    )
+    ctx.emit(res)
+    if not ctx.json and (text := res.line or res.tail):
+        print(text)
+    return EXIT_OK if res.ok else EXIT_FAILED
 
 
 def cmd_crew_end(ctx: Ctx) -> int:
@@ -1310,6 +1336,31 @@ def build_parser() -> argparse.ArgumentParser:
     _number_options(cr, "it works on")
     cr.add_argument("--needs-you", metavar="TEXT", help="the question the user has to answer")
     cr.set_defaults(func=cmd_crew_report)
+    ct = cw_sub.add_parser(
+        "wait",
+        parents=[common],
+        help="wait until a worker stops, and say why",
+        description="Wait for a worker, and return the first of: done or blocked (its last "
+        "message ended with a DONE: or BLOCKED: line, given back once for each turn), dialog "
+        "(it waits at one), idle (it stayed settled for --idle without a new such line), gone "
+        "(its pane or agent is), timeout. Each exits 0. It changes nothing else about the worker.",
+    )
+    ct.add_argument("pane", help="the worker's pane id")
+    ct.add_argument(
+        "--idle",
+        type=int,
+        metavar="MS",
+        help="required: how long it may stay settled without a closing line; longer than the "
+        "task's quiet stretches, such as waiting on CI",
+    )
+    ct.add_argument(
+        "--timeout",
+        type=int,
+        metavar="MS",
+        default=ops.WAIT_TIMEOUT_MS,
+        help="how long to wait in all (default: %(default)s)",
+    )
+    ct.set_defaults(func=cmd_crew_wait)
     cf = cw_sub.add_parser(
         "finish",
         parents=[common],
