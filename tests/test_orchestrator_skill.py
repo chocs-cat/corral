@@ -62,6 +62,7 @@ def test_the_skill_shows_the_whole_run():
         "corral crew report w7:p3 --needs-you",
         "corral crew report --pr",
         "corral crew --json",
+        "corral crew wait w7:p3 --idle",
         "corral crew finish w7:p3 --json",
         "corral crew finish w7:p3 --keep",
         "corral crew finish w7:p3 --close",
@@ -151,6 +152,26 @@ def section(title: str) -> str:
     """The text under a `## ` heading of the skill, whitespace folded."""
     text = SKILL.read_text(encoding="utf-8")
     return " ".join(text.partition(f"\n## {title}\n")[2].partition("\n## ")[0].split())
+
+
+def test_watching_says_what_each_outcome_of_a_wait_calls_for():
+    # DEC-58: `idle` isn't a result, and `done` is only the agent's claim.
+    watching = section("Watching")
+    for outcome in ("done", "blocked", "dialog", "idle", "gone", "timeout"):
+        assert f"| `{outcome}` | " in watching, outcome
+    assert "it is **not done** until you see that it is" in watching
+    assert "check the claim" in watching
+    assert "Never write a waiting script of your own" in watching
+    # A harness that cuts a command off would leave the wait without an answer.
+    assert "Run the wait in the background if your harness tells you" in watching
+    assert "Otherwise keep `--timeout` below the longest your harness lets" in watching
+    assert "and wait again on `timeout`" in watching
+    waits = [c for c in shown() if c.startswith("corral crew wait ") and "--help" not in c]
+    assert waits
+    assert all(" --idle " in c for c in waits)
+    # Only a session without a crew still waits with herdr's own command.
+    crewless = watching.index("If this session heads no crew")
+    assert watching.index("herdr agent wait") > crewless
 
 
 def test_only_the_start_of_a_goal_file_can_set_the_mode():

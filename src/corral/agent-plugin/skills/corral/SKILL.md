@@ -199,6 +199,7 @@ corral crew add w5:p3 --json                          # an agent opened before i
 corral crew report w5:p3 --issue 149 --pr 168 --json  # what a worker is on
 corral crew report w5:p3 --needs-you "Shall I push?" --json   # a question for the user
 corral crew report --pr 168 --json                    # a worker, on itself
+corral crew wait w5:p3 --idle 300000 --json           # wait until a worker stops, and say why
 corral crew finish w5:p3 --json                       # its result is recorded; close its tab
 corral crew end --json                                # the run is over
 ```
@@ -221,9 +222,9 @@ pane, so run them from the orchestrator's own session. The one exception is
 `report`: any worker may run it on itself, with no pane id, and it goes to the
 crew of whoever opened it. A pane that isn't in the crew is refused, nothing
 changes and the exit code is `1`; outside a herdr pane they exit `2`. Their
-result is `{action, pane, closed, note, left, error}`: `action` is `set`,
-`added`, `reported`, `finished`, `ended`, `refused` or `failed`, and `left`
-lists the panes still open at `end`.
+result, but for `wait`, is `{action, pane, closed, note, left, error}`: `action`
+is `set`, `added`, `reported`, `finished`, `ended`, `refused` or `failed`, and
+`left` lists the panes still open at `end`.
 
 - `add` takes the pane id of a running agent that is in no crew. Use it only
   for one this session opened itself. corral never closes it.
@@ -232,6 +233,22 @@ lists the panes still open at `end`.
 - A question clears by itself once its worker starts working again. One a
   worker reports on itself stays through the end of that turn. If it was
   settled some other way, clear it with `--needs-you ""`.
+- `wait` returns once a worker has stopped, as `{action, pane, line, tail,
+  error}`. `action` says why, and each of these exits `0`:
+  - `done` or `blocked`: its last message ended with a `DONE:` or `BLOCKED:`
+    line, which is in `line`. It may have left a job running.
+  - `dialog`: it waits at one.
+  - `idle`: it stayed settled for the `--idle` time without such a line. `tail`
+    has the last lines on its screen. It isn't a result: read the pane.
+  - `gone`: its pane or its agent is.
+  - `timeout`: none of these within `--timeout` (600000 by default).
+
+  Both times are in milliseconds. `--idle` is required, and shorter than
+  `--timeout`: give more than the task's quiet stretches, such as waiting on CI.
+  Each turn's line is given back once; after that, and where herdr has no number
+  for the turn, as after a restart, the answer is `idle`. `pane` is where the
+  worker is now. `refused` and `failed` exit `1`, as with the others. Waiting
+  changes nothing else on record, and other commands can run meanwhile.
 - `finish` says you have a worker's result, and closes its tab (its own pane,
   as `stop` does) unless the config's `[crew] finished` is `"keep"`; `--keep`
   and `--close` override that. `closed` says whether the tab is closed. It is

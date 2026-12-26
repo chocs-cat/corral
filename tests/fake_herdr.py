@@ -71,6 +71,7 @@ class FakeHerdr:
         self.plugins_fail = False
         self.toasts: list[tuple[str, str]] = []  # (title, body)
         self.toasts_fail = False
+        self.screens: dict[str, str] = {}  # pane -> what `agent_read` shows of it
         self.view: dict = {}  # the agents list's active view: source, label, sort
 
     def _id(self, prefix: str) -> str:
@@ -146,6 +147,7 @@ class FakeHerdr:
                     a["name"],
                     self.panes[pane]["cwd"],
                     a["seq"],
+                    self.panes[pane]["terminal"],
                 )
                 for pane, a in self.agents.items()
             ],
@@ -432,7 +434,17 @@ class FakeHerdr:
             if target in (a["name"], pane):
                 self._advance(pane)
                 p = self.panes[pane]
-                return Agent(pane, p["tab"], p["ws"], a["kind"], a["status"], a["name"], p["cwd"])
+                return Agent(
+                    pane,
+                    p["tab"],
+                    p["ws"],
+                    a["kind"],
+                    a["status"],
+                    a["name"],
+                    p["cwd"],
+                    a["seq"],
+                    p["terminal"],
+                )
         raise fail("agent_not_found", f"agent target {target} not found")
 
     def agent_focus(self, target: str) -> None:
@@ -459,3 +471,10 @@ class FakeHerdr:
         if a.status == "blocked":
             raise fail("agent_blocked", f"agent {target} is blocked")
         self.prompts.append((target, text))
+
+    def agent_read(self, target: str, lines: int = 200) -> str:
+        a = self._agent(target)
+        self.calls.append(("agent_read", target))
+        if a.status not in ("idle", "done"):
+            raise fail("agent_not_idle", f"cannot read {lines} lines while {target} is {a.status}")
+        return self.screens.get(a.pane_id, "")
