@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.24.0](https://github.com/chocs-cat/corral/compare/v0.23.0...v0.24.0) (2026-12-26)
+
+
+### Features
+
+* **tui:** close only inactive workspaces, and add stop and teardown ([#309](https://github.com/chocs-cat/corral/issues/309)) ([bae2b2a](https://github.com/chocs-cat/corral/commit/bae2b2a0393c25ff8b6b86018bf000e023a8d009))
+* **tui:** stay in corral when opening a project, and switch with o ([#307](https://github.com/chocs-cat/corral/issues/307)) ([dbe538b](https://github.com/chocs-cat/corral/commit/dbe538b34059e0c47f0e97dfe2d35d353e9e75be))
+
 ## [0.23.0](https://github.com/chocs-cat/corral/compare/v0.22.1...v0.23.0) (2026-12-26)
 
 
