@@ -1528,126 +1528,151 @@ def test_stop_all_names_the_agents_it_leaves_running(herdr, cfg, root, clock):
     assert "nothing running" in stop_all()
 
 
-# --- close the others from Control Center (DEC-35) ------------------------------
+# --- close the inactive workspaces (DEC-35) --------------------------------------
 
 
-def control_center(herdr, monkeypatch) -> str:
-    """A Control Center this process runs in."""
-    ws, _, _ = herdr.create_workspace("/home", config.CONTROL_CENTER)
+@pytest.fixture
+def me(herdr, monkeypatch) -> str:
+    """The workspace this process runs in."""
+    ws, _, _ = herdr.create_workspace("/home", "blog")
     monkeypatch.setenv("HERDR_WORKSPACE_ID", ws)
     return ws
 
 
-def test_close_others_refuses_outside_control_center(herdr, monkeypatch):
-    elsewhere = old_workspace(herdr, "blog", ("b1", "idle"))
+@pytest.mark.parametrize("plan", [ops.plan_close_inactive, ops.plan_teardown])
+def test_closing_many_runs_only_inside_herdr(herdr, monkeypatch, plan):
+    old_workspace(herdr, "a")
     with pytest.raises(ConfigError, match="only inside herdr"):
-        ops.plan_close_others(herdr)
-    monkeypatch.setenv("HERDR_WORKSPACE_ID", elsewhere)
-    with pytest.raises(ConfigError, match="only from 'Control Center'"):
-        ops.plan_close_others(herdr)
-    assert list(herdr.ws) == [elsewhere]
+        plan(herdr)
+    monkeypatch.setenv("HERDR_WORKSPACE_ID", "w99")
+    with pytest.raises(ConfigError, match="w99"):
+        plan(herdr)
 
 
-def test_close_others_names_every_other_workspace_and_running_agent(herdr, monkeypatch):
-    me = control_center(herdr, monkeypatch)
-    cc2 = old_workspace(herdr, config.CONTROL_CENTER)
-    a = old_workspace(herdr, "a", ("a1", "idle"), ("a2", "exited"), ("a3", "blocked"))
-    old_workspace(herdr, "b")
-    plan = ops.plan_close_others(herdr)
-    assert plan.workspace == me
-    assert [w.id for w in plan.workspaces][:2] == [cc2, a]
-    assert [(x.name, x.workspace_id, x.status) for x in plan.agents] == [
-        ("a1", a, "idle"),
-        ("a3", a, "blocked"),
-    ]
-
-
-def test_close_others_stops_agents_then_closes_only_what_it_named(herdr, monkeypatch):
-    me = control_center(herdr, monkeypatch)
-    a = old_workspace(herdr, "a", ("a1", "working"))
-    b = old_workspace(herdr, "b")
-    plan = ops.plan_close_others(herdr)
+def test_close_inactive_keeps_open_agents_the_selected_one_and_its_own(herdr, me):
+    kept = [old_workspace(herdr, s, (s, s)) for s in ("idle", "done", "working", "blocked")]
+    selected = old_workspace(herdr, "selected")
+    ended = old_workspace(herdr, "ended", ("e1", "exited"))
+    bare = old_workspace(herdr, config.CONTROL_CENTER)
+    plan = ops.plan_close_inactive(herdr, selected)
+    assert [w.id for w in plan.workspaces] == [ended, bare]
+    assert [w.id for w, _ in plan.kept] == [me, *kept, selected]
+    assert {w.id: why for w, why in plan.kept}[kept[0]] == "idle (idle)"
     late = old_workspace(herdr, "late")  # opened after the question
+    assert all(r.action == "closed" for r in ops.close_inactive(herdr, plan))
+    assert list(herdr.ws) == [me, *kept, selected, late]
+
+
+def test_close_inactive_keeps_one_an_agent_started_in_since(herdr, me):
+    a, b, c = (old_workspace(herdr, x) for x in "abc")
+    plan = ops.plan_close_inactive(herdr)
+    _, pane = herdr.create_tab(a, "/", "late")
+    herdr.agent_start("late", "claude", pane, 0, [])
+    herdr.close_workspace(b)
+    res = ops.close_inactive(herdr, plan)
+    assert [(r.workspace, r.action) for r in res] == [(a, "kept"), (b, "closed"), (c, "closed")]
+    assert all(r.ok for r in res)
+    assert "late" in res[0].error
+    assert list(herdr.ws) == [me, a]
+
+
+def test_close_inactive_failures_do_not_stop_the_rest(herdr, me, monkeypatch):
+    a, b = old_workspace(herdr, "a"), old_workspace(herdr, "b")
+    real = herdr.close_workspace
+
+    def flaky(ws):
+        if ws == a:
+            raise fail("workspace_busy", "can't close a")
+        real(ws)
+
+    monkeypatch.setattr(herdr, "close_workspace", flaky)
+    res = ops.close_inactive(herdr, ops.plan_close_inactive(herdr))
+    assert [(r.workspace, r.action) for r in res] == [(a, "failed"), (b, "closed")]
+
+
+@pytest.mark.parametrize("active", [True, False])
+def test_close_inactive_and_worktrees(herdr, me, active):
+    """A main workspace goes after its worktrees', or stays with them."""
+    main = old_workspace(herdr, "api")
+    tree = old_workspace(herdr, "wt1", *([("t1", "idle")] if active else []))
+    herdr.group(main, tree)
+    plan = ops.plan_close_inactive(herdr)
+    if active:
+        assert plan.workspaces == []
+        assert f"{tree} 'wt1'" in next(why for w, why in plan.kept if w.id == main)
+    assert all(r.action == "closed" for r in ops.close_inactive(herdr, plan))
+    assert set(herdr.ws) == ({me, main, tree} if active else {me})
+
+
+# --- stop and teardown (DEC-60) ----------------------------------------------------
+
+
+def test_teardown_leaves_only_a_new_control_center(herdr, me, monkeypatch):
+    a = old_workspace(herdr, "a", ("a1", "working"))
+    cc = old_workspace(herdr, config.CONTROL_CENTER)
+    plan = ops.plan_teardown(herdr)
+    assert {w.id for w in plan.workspaces} == {me, a, cc}
+    assert [x.name for x in plan.agents] == ["a1"]
     order = []
-    real_pane, real_ws = herdr.close_pane, herdr.close_workspace
-    monkeypatch.setattr(herdr, "close_pane", lambda p: (order.append(p), real_pane(p)))
-    monkeypatch.setattr(herdr, "close_workspace", lambda w: (order.append(w), real_ws(w)))
-    res = ops.close_others(herdr, plan)
+    real = herdr.close_workspace
+    monkeypatch.setattr(
+        herdr, "close_workspace", lambda w: (order.append((w, list(herdr.focused))), real(w))
+    )
+    res = ops.teardown(herdr, with_tabs(ControlTab(name="Logs")), plan, tui_command=TUI)
     assert res.ok
-    assert [s.agent for s in res.stopped] == ["a1"]
-    assert order == [plan.agents[0].pane_id, a, b]
-    assert set(herdr.ws) == {me, late}
+    assert list(herdr.ws) == [res.workspace]
+    assert herdr.ws[res.workspace]["label"] == config.CONTROL_CENTER
+    assert [t["label"] for t in herdr.tabs.values()] == ["Corral", "Logs"]
+    assert herdr.agents == {}
+    # corral's own goes last, once herdr shows the new one
+    assert order == [(a, []), (cc, []), (me, [res.workspace, res.tab])]
 
 
-def test_close_others_rechecked_names_agents_started_since(herdr, monkeypatch):
-    me = control_center(herdr, monkeypatch)
-    a = old_workspace(herdr, "a", ("a1", "idle"), ("a2", "exited"))
-    b = old_workspace(herdr, "b", ("b1", "idle"))
-    gone = old_workspace(herdr, "gone")
-    asked = ops.plan_close_others(herdr)
-    a1, b1 = asked.agents
-    assert ops.recheck_close_others(herdr, asked).unlisted == []
-
-    herdr.agents[a1.pane_id]["status"] = "working"  # listed already, whatever it does
-    restarted = next(p for p, x in herdr.agents.items() if x["name"] == "a2")
-    herdr.agents[restarted]["status"] = "idle"
-    del herdr.agents[b1.pane_id]  # b1 ended, and another agent took its pane
-    herdr.agent_start("b2", "claude", b1.pane_id, 0, [])
-    herdr.close_workspace(gone)
-    old_workspace(herdr, "late", ("l1", "idle"))  # never named, so left alone
-
-    plan = ops.recheck_close_others(herdr, asked)
-    assert plan.workspace == me
-    assert [w.id for w in plan.workspaces] == [a, b]
-    assert {x.name for x in plan.agents} == {"a1", "a2", "b2"}
-    assert {x.name for x in plan.unlisted} == {"a2", "b2"}
-    assert ops.recheck_close_others(herdr, plan).unlisted == []
-
-
-def test_close_others_failures_do_not_stop_the_rest(herdr, monkeypatch):
-    control_center(herdr, monkeypatch)
+def test_teardown_asked_again_lists_what_opened_since(herdr, me):
     a = old_workspace(herdr, "a", ("a1", "idle"))
-    b = old_workspace(herdr, "b")
-    c = old_workspace(herdr, "c")
-    plan = ops.plan_close_others(herdr)
-    real_ws = herdr.close_workspace
-
-    def stuck_pane(p):
-        raise fail("pane_busy", "won't close")
-
-    def flaky_ws(w):
-        if w == b:
-            raise fail("workspace_busy", "can't close b")
-        real_ws(w)
-
-    monkeypatch.setattr(herdr, "close_pane", stuck_pane)
-    monkeypatch.setattr(herdr, "close_workspace", flaky_ws)
-    lines = []
-    res = ops.close_others(herdr, plan, report=lambda s, error=False: lines.append(s))
-    assert not res.ok
-    assert [(x.workspace, x.action) for x in res.closed] == [
-        (a, "refused"),
-        (b, "failed"),
-        (c, "closed"),
-    ]
-    assert set(herdr.ws) - {plan.workspace} == {a, b}
-    assert any("kept" in x and a in x for x in lines)
+    asked = ops.plan_teardown(herdr)
+    again = ops.plan_teardown(herdr, asked=asked)
+    assert (again.new_agents, again.new_workspaces) == ([], [])
+    _, pane = herdr.create_tab(a, "/", "a2")
+    herdr.agent_start("a2", "claude", pane, 0, [])
+    late = old_workspace(herdr, "late")
+    again = ops.plan_teardown(herdr, asked=asked)
+    assert [x.name for x in again.new_agents] == ["a2"]
+    assert [w.id for w in again.new_workspaces] == [late]
 
 
-def test_close_others_counts_a_workspace_gone_with_its_agents_as_closed(herdr, monkeypatch):
-    control_center(herdr, monkeypatch)
-    a = old_workspace(herdr, "a", ("a1", "idle"))
-    plan = ops.plan_close_others(herdr)
-    real_pane = herdr.close_pane
+@pytest.mark.parametrize("step", ["build", "close"])
+def test_teardown_keeps_corrals_own_workspace_when_something_fails(herdr, me, monkeypatch, step):
+    a, b = old_workspace(herdr, "a"), old_workspace(herdr, "b")
+    plan = ops.plan_teardown(herdr)
+    real = herdr.close_workspace
 
-    def last_pane(p):  # herdr closes a workspace with its last pane
-        real_pane(p)
-        herdr.close_workspace(a)
+    def stuck(ws):
+        if ws == a:
+            raise fail("workspace_busy", "won't close")
+        real(ws)
 
-    monkeypatch.setattr(herdr, "close_pane", last_pane)
-    res = ops.close_others(herdr, plan)
-    assert [x.action for x in res.closed] == ["closed"]
+    def unbuilt(*args):
+        raise fail("internal", "no")
+
+    if step == "close":
+        monkeypatch.setattr(herdr, "close_workspace", stuck)
+    else:
+        monkeypatch.setattr(herdr, "create_workspace", unbuilt)
+    res = ops.teardown(herdr, config.Config(), plan, tui_command=TUI)
+    assert res.action == "failed"
+    assert res.error
+    assert herdr.focused == []
+    assert set(herdr.ws) == ({me, a, res.workspace} if step == "close" else {me, a, b})
+
+
+def test_teardown_from_a_worktrees_workspace(herdr, me):
+    """Its repository's main one can only close after corral's own."""
+    main, tree = old_workspace(herdr, "api"), old_workspace(herdr, "wt1")
+    herdr.group(main, me, tree)
+    res = ops.teardown(herdr, config.Config(), ops.plan_teardown(herdr), tui_command=TUI)
     assert res.ok
+    assert list(herdr.ws) == [res.workspace]
 
 
 def test_fresh_closes_worktrees_before_their_main_workspace(herdr):
@@ -1655,53 +1680,3 @@ def test_fresh_closes_worktrees_before_their_main_workspace(herdr):
     res = ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI)
     assert res.action == "reset"
     assert list(herdr.ws) == [res.workspace]
-
-
-def test_close_others_closes_worktrees_before_their_main_workspace(herdr, monkeypatch):
-    me = control_center(herdr, monkeypatch)
-    repo_with_worktree(herdr, ("a1", "working"))
-    assert ops.close_others(herdr, ops.plan_close_others(herdr)).ok
-    assert list(herdr.ws) == [me]
-
-
-@pytest.mark.parametrize("why", ["opened since", "its agent didn't stop"])
-def test_close_others_keeps_the_agents_of_a_main_workspace_it_cant_close(herdr, monkeypatch, why):
-    me = control_center(herdr, monkeypatch)
-    main = old_workspace(herdr, "api", ("a1", "working"))
-    if why == "opened since":
-        plan = ops.plan_close_others(herdr)
-        tree = old_workspace(herdr, "wt1")
-        herdr.group(main, tree)
-    else:
-        tree = old_workspace(herdr, "wt1", ("t1", "working"))
-        herdr.group(main, tree)
-        plan = ops.plan_close_others(herdr)
-        real = herdr.close_pane
-
-        def close_pane(pane):
-            if herdr.panes[pane]["ws"] == tree:
-                raise fail("pane_busy", "won't close")
-            real(pane)
-
-        monkeypatch.setattr(herdr, "close_pane", close_pane)
-    res = ops.close_others(herdr, plan)
-    assert not res.ok
-    kept = next(c for c in res.closed if c.workspace == main)
-    assert kept.action == "refused"
-    assert f"{tree} 'wt1'" in kept.error
-    assert set(herdr.ws) == {me, main, tree}
-    assert "a1" in {a["name"] for a in herdr.agents.values()}
-
-
-def test_close_others_stops_no_agent_when_it_cant_look(herdr, monkeypatch):
-    control_center(herdr, monkeypatch)
-    old_workspace(herdr, "a", ("a1", "working"))
-    plan = ops.plan_close_others(herdr)
-
-    def unreadable():
-        raise fail("herdr_unavailable", "gone")
-
-    monkeypatch.setattr(herdr, "workspaces", unreadable)
-    res = ops.close_others(herdr, plan)
-    assert [c.action for c in res.closed] == ["failed"]
-    assert len(herdr.agents) == 1

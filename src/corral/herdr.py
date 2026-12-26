@@ -586,6 +586,28 @@ class Herdr:
     def close_workspace(self, ws: str) -> None:
         self.call("workspace", "close", ws)
 
+    def close_last(self, workspaces: list[str], timeout: float = 10.0) -> bool:
+        """Close these in order, the first being the one this process runs in, which
+        ends it: a process of its own does it, so the rest still close. Returns
+        False when this process is still there and the first still open after
+        `timeout` seconds."""
+        try:
+            subprocess.Popen(
+                ["sh", "-c", 'for w; do "$0" workspace close "$w"; done', self.binary, *workspaces],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError as e:
+            raise HerdrError("herdr_unavailable", str(e)) from e
+        deadline = time.monotonic() + timeout
+        while any(w.id == workspaces[0] for w in self.workspaces()):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
+        return True
+
     def agent_start(
         self, name: str, kind: str, pane: str, timeout_ms: int, args: list[str]
     ) -> None:

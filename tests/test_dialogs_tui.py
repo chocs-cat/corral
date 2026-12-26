@@ -295,11 +295,11 @@ async def test_enter_in_a_text_field_saves(app, root):
 
 
 def slow_question(app, monkeypatch, key: str) -> tuple[list[str], threading.Event]:
-    """Hold up what `x` or `X` asks herdr until the event is set. The list
-    gets each request; `X` needs corral to run in Control Center."""
+    """Hold up what `x`, `X` or `T` asks herdr until the event is set. The list
+    gets each request; `X` and `T` need corral to run inside herdr."""
     ready = threading.Event()
     asked: list[str] = []
-    name = "close" if key == "x" else "plan_close_others"
+    name = {"x": "close", "X": "plan_close_inactive", "T": "plan_teardown"}[key]
     real = getattr(ops, name)
 
     def slow(*args, **kwargs):
@@ -308,15 +308,14 @@ def slow_question(app, monkeypatch, key: str) -> tuple[list[str], threading.Even
         return real(*args, **kwargs)
 
     monkeypatch.setattr(ops, name, slow)
-    if key == "X":
-        monkeypatch.setenv(
-            "HERDR_WORKSPACE_ID", app.herdr.create_workspace("/", "Control Center")[0]
-        )
+    if key != "x":
+        monkeypatch.setenv("HERDR_WORKSPACE_ID", app.herdr.create_workspace("/", "me")[0])
         app.self_ws = ops.self_workspace()
+        app.herdr.create_workspace("/", "inactive")
     return asked, ready
 
 
-@pytest.mark.parametrize("key", ["x", "X"])
+@pytest.mark.parametrize("key", ["x", "X", "T"])
 @pytest.mark.parametrize("other", ["s", "comma"])
 async def test_a_close_question_never_opens_over_another_dialog(app, root, monkeypatch, key, other):
     asked, ready = slow_question(app, monkeypatch, key)
@@ -337,7 +336,7 @@ async def test_a_close_question_never_opens_over_another_dialog(app, root, monke
         assert set(app.herdr.ws) == before
         log = " ".join(line.text for line in app.query_one("#log", RichLog).lines)
         assert "not asked" in log
-        assert (ws if key == "x" else "close others") in log
+        assert {"x": ws, "X": "close inactive", "T": "teardown"}[key] in log
 
         await pilot.press("escape")
         await wait_for(pilot, lambda: len(app.screen_stack) == 1)
@@ -345,7 +344,7 @@ async def test_a_close_question_never_opens_over_another_dialog(app, root, monke
         await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
 
 
-@pytest.mark.parametrize("key", ["x", "X"])
+@pytest.mark.parametrize("key", ["x", "X", "T"])
 async def test_a_repeated_close_key_asks_once(app, root, monkeypatch, key):
     asked, ready = slow_question(app, monkeypatch, key)
     async with app.run_test(size=SIZE) as pilot:

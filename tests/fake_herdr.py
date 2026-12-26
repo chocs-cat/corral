@@ -400,6 +400,11 @@ class FakeHerdr:
         for t in [t for t, v in self.tabs.items() if v["ws"] == ws]:
             self.close_tab(t)
 
+    def close_last(self, workspaces: list[str], timeout: float = 10.0) -> bool:
+        for ws in workspaces:
+            self.close_workspace(ws)
+        return True
+
     def agent_start(
         self, name: str, kind: str, pane: str, timeout_ms: int, args: list[str]
     ) -> None:

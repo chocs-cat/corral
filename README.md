@@ -501,14 +501,22 @@ can't ask, so it stops there (exit 1) unless `--yes` is given. `--dry-run` shows
 nothing. It refuses to run inside herdr. Nothing it closes comes back: corral
 doesn't restore workspaces.
 
-Inside herdr, the TUI in Control Center does the closing half: its
-close-others action (`X`) closes every other workspace, other Control Centers
-included. It always asks first, and when agents in those workspaces are
-still running it lists each with its status; yes stops them all and then
-closes, no changes nothing. If another agent has started in one of them by the
-time you say yes, it asks again, listing that one too. A repository's main
-workspace that has to stay open, because a worktree's workspace is still open,
-keeps its agents running. Anywhere but Control Center it is refused.
+Inside herdr, the TUI has two keys for clearing up, whichever workspace it runs
+in. Both ask first.
+
+`T`, stop and teardown, does what `--fresh` does: it opens a new Control Center,
+closes every other workspace with the agents in it, whatever they are doing, and
+leaves you in the new one. The question lists every workspace and every running
+agent; if more have opened by the time you say yes, it asks again. corral's own
+workspace goes last. If something else doesn't close, corral stays where it is
+and says so.
+
+`X`, close inactive, closes only the workspaces with no open agent session. An
+agent counts as open whatever its state: idle, working, done or blocked. It
+keeps the selected project's workspace and corral's own too, and the question
+lists what it closes, what it keeps and why. A repository's main workspace also
+stays while a worktree's does. One that an agent starts in before you say yes is
+kept.
 
 ### Projects and labels
 
@@ -578,8 +586,8 @@ In `a` and `c`, esc goes back one step, with what you picked still selected, and
 cancels on the first.
 
 While corral asks you to confirm something, its messages wait until you have
-answered. If you open another dialog or screen before the question for `x` or
-`X` is ready, corral drops the question, closes nothing and says so in the log.
+answered. If you open another dialog or screen before the question for `x`,
+`X` or `T` is ready, corral drops the question, closes nothing and says so in the log.
 
 | Key | Action |
 |---|---|
@@ -590,7 +598,8 @@ answered. If you open another dialog or screen before the question for `x` or
 | `u` | open with only the utility tab; like enter, it stays in corral |
 | `s` | stop running agents: tick them with space, or all with `a`, then `s` |
 | `x` | close the workspace: shows what goes with it, runs on `y` |
-| `X` | close every other workspace: only in Control Center; asks first |
+| `X` | close inactive: close the workspaces with no open agent session, except the selected project's and corral's own; only inside herdr, asks first |
+| `T` | stop and teardown: stop every agent, close every workspace and open a new Control Center; only inside herdr, asks first |
 | `r` | reveal: open the folder in Finder (xdg-open on Linux), with or without a workspace |
 | `f` | make the project a favorite, or stop it being one |
 | `K` `J` (shift+↑ ↓) | move a favorite up or down in the favorites section |

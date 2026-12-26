@@ -185,12 +185,12 @@ class CloseResult:
     label: str = ""
     tabs: int = 0
     agents: list[str] = field(default_factory=list)
-    action: str = ""  # closed | would-close | refused | failed
+    action: str = ""  # closed | would-close | refused | failed; kept by close_inactive
     error: str = ""
 
     @property
     def ok(self) -> bool:
-        return self.action in ("closed", "would-close")
+        return self.action in ("closed", "would-close", "kept")
 
 
 @dataclass
@@ -214,29 +214,33 @@ class FreshResult:
     closed: list[CloseResult] = field(default_factory=list)
     error: str = ""
 
-
-@dataclass
-class OthersPlan:
-    """What closing the others would do (DEC-35): the workspaces other than
-    the Control Center it runs in, and the agents still running in them."""
-
-    workspace: str  # the Control Center
-    workspaces: list[Workspace] = field(default_factory=list)
-    agents: list[Agent] = field(default_factory=list)
-    # Those of `agents` the question before this one didn't list.
-    unlisted: list[Agent] = field(default_factory=list)
-
-
-@dataclass
-class OthersResult:
-    stopped: list[StopResult] = field(default_factory=list)
-    closed: list[CloseResult] = field(default_factory=list)  # kept open: action "refused"
-
     @property
     def ok(self) -> bool:
-        return all(s.action == "stopped" for s in self.stopped) and all(
-            c.action == "closed" for c in self.closed
-        )
+        return self.action in ("reset", "would-reset")
+
+
+@dataclass
+class InactivePlan:
+    """What closing the inactive workspaces would do (DEC-35): those it would
+    close, and the others with why each stays open."""
+
+    me: str  # the workspace corral runs in
+    selected: str  # the selected project's, if it has one
+    workspaces: list[Workspace] = field(default_factory=list)
+    kept: list[tuple[Workspace, str]] = field(default_factory=list)
+
+
+@dataclass
+class TeardownPlan:
+    """What a teardown would close (DEC-60): every workspace, corral's own
+    included, and the agents still running in them."""
+
+    me: str  # the workspace corral runs in
+    workspaces: list[Workspace] = field(default_factory=list)
+    agents: list[Agent] = field(default_factory=list)
+    # Those of each that the question before this one didn't list.
+    new_workspaces: list[Workspace] = field(default_factory=list)
+    new_agents: list[Agent] = field(default_factory=list)
 
 
 @dataclass
@@ -2723,6 +2727,38 @@ def build_control_tab(
     return TabResult(label, "added", agent=agent, pane=pane)
 
 
+def _not_built(res: FreshResult, e: HerdrError, report: Report) -> FreshResult:
+    res.action, res.error = "failed", e.message
+    report(f"FAILED to build '{CONTROL_CENTER}': {e.message}", error=True)
+    return res
+
+
+def _build_control_center(
+    h: Herdr,
+    cfg: Config,
+    res: FreshResult,
+    tui_command: str,
+    tab_labels: list[str],
+    report: Report,
+) -> bool:
+    """Build Control Center with its Corral tab and the configured ones, into
+    `res`, without switching to it. On a failure a partly built workspace is
+    left as it is."""
+    home = str(Path.home())
+    try:
+        ws, tab, pane = h.create_workspace(home, CONTROL_CENTER)
+        res.workspace, res.tab = ws, tab
+        h.rename_tab(tab, CORRAL_TAB)
+        h.pane_run(pane, tui_command)
+        for t, label in zip(cfg.control_center.tabs, tab_labels, strict=True):
+            res.tabs.append(build_control_tab(h, cfg, ws, t, label, report))
+    except HerdrError as e:
+        _not_built(res, e, report)
+        return False
+    report(f"built {ws} '{CONTROL_CENTER}' -> {home}")
+    return True
+
+
 def fresh(
     h: Herdr,
     cfg: Config,
@@ -2775,21 +2811,13 @@ def fresh(
             report(f"  build  {label}")
             res.tabs.append(TabResult(label, "build"))
     else:
-        try:
-            ws, tab, pane = h.create_workspace(home, CONTROL_CENTER)
-            res.workspace, res.tab = ws, tab
-            h.rename_tab(tab, CORRAL_TAB)
-            h.pane_run(pane, tui_command)
-            for t, label in zip(cfg.control_center.tabs, tab_labels, strict=True):
-                res.tabs.append(build_control_tab(h, cfg, ws, t, label, report))
-            h.focus_workspace(ws)
-            h.focus_tab(tab)
-        except HerdrError as e:
-            # A partly built workspace is left as it is; nothing old is closed.
-            res.action, res.error = "failed", e.message
-            report(f"FAILED to build '{CONTROL_CENTER}': {e.message}", error=True)
+        if not _build_control_center(h, cfg, res, tui_command, tab_labels, report):
             return res
-        report(f"built {ws} '{CONTROL_CENTER}' -> {home}")
+        try:
+            h.focus_workspace(res.workspace)
+            h.focus_tab(res.tab)
+        except HerdrError as e:
+            return _not_built(res, e, report)
 
     ids = [w.id for w in snap.workspaces] if snap else []
     if ids:
@@ -2803,99 +2831,126 @@ def fresh(
     return res
 
 
-def plan_close_others(h: Herdr, ws: str | None = None) -> OthersPlan:
-    """Read what closing every other workspace would do (DEC-35): only from a
-    workspace labelled Control Center, so anywhere else this refuses with a
-    ConfigError and changes nothing. Every other workspace counts, other
-    Control Centers included; an agent counts as running unless it exited."""
-    ws = ws or self_workspace()
-    if not ws:
-        raise ConfigError(f"closing the others runs only inside herdr, from '{CONTROL_CENTER}'")
-    snap = h.snapshot()
-    me = snap.workspace(ws)
-    if not me or me.label != CONTROL_CENTER:
-        where = f"{ws} '{me.label}'" if me else ws
-        raise ConfigError(f"closing the others runs only from '{CONTROL_CENTER}', not from {where}")
-    others = [w for w in snap.workspaces if w.id != ws]
-    ids = {w.id for w in others}
-    agents = [a for a in snap.agents if a.workspace_id in ids and a.status != "exited"]
-    return OthersPlan(ws, others, agents)
-
-
-def recheck_close_others(h: Herdr, asked: OthersPlan) -> OthersPlan:
-    """Read herdr again once the user said yes to `asked` (DEC-35). The plan
-    covers only workspaces `asked` named, less those gone since; `unlisted`
-    has the agents running in them that `asked` didn't list, and while there
-    are any, the user has to be asked again. Refuses as plan_close_others
-    does."""
-
-    def key(a: Agent) -> tuple[str, str, str]:
-        # herdr can start another agent in the same pane
-        return a.pane_id, a.kind, a.name
-
-    plan = plan_close_others(h, asked.workspace)
-    named = {w.id for w in asked.workspaces}
-    listed = {key(a) for a in asked.agents}
-    agents = [a for a in plan.agents if a.workspace_id in named]
-    return OthersPlan(
-        plan.workspace,
-        [w for w in plan.workspaces if w.id in named],
-        agents,
-        [a for a in agents if key(a) not in listed],
+def _inactive(snap: Snapshot, me: str, selected: str) -> InactivePlan:
+    if not snap.workspace(me):
+        raise ConfigError(f"herdr doesn't list the workspace corral runs in ({me})")
+    why: dict[str, str] = {}
+    for w in snap.workspaces:
+        running = [a for a in snap.agents if a.workspace_id == w.id and a.status != "exited"]
+        if w.id == me:
+            why[w.id] = "corral runs in it"
+        elif running:
+            why[w.id] = ", ".join(f"{a.name or a.pane_id} ({a.status})" for a in running)
+        elif w.id == selected:
+            why[w.id] = "selected"
+    still_open = list(snap.workspaces)
+    for w in _worktrees_first([w for w in snap.workspaces if w.id not in why]):
+        if worktrees := _kept_open_by(w, still_open):
+            why[w.id] = _worktrees_open(worktrees)
+        else:
+            still_open.remove(w)
+    return InactivePlan(
+        me,
+        selected,
+        [w for w in snap.workspaces if w.id not in why],
+        [(w, why[w.id]) for w in snap.workspaces if w.id in why],
     )
 
 
-def close_others(h: Herdr, plan: OthersPlan, *, report: Report = _quiet) -> OthersResult:
-    """Close the workspaces `plan` names, and only those (DEC-35): stop each
-    one's running agents first, as `stop` does, then close it by id. A
-    workspace whose agent failed to stop stays open; a failure is reported
-    and the rest still go. A workspace that went away with its agents'
-    panes counts as closed.
+def _own_workspace(ws: str | None, what: str) -> str:
+    if me := ws or self_workspace():
+        return me
+    raise ConfigError(f"{what} runs only inside herdr")
 
-    Linked worktrees go before their repository's main workspace. herdr is read
-    again before each one's agents are stopped: a main workspace that a worktree
-    still keeps open keeps its agents too."""
-    res = OthersResult()
+
+def plan_close_inactive(h: Herdr, selected: str = "", ws: str | None = None) -> InactivePlan:
+    """Read which workspaces have no open agent session (DEC-35), whatever the
+    agents' status: only an exited one doesn't count. corral's own, `selected`,
+    and a main workspace that a worktree keeps open stay too."""
+    return _inactive(h.snapshot(), _own_workspace(ws, "closing the inactive ones"), selected)
+
+
+def close_inactive(h: Herdr, plan: InactivePlan, *, report: Report = _quiet) -> list[CloseResult]:
+    """Close the workspaces `plan` names, and only those (DEC-35). herdr is read
+    again before each: one that an agent has started in since is kept. A failure
+    is reported and the rest still go."""
+    out = []
     for w in _worktrees_first(plan.workspaces):
-        agents = [a for a in plan.agents if a.workspace_id == w.id]
-        names = [a.name or a.pane_id for a in agents]
-        out = CloseResult(w.id, w.id, w.label, w.tab_count, names)
-        res.closed.append(out)
+        res = CloseResult(w.id, w.id, w.label, w.tab_count)
+        out.append(res)
         try:
-            now = h.workspaces()
+            snap = h.snapshot()
+            if not snap.workspace(w.id):
+                res.action = "closed"
+                report(f"  {w.id} '{w.label}' was closed already")
+                continue
+            now = _inactive(snap, plan.me, plan.selected)
+            if why := next((why for k, why in now.kept if k.id == w.id), ""):
+                res.action, res.error = "kept", why
+                report(f"  kept {w.id} '{w.label}' open: {why}")
+                continue
+            h.close_workspace(w.id)
+            res.action = "closed"
+            report(f"  closed {w.id} '{w.label}'")
         except HerdrError as e:
-            report(f"  FAILED to close {w.id} '{w.label}': {e.message}", error=True)
-            out.action, out.error = "failed", e.message
-            continue
-        if worktrees := _kept_open_by(next((o for o in now if o.id == w.id), w), now):
-            out.action, out.error = "refused", _worktrees_open(worktrees)
-            report(f"  kept {w.id} '{w.label}' open: {out.error}", error=True)
-            continue
-        stuck = False
-        for a, name in zip(agents, names, strict=True):
-            try:
-                h.close_pane(a.pane_id)
-                report(f"  stopped {name} ({a.pane_id}) in {w.id}")
-                res.stopped.append(StopResult(name, a.pane_id, a.name, "stopped"))
-            except HerdrError as e:
-                report(f"  FAILED to stop {name} ({a.pane_id}): {e.message}", error=True)
-                res.stopped.append(StopResult(name, a.pane_id, a.name, "failed", e.message))
-                stuck = True
-        if stuck:
-            report(f"  kept {w.id} '{w.label}' open: an agent in it didn't stop", error=True)
-            out.action, out.error = "refused", "an agent didn't stop"
-        else:
-            try:
-                h.close_workspace(w.id)
-                report(f"  closed {w.id} '{w.label}'")
-                out.action = "closed"
-            except HerdrError as e:
-                if agents and e.code == "workspace_not_found":
-                    report(f"  closed {w.id} '{w.label}' (it went with its agents)")
-                    out.action = "closed"
-                else:
-                    out.action, out.error = "failed", _why_not_closed(h, w, e)
-                    report(f"  FAILED to close {w.id} '{w.label}': {out.error}", error=True)
+            res.action, res.error = "failed", _why_not_closed(h, w, e)
+            report(f"  FAILED to close {w.id} '{w.label}': {res.error}", error=True)
+    return out
+
+
+def plan_teardown(
+    h: Herdr, ws: str | None = None, asked: TeardownPlan | None = None
+) -> TeardownPlan:
+    """Read what a teardown would close (DEC-60). After a yes to `asked`, what
+    it didn't list is in `new_workspaces` and `new_agents`: while there is any,
+    the user has to be asked again."""
+    me = _own_workspace(ws, "a teardown")
+    snap = h.snapshot()
+    if not snap.workspace(me):
+        raise ConfigError(f"herdr doesn't list the workspace corral runs in ({me})")
+    plan = TeardownPlan(me, snap.workspaces, [a for a in snap.agents if a.status != "exited"])
+    if asked:
+        # herdr can start another agent in the same pane
+        listed = {(a.pane_id, a.kind, a.name) for a in asked.agents}
+        named = {w.id for w in asked.workspaces}
+        plan.new_agents = [a for a in plan.agents if (a.pane_id, a.kind, a.name) not in listed]
+        plan.new_workspaces = [w for w in plan.workspaces if w.id not in named]
+    return plan
+
+
+def teardown(
+    h: Herdr, cfg: Config, plan: TeardownPlan, *, tui_command: str, report: Report = _quiet
+) -> FreshResult:
+    """What `fresh` does, from inside herdr (DEC-60): build a new Control Center,
+    close every workspace `plan` names with the agents in it, then switch to the
+    new one and close corral's own, which ends this process. When anything didn't
+    close, corral's own stays open, and nothing switches, so the log can be read."""
+    res = FreshResult()
+    if not _build_control_center(h, cfg, res, tui_command, control_tab_labels(cfg), report):
+        return res
+    me = next(w for w in plan.workspaces if w.id == plan.me)
+    # herdr closes a repository's main workspace after its worktrees': after
+    # corral's own, when that is one.
+    after = [w for w in plan.workspaces if me.linked and w.repo == me.repo and not w.linked]
+    last = [me.id, *(w.id for w in after)]
+    first = [w.id for w in plan.workspaces if w.id not in last]
+    if first:
+        res.closed = close(h, first, report=report)
+    if any(not c.ok and c.error != "not found" for c in res.closed):  # gone since is fine
+        res.action, res.error = "failed", "some workspaces didn't close; corral's own stays open"
+        report(f"  {res.error}", error=True)
+        return res
+    try:
+        h.focus_workspace(res.workspace)
+        h.focus_tab(res.tab)
+        report("  closing corral's own workspace")
+        gone = h.close_last(last)
+    except HerdrError as e:
+        res.action, res.error = "failed", e.message
+    else:
+        res.action, res.error = ("reset", "") if gone else ("failed", f"{me.id} didn't close")
+    if res.error:
+        report(f"FAILED to close corral's own workspace: {res.error}", error=True)
     return res
 
 

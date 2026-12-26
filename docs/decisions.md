@@ -374,7 +374,7 @@ error}`: `action` is `reset`, `would-reset`, `cancelled` or `failed`;
 `Corral` tab's; `tabs` holds a result per configured tab; `running` names
 the working or blocked agents; `closed` holds a `close` result per
 workspace. There is no TUI key for it, and agents don't run it; inside herdr,
-Control Center's TUI closes the other workspaces instead (DEC-35). (#56)
+the TUI's teardown does the same instead (DEC-60). (#56)
 
 Changed 2026-12: Control Center also gets the tabs the config lists
 (DEC-31), because people want more than corral open after starting over.
@@ -742,34 +742,28 @@ branch's CI. The agent says what is still running and leaves nothing in the
 background; the orchestrator checks that itself when a later step depends on it.
 (#298)
 
-## DEC-35: Control Center's TUI closes every other workspace (2026-12)
+## DEC-35: The TUI closes the inactive workspaces (2026-12)
 
-`corral --fresh` refuses inside herdr (DEC-26), so once you are in Control
-Center there was no way to clear the other workspaces short of leaving herdr.
-The TUI has an action for it:
+`X`, close inactive, clears away the workspaces nobody works in.
 
-- **Only from Control Center.** It runs only when the TUI is in a workspace
-  labelled `Control Center`; anywhere else it is refused and changes
-  nothing. It closes every other workspace herdr has, by id, other Control
-  Centers included. Keeping corral's own workspace wherever it ran was
-  considered and turned down: the action is Control Center's job.
-- **It always asks.** The question names the workspaces it would close.
-  When any agent in them is still running, whatever its status (idle,
-  working, blocked, …), it lists each with its workspace and status, and the
-  answer is all or nothing: yes stops every listed agent (closing its pane,
-  as `stop` does) and then closes the workspaces; no changes nothing.
-  Choosing agents one by one, with their workspaces left open, was turned
-  down.
-- **A yes covers only the agents it listed.** On yes corral reads herdr
-  again. When an agent the question didn't list now runs in one of the named
-  workspaces, it asks again, listing that agent too, until a yes covers them
-  all. Stopping it unannounced, and keeping its workspace open without
-  asking, were the alternatives. (#151)
-- **Failures don't stop the rest.** An agent that fails to stop keeps its
-  workspace open; a workspace that fails to close is reported; everything
-  else still goes. It closes only the workspaces it named when it asked.
+- **It closes the workspaces with no open agent session.** An agent counts
+  whatever its status (idle, working, done, blocked, …), unless it exited.
+- **It keeps three more:** the selected project's workspace, the one corral
+  runs in, and a repository's main one while a worktree's stays open.
+- **It always asks.** The question names the workspaces it would close, and
+  those it keeps with the reason, their agents included.
+- **A yes never stops an agent.** corral reads herdr again before closing each
+  workspace, and keeps one that an agent has started in since. It closes only
+  the workspaces it named; one that fails to close is reported and the rest
+  still go.
+- **It runs anywhere inside herdr.** Keeping it to Control Center was turned
+  down: it no longer closes anything in use.
 - **TUI only.** The behaviour lives in `ops.py`, but there is no CLI command
   and no `--json` result, and agents don't run it, as with `--fresh`. (#146)
+
+Changed 2026-12: it was "close others", only in Control Center, which also
+stopped the agents in what it closed, because clearing up shouldn't end work
+that is still open. Closing everything is DEC-60's.
 
 ## DEC-36: An orchestrator's tab has a name of its own (2026-12)
 
@@ -1302,3 +1296,24 @@ of corral in the middle of opening several.
   one DEC-27 picks: herdr (0.9) has no way to focus a pane without switching to
   its workspace. Switching there and back was the alternative; what is typed in
   between would go to the wrong pane.
+
+## DEC-60: Stop and teardown starts over from inside herdr (2026-12)
+
+`corral --fresh` refuses inside herdr (DEC-26). `T` in the TUI does the same
+from there, in whichever workspace corral runs.
+
+- **It closes every workspace, whatever its agents are doing,** after building a
+  new Control Center as DEC-26 and DEC-31 describe. When that can't be built,
+  nothing is closed.
+- **It always asks,** listing every workspace and every running agent. A yes
+  covers only what it listed: when a workspace or an agent has appeared since, it
+  asks again.
+- **corral's own workspace goes last,** once herdr shows the new Control Center.
+  That ends corral, so a process of its own closes it, and after it the main
+  workspace of its repository when corral runs in a worktree's.
+- **When another workspace doesn't close, corral's own stays open** and herdr
+  doesn't switch, so the log can say what failed.
+- **TUI only.** `--fresh` stays the way to do it from a plain terminal. A
+  `corral teardown` command, beside `--fresh` or in its place, was turned down.
+  Agents don't run it. Limiting it to Control Center was turned down too: there
+  may be none yet.

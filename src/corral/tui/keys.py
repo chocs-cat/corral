@@ -33,7 +33,7 @@ DETAILS_UP, DETAILS_DOWN = "scroll_details(-1)", "scroll_details(1)"
 # The panel's groups, by the bindings' actions.
 GROUPS: dict[str, tuple[str, ...]] = {
     "Agents": ("add_agent", "add_command", "stop"),
-    "Workspace": ("open", "go_to", "utility", "close_ws", "close_others", "reveal"),
+    "Workspace": ("open", "go_to", "utility", "close_ws", "close_inactive", "reveal", "teardown"),
     "List": (
         "expand",
         "collapse",
