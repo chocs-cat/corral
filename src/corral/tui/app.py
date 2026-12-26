@@ -63,7 +63,7 @@ from corral.tui.dialogs import (
     Question,
     StopPicker,
 )
-from corral.tui.keys import KeysBar, KeysPanel
+from corral.tui.keys import WIDE, KeysBar, KeysPanel
 from corral.tui.mouse import left_only
 from corral.tui.settings import QuitQuestion, SettingsScreen
 from corral.tui.upgrades import ONE_AT_A_TIME, STILL_UPGRADING, Standstill, UpgradeScreen
@@ -207,7 +207,7 @@ class FixedHeader(Header):
 
 class CorralApp(App):
     TITLE = "corral"
-    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (100, "-wide")]
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (100, "-medium"), (WIDE, "-wide")]
     VERTICAL_BREAKPOINTS = [(0, "-short"), (30, "-tall")]
     CSS = """
     #filter { display: none; }
@@ -218,9 +218,16 @@ class CorralApp(App):
     #details-text { height: auto; }
     #log { height: 10; border-top: solid $panel; }
     .-short #log { height: 5; }  /* DEC-52 */
-    KeysBar { height: 3; padding: 1 0; }
-    .-wide KeysBar { padding: 1; }  /* at 80 columns the keys need them all */
-    .-short KeysBar { height: 1; padding: 0; }
+    /* Every screen's keys; at 80 columns the main one's need them all. */
+    Footer { height: 3; padding: 1 0; }
+    .-medium Footer { padding: 1 2; }
+    .-wide Footer { padding: 1 3; }
+    .-wide FooterKey { margin-right: 2; }
+    .-wide KeysBar FooterKey { margin-right: 3; }
+    .-wide KeysBar FooterKey.-joined, .-wide KeysBar FooterKey.-end { margin-right: 0; }
+    .-short Footer { height: 1; padding: 0; }
+    .-short.-medium Footer { padding: 0 2; }
+    .-short.-wide Footer { padding: 0 3; }
     #error { display: none; background: $error; color: $text; padding: 0 1; }
     #error.visible { display: block; }
     ModalScreen { align: center middle; }

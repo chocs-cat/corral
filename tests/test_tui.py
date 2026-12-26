@@ -29,6 +29,8 @@ from corral.tui.app import (
 )
 from corral.tui.dialogs import ConfirmAgain
 from corral.tui.keys import GROUPS, KeysBar, KeysPanel
+from corral.tui.mouse import Footer
+from corral.tui.upgrades import UpgradeScreen
 from tests.fake_herdr import FakeHerdr, fail
 from tests.tui_helpers import LIMIT_S, open_filter, pick_agent, settle, wait_for
 
@@ -574,17 +576,35 @@ async def test_an_exited_agent_leaves_the_agents_column_but_not_the_details(herd
         assert ws in herdr.ws
 
 
-async def test_the_keys_bar_has_room_around_it_unless_the_terminal_is_short(herdr, cfg):
+async def test_the_keys_have_room_around_them_where_the_terminal_does(herdr, cfg):
     app = CorralApp(cfg, herdr)
     async with app.run_test(size=(150, 40)) as pilot:
         await settle(pilot, app)
         bar = app.query_one(KeysBar)
-        key = bar.query(FooterKey).first()
-        assert bar.region.y < key.region.y < bar.region.bottom - 1
-        assert bar.region.x < key.region.x
-        await pilot.resize_terminal(150, 24)
-        await wait_for(pilot, lambda: bar.outer_size.height == 1)
-        await wait_for(pilot, lambda: bar_fits(app))
+
+        def spacing() -> tuple[int, int, int]:
+            """The bar's height, and the columns beside and between its keys."""
+            first, second = list(bar.query(FooterKey))[:2]
+            return (
+                bar.outer_size.height,
+                first.region.x - bar.region.x,
+                second.region.x - first.region.right,
+            )
+
+        for size, want in {
+            (120, 40): (3, 3, 3),
+            (100, 40): (3, 2, 1),
+            (80, 40): (3, 0, 1),
+            (80, 24): (1, 0, 1),
+            (150, 24): (1, 3, 3),
+        }.items():
+            await pilot.resize_terminal(*size)
+            await wait_for(pilot, lambda want=want: bar_fits(app) and spacing() == want)
+        await pilot.resize_terminal(150, 40)
+        await pilot.press("U")  # another screen's keys
+        await wait_for(pilot, lambda: isinstance(app.screen, UpgradeScreen))
+        await wait_for(pilot, lambda: app.screen.query_one(Footer).outer_size.height == 3)
+        await settle(pilot, app)
 
 
 @pytest.fixture
@@ -678,7 +698,7 @@ def bar_fits(app):
     )
 
 
-@pytest.mark.parametrize("width", [80, 140])
+@pytest.mark.parametrize("width", [80, 100, 120])
 async def test_the_bar_shows_what_the_row_can_use_and_fits(herdr, cfg, monkeypatch, width):
     cc, _, _ = herdr.create_workspace("/home", config.CONTROL_CENTER)
     ops.up(herdr, cfg, cfg.root / "courses")
@@ -704,7 +724,7 @@ async def test_the_bar_shows_what_the_row_can_use_and_fits(herdr, cfg, monkeypat
         app.action_refresh()
         want = FIXED - {"Command"} | {"Close others", "Stop", "Close WS"}
         await wait_for(pilot, lambda: footer(app) >= want and bar_fits(app))
-        assert ("Fold" in footer(app)) == (width == 140)
+        assert ("Fold" in footer(app)) == (width > 80)
 
 
 async def test_the_keys_panel_lists_every_key(herdr, cfg):

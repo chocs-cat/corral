@@ -24,6 +24,8 @@ from corral.tui.mouse import Footer, FooterKey
 LEFT = ("open", "add_agent")
 RIGHT = ("keys", "settings", "quit_here")
 
+WIDE = 120  # columns from which the bar spaces its keys out
+
 MOVE_UP, MOVE_DOWN = "move_favorite(-1)", "move_favorite(1)"
 DETAILS_UP, DETAILS_DOWN = "scroll_details(-1)", "scroll_details(1)"
 
@@ -62,7 +64,7 @@ class KeysBar(Footer):
     `instead` gives any keys, the bar shows those and no others."""
 
     DEFAULT_CSS = """
-    KeysBar .keys-gap { width: 1fr; height: 1; }
+    KeysBar .keys-gap { width: 1fr; min-width: 1; height: 1; }
     KeysBar.-compact FooterKey.-joined, KeysBar.-compact FooterKey.-end { margin-right: 0; }
     """
 
@@ -84,7 +86,7 @@ class KeysBar(Footer):
         if only := self.instead():
             yield from (self._key(b, b.description) for b in only)
             return
-        room = self.size.width - sum(self._width(a) for a in LEFT + RIGHT) + 1
+        room = self.size.width - sum(self._width(a) for a in LEFT + RIGHT) + self.gap
         shown = []
         for action in self.useful():
             if (width := self._width(action)) <= room:
@@ -93,7 +95,7 @@ class KeysBar(Footer):
         left = [k for action in (*LEFT, *shown) for k in self._keys(action)]
         right = [k for action in RIGHT for k in self._keys(action)]
         for end in (left[-1], right[-1]):
-            end.add_class("-end")  # the gap, at least a column, is its margin
+            end.add_class("-end")  # the gap is its margin
         yield from left
         yield Static(classes="keys-gap")
         yield from right
@@ -114,9 +116,14 @@ class KeysBar(Footer):
         )
         return key.data_bind(compact=Footer.compact)
 
+    @property
+    def gap(self) -> int:
+        """Columns between two keys, as CorralApp.CSS has them."""
+        return 3 if self.app.size.width >= WIDE else 1
+
     def _width(self, action: str) -> int:
         """Columns the action takes in the bar, with the gap after it."""
-        return 1 + sum(
+        return self.gap + sum(
             len(k.key_display) + (len(k.description) + 1 if k.description else 0)
             for k in self._keys(action)
         )
