@@ -30,7 +30,11 @@ _OWN_LINE = re.compile(
     r"  (?:Worked for [\dhms ]+(?: • .*)?|\d+ background terminals? running(?: · .*)?)$"
 )
 _TIP = re.compile(r"  └ Tip: ")
-_TOOL_OUTPUT = re.compile(r"  [⎿└│]")
+# What a tool printed, below the row or rows that name the call: Claude Code's
+# mark, and Codex's, which also draws the rest of a long command behind a `│`.
+_CLAUDE_OUTPUT = re.compile(r"  ⎿")
+_CODEX_OUTPUT = re.compile(r"  [└│] ")
+_DRAWN = re.compile(r"[─-╿]")  # a table or a tree, the message's own
 
 # How far short of the full width a line that was wrapped may still fall:
 # the margin both leave on the right, and a character or two measured wrong.
@@ -50,10 +54,10 @@ def _above_box(lines: list[str]) -> tuple[list[str], int] | None:
     """The lines above the input box, and the width it was drawn in; None
     without a box, as at a dialog."""
     for i in range(len(lines) - 2, -1, -1):
-        rule = _RULE.match(lines[i])
-        if rule and _BOX_TEXT.match(lines[i + 1]):
+        if _RULE.match(lines[i]) and _BOX_TEXT.match(lines[i + 1]):
             if any(_RULE.match(x) for x in lines[i + 2 :]):
-                return lines[:i], len(rule.group())
+                # All of the row: a rule can have a label in it.
+                return lines[:i], _cells(lines[i])
             return None
     return None
 
@@ -90,10 +94,20 @@ def _last_message(lines: list[str]) -> list[str]:
         if not _MESSAGE.match(block[0]):
             return []
         block = _without_footer(block)
-        if any(_TOOL_OUTPUT.match(x) for x in block):
+        if _is_tool_call(block):
             return []
         return ["  " + block[0][2:], *block[1:]]
     return []
+
+
+def _is_tool_call(block: list[str]) -> bool:
+    """Whether `block` is a tool's call and output, not a message. Only where
+    the output starts tells: a message can hold the same marks further down,
+    or start with a table."""
+    head = block[1 : block.index("") if "" in block else len(block)]
+    if any(_CLAUDE_OUTPUT.match(x) for x in head):
+        return True
+    return bool(head and _CODEX_OUTPUT.match(head[0]) and not _DRAWN.match(block[0][2:]))
 
 
 def _without_footer(block: list[str]) -> list[str]:

@@ -34,6 +34,23 @@ TIGHT = """{} Checked it, see src/app.py.
   whole suite, which passes; pull request https://example.com/acme/shop/pull/123 is open
 """
 PASS = "DONE: all tests pass"
+TABLE = """┌───────┬────────┐
+  │ Suite │ Result │
+  ├───────┼────────┤
+  │ unit  │ passed │
+  └───────┴────────┘
+"""
+TREE = """src
+  ├── app
+  │   └── a.py
+  └── b.py
+"""
+# An input box whose top rule has a label in it.
+LABELLED = f"{'─' * 20} shop {'─' * 93}"
+
+
+def labelled(screen: str) -> str:
+    return screen.replace(RULE, LABELLED, 1)
 
 
 @pytest.mark.parametrize(
@@ -62,6 +79,34 @@ PASS = "DONE: all tests pass"
 )
 def test_the_closing_line(screen, line):
     assert closing_line(screen) == line
+
+
+@pytest.mark.parametrize(("harness", "mark"), [(claude, "⏺"), (codex, "•")])
+@pytest.mark.parametrize(
+    "drawn",
+    [
+        f"What I ran:\n\n  {TABLE}",
+        f"What I ran:\n  {TABLE}",
+        TABLE,
+        f"What I changed:\n\n  {TREE}",
+        TREE,
+        ".\n  └── a.py\n",
+        "The check printed:\n\n  ⎿  ok\n  └ ok\n  │ ok\n",
+    ],
+)
+def test_a_table_or_a_tree_in_the_message_does_not_hide_it(harness, mark, drawn):
+    screen = harness(f"{mark} {drawn}\n  {PASS}\n")
+    assert closing_line(screen) == PASS
+    assert closing_line(side_by_side(screen)) == PASS
+
+
+@pytest.mark.parametrize(("harness", "mark"), [(claude, "⏺"), (codex, "•")])
+def test_a_label_in_the_input_boxs_rule_does_not_change_the_width(harness, mark):
+    first = "DONE: the first part of the work is in place and tests pass"
+    assert closing_line(labelled(harness(f"{mark} {first}\n"))) == first
+    assert closing_line(labelled(harness(f"{mark} {first}\n  Shall I go on?\n"))) == ""
+    long = labelled(harness(TIGHT.format(mark)))
+    assert closing_line(long).endswith("pull/123 is open")
 
 
 @pytest.mark.parametrize("screen", [claude(CLAUDE_LONG), codex(CODEX_LONG)])
@@ -99,6 +144,8 @@ def test_a_closing_line_right_under_other_text(screen):
         # Printed by a tool.
         claude("⏺ Bash(make check)\n  ⎿  ok\n     DONE: 12 passed\n"),
         codex("• Ran make check\n  └ ok\n    DONE: 12 passed\n"),
+        claude("⏺ Bash(make lint &&\n      make check)\n  ⎿  ok\n\n  DONE: 12 passed\n"),
+        codex("• Ran make lint &&\n  │ make check\n  └ ok\n\n  DONE: 12 passed\n"),
         # A sentence that happened to wrap there.
         claude(f"⏺ {'word ' * 21}and it ends in\n  DONE: or not.\n"),
         # A list item, an indented block, a word that only starts like it.

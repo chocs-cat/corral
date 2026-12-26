@@ -162,6 +162,10 @@ def test_watching_says_what_each_outcome_of_a_wait_calls_for():
     assert "it is **not done** until you see that it is" in watching
     assert "check the claim" in watching
     assert "Never write a waiting script of your own" in watching
+    # A harness that cuts a command off would leave the wait without an answer.
+    assert "Run the wait in the background if your harness tells you" in watching
+    assert "Otherwise keep `--timeout` below the longest your harness lets" in watching
+    assert "and wait again on `timeout`" in watching
     waits = [c for c in shown() if c.startswith("corral crew wait ") and "--help" not in c]
     assert waits
     assert all(" --idle " in c for c in waits)

@@ -445,6 +445,13 @@ build looks settled meanwhile. Give more than the longest such stretch you
 expect, and a `--timeout` well above it. For a task with none, a few minutes
 do. It delays only `idle`; the other answers come at once.
 
+**Run the wait in the background if your harness tells you when a command
+ends.** Otherwise keep `--timeout` below the longest your harness lets a command
+run, and wait again on `timeout`: a wait that the harness cuts off tells you
+nothing. Claude Code stops a command in the foreground after two minutes, or
+after ten at most if you ask for more, so there the background is the only
+place for the waits above.
+
 Each closing line is given back once. After a follow-up, just wait again: you
 won't get the old one. If the wait is `refused` or `failed`, or exits `3`,
 `error` or stderr says why; read the pane, and don't take it for an answer
@@ -453,8 +460,7 @@ about the agent.
 **Never write a waiting script of your own,** such as a loop that looks for
 `DONE:` on the screen: it misses an agent that stopped without that line, and
 takes an old or a quoted one for a result. With several agents, run one
-`corral crew wait` for each, side by side, in the background if your harness
-tells you when a command ends.
+`corral crew wait` for each, side by side.
 
 For a look at all of them without waiting:
 
