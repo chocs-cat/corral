@@ -1055,17 +1055,26 @@ the user asks. (#224)
   turned down, as CLI-only users would never know.
 - **`corral upgrade` does it,** at once, like `corral harnesses upgrade`, with
   `--dry-run` to only show the command and `--json` for the result. It is
-  `current` when nothing newer is out, and exits 1 when the upgrade fails, can't
-  be done for this install, or leaves the old version in place.
+  `current` when nothing newer than the installed corral is out, and exits 1 when
+  the upgrade fails, can't be done for this install, or leaves the old version in
+  place.
+- **The installed version counts, not the running one.** The install may have been
+  upgraded since this corral started, as under a TUI left open. Then no installer
+  runs, `before` in `--json` is the installed version, and `corral upgrade` and the
+  upgrades screen say that this is an older copy.
 - **Upgraded the way it was installed, checked where that gets it.** Homebrew
   goes by the formula in corral's tap; uv, pipx and pip by PyPI, leaving out a
   release that was yanked or needs a newer Python than the install has. So
   corral never names a version the upgrade can't get yet. The Homebrew upgrade
   refreshes the tap first: `brew upgrade` alone may not know the release for a
   day.
-- **Only for an install corral recognizes.** An editable or source install, or
-  one corral can't tell, gets no notice; the upgrades screen and
-  `corral upgrade` say why they can't upgrade it.
+- **Only for an install corral recognizes.** An editable or source install, one
+  corral can't tell, or a corral that runs from outside the environment that would
+  be upgraded (with `PYTHONPATH`, for example) gets no notice; the upgrades screen
+  and `corral upgrade` say why they can't upgrade it.
+- **Ctrl-C is the installer's to act on.** corral waits for it to end, starts no
+  further command, and says which version is installed. Ending at once, as Python
+  does by itself, can leave a half-made install.
 - **At most once a day,** by the TUI (at start and while it stays open, as
   Control Center's does) and the command line together, in the background,
   without delaying the project list or a command. What the look found is kept
@@ -1083,6 +1092,16 @@ the user asks. (#224)
   in "Upgrade all" corral goes last. A failed upgrade doesn't restart it.
 - **The plugins follow by themselves.** The new corral refreshes its agent
   plugin and its herdr plugin as after any upgrade (DEC-33, DEC-42).
+- **The shared part comes from [catkit-py](https://github.com/chocs-cat/catkit-py),**
+  which corral depends on: how corral was installed, the newest version, running
+  the upgrade, the restart's command, and the daily look. The wording, the setting
+  and the screens stay corral's. Keeping a copy here was turned down: tack has
+  nearly the same code, and each fix had to be made twice.
+
+Changed 2026-12: the code moved to catkit-py, and with it came the rules on the
+installed version, a corral running from elsewhere, and Ctrl-C, because `corral
+upgrade` could upgrade another install than the running one, run an installer for
+nothing, or be stopped with it midway. (#303)
 
 ## DEC-44: Linked git worktrees aren't listed by themselves (2026-12)
 
@@ -1137,6 +1156,8 @@ shells that is a subshell, `(cd / && …)`, which fish doesn't have.
 - **When `$SHELL` is fish, corral shows `sh -c 'cd / && …'` instead.** Showing
   that to everyone was turned down: it would work in every shell, but it is
   harder to read. (#235)
+
+*Where:* catkit-py follows the same rule, and its code writes the command (DEC-43).
 
 ## DEC-48: How long corral waits for a new tab's shell and agent (2026-12)
 
