@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.1](https://github.com/chocs-cat/corral/compare/v0.24.0...v0.24.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **upgrade:** upgrade only the running install, and see an interrupted upgrade through ([#311](https://github.com/chocs-cat/corral/issues/311)) ([e9762ff](https://github.com/chocs-cat/corral/commit/e9762ff5d7b97c6194154368fb82701e130c891a)), refs [#303](https://github.com/chocs-cat/corral/issues/303)
+
 ## [0.24.0](https://github.com/chocs-cat/corral/compare/v0.23.0...v0.24.0) (2026-12-26)
 
 
