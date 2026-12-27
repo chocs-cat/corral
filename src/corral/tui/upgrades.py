@@ -459,6 +459,7 @@ class UpgradeScreen(Screen[None]):
         app.stand_still()
         try:
             await app.push_screen(still)
+            await app.caught_up()
             while doing := app.unfinished():
                 still.wait_for(doing)
                 await asyncio.sleep(WAIT_POLL_S)

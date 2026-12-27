@@ -895,7 +895,7 @@ async def test_a_rescan_during_a_favorites_save_keeps_the_new_list(
         try:
             await pilot.press("g")
             await wait_for(pilot, read.is_set)
-            save_waits = app.favorites_lock.locked()
+            save_waits = app.save_lock.locked()
             app.move_to("courses")
             await pilot.press("f")
             if not save_waits:  # let the save finish first, so the rescan ends last

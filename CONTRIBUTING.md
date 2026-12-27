@@ -32,11 +32,10 @@ The code is laid out in layers, each depending only on the ones above it:
 | `herdr_config.py` | corral's text in herdr's config (DEC-42): adding the layout's missing parts and replacing an earlier corral's, each addition proved against the old file; the record of what was added; taking exactly that out; reading, backing up and replacing the file; and the lock that lets one corral at a time connect or disconnect |
 | `ops.py` | the operations: `up`, `tab`, `add_agent`, `stop`, `close`, `reveal`, `fresh`, `close_inactive`, `teardown`, `favorite`, `move_favorite`, and an orchestrator's crew: `crews`, `crew_goal`, `crew_add`, `crew_report`, `crew_wait`, `crew_finish`, `crew_end`; `herdr_sync`, the only way corral reports to herdr's sidebar, but for `herdr_remove` clearing it (the toasts come from the crew commands), `herdr_status`, `herdr_install`, `herdr_remove`, `herdr_look` and `herdr_refresh` for what corral does unasked, and `write_herdr_plugin` |
 | `cli.py` | argparse front end, human and `--json` output |
-| `tui/app.py` | the Textual app; calls `ops` in worker threads |
-| `tui/mouse.py` | Textual's button, footer, option and selection lists and switch, answering only the left mouse button: use these, not Textual's |
-| `tui/dialogs.py` | modal dialogs: agent picker, favorite command picker, stop picker, confirm, the offers of the agent plugin and of connecting herdr; and what every dialog is built from: the base of those that ask a question, clickable key hints, a scrolling body, the editors' foot |
+| `tui/app.py` | the Textual app, on the look it shares with other tools, `catkit_py.tui` (DEC-62): the themes, the header, the keys bar and `?` panel, the stylesheet, the statuses; calls `ops` in worker threads |
+| `tui/dialogs.py` | modal dialogs: agent picker, favorite command picker, stop picker, confirm, the offers of the agent plugin and of connecting herdr; and what every dialog is built from: the base of those that ask a question, and the editors' foot |
 | `tui/connect.py` | connecting herdr, or disconnecting it, from the TUI: the change made in a thread that waits for the answer to the dialog showing it |
-| `tui/keys.py` | the main screen's keys bar and the `?` panel; both read the bindings in `app.py` |
+| `tui/keys.py` | what the main screen's keys bar and `?` panel show of the bindings in `app.py`: the groups, the keys always in the bar, the mouse |
 | `tui/settings.py` | the settings screen (`,`) over `ops.save_settings` |
 | `tui/upgrades.py` | the upgrades screen (`U`): corral's and the harnesses' versions, and upgrading them; herdr's integrations for the harnesses (DEC-55); after its own upgrade the app exits and `cli.py` starts the new corral in its place (DEC-43) |
 

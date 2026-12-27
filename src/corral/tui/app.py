@@ -143,6 +143,7 @@ DOING = {
     "herdr": "updating herdr's sidebar",
     "herdr-change": "changing herdr's config",
     "favorites": "saving your favorites",
+    "theme": "saving the theme",
     "upgrades-check": "checking Claude Code's and Codex's versions",
     "upgrades-check-corral": "checking corral's version",
     "upgrades-check-herdr": "checking herdr's integrations",
@@ -338,7 +339,7 @@ class CorralApp(LookApp):
         look: bool = True,
         tui_command: str = "corral",
     ) -> None:
-        super().__init__()
+        super().__init__(look_theme=cfg.tui_theme)
         self.cfg = cfg
         self.tui_command = tui_command  # what a new Control Center runs (DEC-60)
         self.look = look  # whether to look_around at start
@@ -364,7 +365,7 @@ class CorralApp(LookApp):
         self.center_lock = asyncio.Lock()  # a refresh of the open one
         self.inactive: set[str] = set()  # the workspaces without an open agent session
         self.scanned = False
-        self.favorites_lock = asyncio.Lock()  # a save, or a rescan reading the list
+        self.save_lock = asyncio.Lock()  # a favorite or the theme, or a rescan reading the list
         # The plugin look at start (DEC-33): "" until it starts, then
         # looking, waiting (to ask, behind another screen), asking, done.
         self.plugin_look_state = ""
@@ -775,6 +776,31 @@ class CorralApp(LookApp):
                 markup=n.markup,
             )
 
+    # the theme (DEC-62)
+
+    def search_themes(self) -> None:
+        """The palette's list of themes, unless corral began to upgrade itself
+        after *Theme* was chosen: a pick would be saved under the installer."""
+        if not self.standstill:
+            super().search_themes()
+
+    def look_theme_picked(self, theme: str) -> None:
+        self.save_theme(theme)
+
+    @work(group="theme")
+    async def save_theme(self, theme: str) -> None:
+        """Save a picked theme at once, off the event loop. When that fails, the
+        theme stays on for this session."""
+        async with self.save_lock:  # in the order of the picks
+            try:
+                await asyncio.to_thread(
+                    ops.set_setting, self.herdr, "tui.theme", theme, self.config_path
+                )
+            except (ConfigError, OSError) as e:
+                self.notify(str(e), title="Theme not saved", severity="error", markup=False)
+                return
+            self.cfg.tui_theme = theme
+
     # upgrades
 
     def action_upgrades(self) -> None:
@@ -786,6 +812,13 @@ class CorralApp(LookApp):
     def stand_still(self) -> None:
         """Start nothing more. The timers go on, and do nothing."""
         self.standstill = True
+
+    async def caught_up(self) -> None:
+        """Wait until what is queued for the app, as the palette queues the
+        command that was chosen, has begun, so that `unfinished` knows of it."""
+        begun = asyncio.Event()
+        self.call_later(begun.set)
+        await begun.wait()
 
     def unfinished(self) -> list[str]:
         """What the app is still doing, but for the worker that asks, in words;
@@ -974,7 +1007,7 @@ class CorralApp(LookApp):
         # only that key, so the session's root override stays (DEC-5). Under
         # the lock, so a list read before a favorites key saves can't be shown
         # after it (#106).
-        async with self.favorites_lock:
+        async with self.save_lock:
             with contextlib.suppress(ConfigError):  # a file that won't load: keep ours
                 file_cfg = await asyncio.to_thread(config.load_file, self.config_path)
                 if file_cfg.path:  # and no file at all, too
@@ -1748,7 +1781,7 @@ class CorralApp(LookApp):
         (`step` -1 or 1) among those the filter shows (`among`), saving the
         file's list off the event loop. A failed save is reported and changes
         nothing; the cursor follows the row."""
-        async with self.favorites_lock:  # one save at a time, in key order
+        async with self.save_lock:  # one save at a time, in key order
             if step is None:
                 remove = rel in self.favs
                 res = await asyncio.to_thread(

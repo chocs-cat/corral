@@ -590,9 +590,12 @@ In the project list, a click selects a project, a double click builds its
 workspace, and a click on `▸` or `▾` unfolds or folds it. The wheel scrolls the
 log, which never takes the keys from the list, and the details beside the list,
 which `ctrl+d` and `ctrl+u` scroll too. On a terminal of fewer than 30 rows the log is shorter,
-to leave them more room. Only the left mouse button opens or folds a project,
-presses a key or a button, picks in a dialog's list or a drop-down, switches tab
-or flips a switch, so a paste or a menu click in the terminal doesn't.
+to leave them more room. In the list only the left mouse button opens or folds a
+project, so a paste or a menu click in the terminal doesn't start agents.
+
+`ctrl+p` opens the command palette: *Theme* there switches between a dark and a
+light theme. corral saves the one you pick at once, as `theme` under `[tui]` in
+the config file, and starts in it from then on.
 
 In `a` and `c`, esc goes back one step, with what you picked still selected, and
 cancels on the first.
@@ -623,6 +626,7 @@ answered. If you open another dialog or screen before the question for `x`,
 | `?` | list every key |
 | `U` | upgrades: corral's, Claude Code's and Codex's versions, and upgrading them; herdr's integrations when missing or out of date |
 | `,` | settings |
+| `ctrl+p` | command palette: the theme, screenshots and more |
 
 ### Favorite commands
 
@@ -741,6 +745,9 @@ offer = false                       # don't offer to connect herdr or update the
 
 [upgrade]
 check = false                       # don't look for new releases of corral
+
+[tui]
+theme = "light"                     # the TUI's theme; default "dark"
 
 [crew]
 finished = "keep"                   # leave a finished worker's tab open; default "close"
