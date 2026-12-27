@@ -79,18 +79,25 @@ def test_config_init_and_show(run, tmp_path, capsys):
 
 def test_config_show_prints_the_control_center_tabs(run, tmp_path, capsys):
     assert run("config", "show", "--json") == 0
-    assert json.loads(capsys.readouterr().out)["control_center"] == {"tabs": []}
+    assert json.loads(capsys.readouterr().out)["control_center"] == {
+        "prefix": "🟪",
+        "name": "Control Center",
+        "tabs": [],
+    }
     cfg = tmp_path / "c.toml"
     cfg.write_text(
+        '[control_center]\nprefix = "★"\nname = ""\n'
         '[[control_center.tabs]]\nname = "Logs"\ncommand = "x"\nfolder = "~/logs"\n'
         '[[control_center.tabs]]\nagent = "opus"\n'
     )
     assert run("--config", str(cfg), "config", "show", "--json") == 0
     assert json.loads(capsys.readouterr().out)["control_center"] == {
+        "prefix": "★",
+        "name": "",
         "tabs": [
             {"name": "Logs", "command": "x", "agent": "", "folder": "~/logs"},
             {"name": "", "command": "", "agent": "opus", "folder": ""},
-        ]
+        ],
     }
     cfg.write_text('[[control_center.tabs]]\ncommand = "x"\n')
     assert run("--config", str(cfg), "config", "show", "--json") == cli.EXIT_USAGE

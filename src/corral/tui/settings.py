@@ -82,9 +82,8 @@ CUSTOM_NOTE = (
 
 
 CONTROL_NOTE = (
-    "The tabs of Control Center, the workspace corral --fresh opens, in order. The list "
-    "applies to the next corral --fresh: saving it doesn't change a Control Center that is "
-    "already open."
+    "Control Center is the workspace corral --fresh opens. What you set here applies to the "
+    "next corral --fresh: saving it doesn't change a Control Center that is already open."
 )
 # What a Control Center tab can run (DEC-31), as the editor's choices.
 RUNS = (("A command", "command"), ("An agent", "agent"), ("A plain shell", "shell"))
@@ -1076,6 +1075,19 @@ class SettingsScreen(Screen[Config | None]):
                                 )
             with TabPane("Control Center", id="tab-control"):
                 yield Static(CONTROL_NOTE, classes="note")
+                with Horizontal(classes="row"):
+                    yield Label("Prefix", classes="field")
+                    yield Input(c.control_center.prefix, id="control-prefix", classes="short")
+                yield Static(
+                    "the character in front of the workspace's name in herdr; it can't be blank",
+                    classes="hint",
+                )
+                with Horizontal(classes="row"):
+                    yield Label("Workspace name", classes="field")
+                    yield Input(c.control_center.name, id="control-name")
+                yield Static("empty: the prefix alone", classes="hint")
+                yield Static("Tabs", classes="section")
+                yield Static("The tabs it opens, in order.", classes="note")
                 yield DataTable(id="control-table", cursor_type="row", zebra_stripes=True)
                 yield Static(id="control-problem")
                 with Horizontal(classes="buttons"):
@@ -2093,7 +2105,11 @@ class SettingsScreen(Screen[Config | None]):
             agent_timeout_ms=int(timeout * 1000),
             shell_timeout_ms=int(shell_timeout * 1000),
             utility=utility,
-            control_center=ControlCenter(tuple(self.control_tabs)),
+            control_center=ControlCenter(
+                tuple(self.control_tabs),
+                prefix=self.query_one("#control-prefix", Input).value.strip(),
+                name=self.query_one("#control-name", Input).value.strip(),
+            ),
             harnesses={h.name: self.harness_settings(h.name) for h in harnesses.HARNESSES},
             custom_models=tuple(self.custom),
             hide_models=frozenset(self.hidden),

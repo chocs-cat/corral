@@ -161,3 +161,15 @@ def test_a_file_that_did_not_exist_is_created_or_merged_into(tmp_path, root):
     f.write_text("scan_depth = 6\n")  # as if written since `base` was loaded
     ops.save_settings(base, edited, f)
     assert (config.load_file(f).root, config.load_file(f).scan_depth) == (root, 6)
+
+
+def test_control_centers_name_and_tabs_are_separate_settings(tmp_path):
+    f = tmp_path / "c.toml"
+    f.write_text(f'root = "{tmp_path}"\n')
+    base = config.load_file(f)
+    tabs = '[[control_center.tabs]]\nname = "Logs"\n'
+    f.write_text(f'root = "{tmp_path}"\n[control_center]\nprefix = "★"\n{tabs}')  # meanwhile
+    center = replace(base.control_center, name="Base")
+    saved = ops.save_settings(base, replace(base, control_center=center), f).control_center
+    assert (saved.label, [t.name for t in saved.tabs]) == ("★ Base", ["Logs"])
+    assert config.load_file(f).control_center == saved

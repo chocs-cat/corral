@@ -625,6 +625,23 @@ def test_bad_control_center_tabs(tabs, msg):
         control_tabs(f"control_center.tabs = [{tabs}]")
 
 
+@pytest.mark.parametrize(
+    ("keys", "msg"),
+    [
+        ('prefix = " "', "prefix: it can't be blank"),
+        ('prefix = "a b"', "prefix: .* has a space"),
+        ("prefix = 1", "control_center.prefix: expected"),
+        ('name = "a\\nb"', "name: expected one line"),
+        # A label that could be a project's: `~`, or a folder's name.
+        ('prefix = "~"\nname = ""', "name: it can be blank only"),
+        ('prefix = "shop"\nname = ""', "name: it can be blank only"),
+    ],
+)
+def test_bad_control_center_labels(keys, msg):
+    with pytest.raises(ConfigError, match=msg):
+        config.from_dict(tomllib.loads(f"[control_center]\n{keys}"))
+
+
 def test_bad_control_center_tables():
     with pytest.raises(ConfigError, match=r"tabs: expected an array"):
         control_tabs('control_center.tabs = "x"')
