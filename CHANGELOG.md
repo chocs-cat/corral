@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/chocs-cat/corral/compare/v0.24.1...v0.25.0) (2026-12-27)
+
+
+### Features
+
+* set Control Center's prefix and workspace name ([#315](https://github.com/chocs-cat/corral/issues/315)) ([638b903](https://github.com/chocs-cat/corral/commit/638b903ff5dcd233e0d84e59ad50b3790048700e))
+
 ## [0.24.1](https://github.com/chocs-cat/corral/compare/v0.24.0...v0.24.1) (2026-12-26)
 
 
