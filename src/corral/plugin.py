@@ -704,6 +704,7 @@ def stop_offering(path: Path) -> None:
     """ "Don't ask again": save installing as off in the config file at
     `path` (DEC-33), from the file as it is now, so a session's --root
     doesn't land in it. Raises ConfigError when it can't be saved."""
-    cfg = config.load_file(path)
-    cfg.plugin_install = False
-    config.save(cfg, path)
+    with config.WRITING:
+        cfg = config.load_file(path)
+        cfg.plugin_install = False
+        config.save(cfg, path)

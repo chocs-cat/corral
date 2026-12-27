@@ -42,6 +42,9 @@ that connection up to date (DEC-42); corral.ops does the rest.
 [upgrade] `check` is the off switch for looking for corral's new releases by
 itself (DEC-43); corral.releases has where that is kept.
 
+[tui] `theme` is the one the TUI starts in, saved when another is picked there
+(DEC-62).
+
 [crew] `finished` says whether finishing a worker closes its tab (DEC-40), and
 `group` whether herdr's agents list keeps crews together, and `pr_toasts`
 whether herdr announces a worker's new pull request (DEC-41); corral.ops and
@@ -59,6 +62,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import threading
 import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
@@ -288,6 +292,9 @@ RANGES: dict[str, tuple[float, float]] = {
 
 # What becomes of the tab of a worker whose result is recorded (DEC-40).
 CREW_FINISHED = ("close", "keep")
+
+# What [tui] theme may be, the default first (DEC-62).
+THEMES = ("dark", "light")
 
 # The agent CLIs corral can upgrade: Claude Code and Codex.
 HARNESS_NAMES = ("claude", "codex")
@@ -569,6 +576,7 @@ class Config:
     plugin_install: bool = True  # offer and update corral's plugin (DEC-33)
     herdr_offer: bool = True  # offer to connect herdr, and keep that up to date (DEC-42)
     upgrade_check: bool = True  # look for corral's new releases, and say so (DEC-43)
+    tui_theme: str = THEMES[0]  # the TUI's theme: "dark" or "light" (DEC-62)
     crew_finished: str = "close"  # a finished worker's tab: "close" or "keep" (DEC-40)
     crew_group: bool = True  # herdr's agents list keeps crews together (DEC-41)
     crew_pr_toasts: bool = False  # a toast for each new pull request (DEC-41)
@@ -968,6 +976,17 @@ def from_dict(data: dict) -> Config:
             raise ConfigError(f"upgrade: unknown key(s): {', '.join(unknown)}")
         if "check" in table:
             cfg.upgrade_check = _expect(table, "check", bool, "upgrade.")
+    if "tui" in data:
+        table = _expect(data, "tui", dict)
+        unknown = sorted(set(table) - {"theme"})
+        if unknown:
+            raise ConfigError(f"tui: unknown key(s): {', '.join(unknown)}")
+        theme = table.get("theme", THEMES[0])
+        if theme not in THEMES:
+            raise ConfigError(
+                f"tui.theme: expected {' or '.join(map(repr, THEMES))}, got {theme!r}"
+            )
+        cfg.tui_theme = theme
     _crew(data, cfg)
     return cfg
 
@@ -1109,6 +1128,7 @@ def to_data(cfg: Config) -> dict:
         "plugin": {"install": cfg.plugin_install},
         "herdr": {"offer": cfg.herdr_offer},
         "upgrade": {"check": cfg.upgrade_check},
+        "tui": {"theme": cfg.tui_theme},
         "crew": crew_data(cfg),
     }
     if cfg.prune != DEFAULT_PRUNE:
@@ -1911,6 +1931,12 @@ def _place_tabs(text: str, tabs: str) -> str:
     return before + tabs + after
 
 
+# Held by whatever reads the config file and writes it back with a change, from
+# the read to the write and no longer: the TUI saves from several threads, and
+# without it one save would undo another made in between.
+WRITING = threading.Lock()
+
+
 def save(cfg: Config, path: Path) -> None:
     """Write cfg to path, keeping the file's comments and layout.
 
@@ -2219,6 +2245,11 @@ git_only = true
 # `check = false` turns that off; `corral upgrade` still works.
 # [upgrade]
 # check = false
+
+# The TUI's theme, "dark" or "light". Picking one there (ctrl+p, Theme) saves
+# it here.
+# [tui]
+# theme = "light"
 
 # An orchestrator's crew, the agents it opens (`corral crew`): whether
 # recording a worker's result with `corral crew finish` closes its tab

@@ -795,6 +795,7 @@ def cmd_config(ctx: Ctx) -> int:
             "plugin": {"install": cfg.plugin_install},
             "herdr": {"offer": cfg.herdr_offer},
             "upgrade": {"check": cfg.upgrade_check},
+            "tui": {"theme": cfg.tui_theme},
             "crew": config.crew_data(cfg),
         }
         print(json.dumps(shown, indent=2, ensure_ascii=False))

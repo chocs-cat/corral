@@ -484,7 +484,8 @@ single value, checked and saved as the settings screen does it, and
 `shell_timeout_ms`, `utility.enabled`, `control_center.prefix`,
 `control_center.name`, `harnesses.claude.command`,
 `harnesses.codex.command`, `plugin.install`, `herdr.offer`, `upgrade.check`,
-`crew.finished`, `crew.group` and `crew.pr_toasts`. A switch is `true` or
+`tui.theme` (`dark` or `light`), `crew.finished`, `crew.group` and
+`crew.pr_toasts`. A switch is `true` or
 `false`; `""` empties a text setting. Lists are left out, and asking for one
 says where to change it. Both read the file's value (or the default), not a
 `--root` or `$CORRAL_ROOT`, which is never saved. `get --json` prints `{key,

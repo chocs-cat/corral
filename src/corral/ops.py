@@ -1809,9 +1809,10 @@ def herdr_refresh(h: Herdr, config_file: Path) -> bool:
 def stop_offering_herdr(path: Path) -> None:
     """ "Don't ask again": save the offer as off in the config file at `path`
     (DEC-42), from the file as it is now. ConfigError when it can't be saved."""
-    cfg = config.load_file(path)
-    cfg.herdr_offer = False
-    config.save(cfg, path)
+    with config.WRITING:
+        cfg = config.load_file(path)
+        cfg.herdr_offer = False
+        config.save(cfg, path)
 
 
 def _put_layout(
@@ -3294,16 +3295,17 @@ def save_settings(base: Config, edited: Config, path: Path) -> Config:
     are kept; where both changed the same setting, `edited` wins (DEC-6).
     ConfigError, with nothing written, when the file can't be read any more or
     the result isn't valid."""
-    current = config.load_file(path)
-    if base.path and not current.path:
-        raise ConfigError(f"{path}: the file is gone")
-    merged = _merge_settings(base, edited, current)
-    try:
-        _check_settings(merged)
-    except ConfigError as e:
-        _check_settings(edited)  # wrong whatever the file says now: say just that
-        raise ConfigError(f"{e} (the config file has changed since it was opened)") from None
-    config.save(merged, path)
+    with config.WRITING:
+        current = config.load_file(path)
+        if base.path and not current.path:
+            raise ConfigError(f"{path}: the file is gone")
+        merged = _merge_settings(base, edited, current)
+        try:
+            _check_settings(merged)
+        except ConfigError as e:
+            _check_settings(edited)  # wrong whatever the file says now: say just that
+            raise ConfigError(f"{e} (the config file has changed since it was opened)") from None
+        config.save(merged, path)
     merged.path = path
     return merged
 
@@ -3326,6 +3328,7 @@ SETTINGS: dict[str, str | None] = {
     "plugin.install": "plugin_install",
     "herdr.offer": "herdr_offer",
     "upgrade.check": "upgrade_check",
+    "tui.theme": "tui_theme",
     "crew.finished": "crew_finished",
     "crew.group": "crew_group",
     "crew.pr_toasts": "crew_pr_toasts",
@@ -3426,6 +3429,8 @@ def _parse_setting(key: str, text: str) -> bool | int | float | str | Path:
         raise ConfigError(f"{key}: expected one line of plain text")
     if key == "crew.finished" and text not in config.CREW_FINISHED:
         raise ConfigError(f"{key}: expected {' or '.join(config.CREW_FINISHED)}, got '{text}'")
+    if key == "tui.theme" and text not in config.THEMES:
+        raise ConfigError(f"{key}: expected {' or '.join(config.THEMES)}, got '{text}'")
     if key == "root":
         if not text:
             raise ConfigError("root: enter a folder")
@@ -3512,51 +3517,52 @@ def favorite(
     path = path or cfg.path or config.config_path()
     tree = scan(cfg)
     by_path = _by_path(tree)
-    try:
-        file_cfg: Config | None = config.load_file(path)
-        load_error = ""
-    except ConfigError as e:
-        file_cfg, load_error = None, str(e)
-    before = list(file_cfg.favorites if file_cfg else cfg.favorites)
-    entries = list(before)
-    res = FavoritesResult()
-    for target in targets:
-        r = FavoriteResult(target)
-        res.results.append(r)
-        real = _real(tree.nodes[target].path if target in tree.nodes else target)
-        project = by_path.get(real) if real is not None else None
-        r.project, r.path = project or "", str(real or "")
-        matching = [e for e in entries if e == target or (real and _real(e) == real)]
-        if real is None and not matching:  # ~nosuchuser (#50)
-            r.action, r.error = "failed", "no such user"
-            continue
-        if remove:
-            if matching:
-                entries = [e for e in entries if e not in matching]
-                r.action = "removed"
-            elif project is not None:
+    with config.WRITING:
+        try:
+            file_cfg: Config | None = config.load_file(path)
+            load_error = ""
+        except ConfigError as e:
+            file_cfg, load_error = None, str(e)
+        before = list(file_cfg.favorites if file_cfg else cfg.favorites)
+        entries = list(before)
+        res = FavoritesResult()
+        for target in targets:
+            r = FavoriteResult(target)
+            res.results.append(r)
+            real = _real(tree.nodes[target].path if target in tree.nodes else target)
+            project = by_path.get(real) if real is not None else None
+            r.project, r.path = project or "", str(real or "")
+            matching = [e for e in entries if e == target or (real and _real(e) == real)]
+            if real is None and not matching:  # ~nosuchuser (#50)
+                r.action, r.error = "failed", "no such user"
+                continue
+            if remove:
+                if matching:
+                    entries = [e for e in entries if e not in matching]
+                    r.action = "removed"
+                elif project is not None:
+                    r.action = "unchanged"
+                else:
+                    r.action, r.error = "failed", "not a project corral lists, or a favorite"
+            elif project is None:
+                r.action, r.error = "failed", "not a project corral lists"
+            elif matching:
                 r.action = "unchanged"
             else:
-                r.action, r.error = "failed", "not a project corral lists, or a favorite"
-        elif project is None:
-            r.action, r.error = "failed", "not a project corral lists"
-        elif matching:
-            r.action = "unchanged"
-        else:
-            entries.append(config.tilde(tree.nodes[project].path))
-            r.action = "added"
-    changed = [r for r in res.results if r.action in ("added", "removed")]
-    error = load_error
-    if changed and not error and file_cfg is not None:
-        file_cfg.favorites = tuple(entries)
-        try:
-            config.save(file_cfg, path)
-        except ConfigError as e:
-            error = str(e)
-    if changed and error:
-        for r in changed:
-            r.action, r.error = "failed", error
-        entries = before
+                entries.append(config.tilde(tree.nodes[project].path))
+                r.action = "added"
+        changed = [r for r in res.results if r.action in ("added", "removed")]
+        error = load_error
+        if changed and not error and file_cfg is not None:
+            file_cfg.favorites = tuple(entries)
+            try:
+                config.save(file_cfg, path)
+            except ConfigError as e:
+                error = str(e)
+        if changed and error:
+            for r in changed:
+                r.action, r.error = "failed", error
+            entries = before
     res.favorites = entries
     for r in res.results:
         name = r.project or r.path or r.target
@@ -3590,44 +3596,45 @@ def move_favorite(
     read or written: the list is unchanged). No herdr."""
     path = path or cfg.path or config.config_path()
     tree = tree or scan(cfg)
+    by_path = _by_path(tree)
     res = FavoritesResult()
     r = FavoriteResult(project, project=project if project in tree.nodes else "")
     res.results.append(r)
-    try:
-        file_cfg = config.load_file(path)
-    except ConfigError as e:
-        res.favorites = list(cfg.favorites)
-        r.action, r.error = "failed", str(e)
-        return res
-    entries = list(file_cfg.favorites)
-    res.favorites = entries
-    # Each entry's project, None for one that isn't shown (no match, a repeat
-    # of an earlier entry's, or filtered out).
-    by_path = _by_path(tree)
-    shown: list[str | None] = []
-    for e in entries:
-        rel = by_path.get(real) if (real := _real(e)) is not None else None
-        shown.append(rel if rel is not None and rel not in shown else None)
-    if project not in shown:
-        r.action, r.error = "failed", "not a favorite"
-        return res
-    if among is not None:
-        shown = [rel if rel == project or rel in among else None for rel in shown]
-    i = shown.index(project)
-    j = i + step
-    while 0 <= j < len(shown) and shown[j] is None:
-        j += step
-    if not 0 <= j < len(shown):
-        r.action = "unchanged"
-        return res
-    moved = list(entries)
-    moved[i], moved[j] = moved[j], moved[i]
-    file_cfg.favorites = tuple(moved)
-    try:
-        config.save(file_cfg, path)
-    except ConfigError as e:
-        r.action, r.error = "failed", str(e)
-        return res
+    with config.WRITING:
+        try:
+            file_cfg = config.load_file(path)
+        except ConfigError as e:
+            res.favorites = list(cfg.favorites)
+            r.action, r.error = "failed", str(e)
+            return res
+        entries = list(file_cfg.favorites)
+        res.favorites = entries
+        # Each entry's project, None for one that isn't shown (no match, a repeat
+        # of an earlier entry's, or filtered out).
+        shown: list[str | None] = []
+        for e in entries:
+            rel = by_path.get(real) if (real := _real(e)) is not None else None
+            shown.append(rel if rel is not None and rel not in shown else None)
+        if project not in shown:
+            r.action, r.error = "failed", "not a favorite"
+            return res
+        if among is not None:
+            shown = [rel if rel == project or rel in among else None for rel in shown]
+        i = shown.index(project)
+        j = i + step
+        while 0 <= j < len(shown) and shown[j] is None:
+            j += step
+        if not 0 <= j < len(shown):
+            r.action = "unchanged"
+            return res
+        moved = list(entries)
+        moved[i], moved[j] = moved[j], moved[i]
+        file_cfg.favorites = tuple(moved)
+        try:
+            config.save(file_cfg, path)
+        except ConfigError as e:
+            r.action, r.error = "failed", str(e)
+            return res
     res.favorites = moved
     r.action = "moved"
     return res
