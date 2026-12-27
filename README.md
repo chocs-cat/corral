@@ -798,9 +798,7 @@ while the layout fits them; otherwise it writes `[[utility.panes]]`.
 `[control_center]` sets the label of the workspace `corral --fresh` opens:
 `prefix`, a space and `name`, so `🟪 Control Center` by default. The prefix can't be
 blank or have a space in it. With `name = ""` the label is the prefix alone, which
-then has to be a symbol: `~`, letters or digits could be a project's label. corral
-knows Control Center by its prefix, so after changing that, an open one shows no
-crew counts in herdr's sidebar until the next `corral --fresh`.
+then has to be a symbol: `~`, letters or digits could be a project's label.
 
 `[[control_center.tabs]]` lists the tabs `corral --fresh` opens in Control
 Center after its `Corral` tab, in that order. Each is one pane that runs a
@@ -812,12 +810,23 @@ the tab starts, an absolute or `~` path; without it, your home directory. An
 entry that breaks these rules is a config error, and corral exits with status
 2.
 
-The label and the list apply at the next `corral --fresh` (or `T`); a Control
-Center that's already open doesn't change. When a tab can't be opened (its
-folder is gone, its agent doesn't start), corral says so, opens the rest and finishes
-starting over; it exits with status 1 if it doesn't attach to herdr. A
-command whose program isn't installed, or that corral can't parse (an unclosed
-quote), opens a plain shell.
+When a tab can't be opened (its folder is gone, its agent doesn't start), corral
+says so, opens the rest and finishes starting over; it exits with status 1 if it
+doesn't attach to herdr. A command whose program isn't installed, or that corral
+can't parse (an unclosed quote), opens a plain shell.
+
+When corral runs inside herdr, saving in the settings screen's Control Center
+tab, or changing these settings and saving from another tab, also brings the
+Control Center that is open up to date: it gets the new label, and the
+configured tabs that aren't open are opened after the others. A tab that is
+open is left alone, whether or not its program still runs, and only takes its
+entry's new `name`. An orchestrator's tab there can count as the open tab of an
+agent entry with the same harness, so that no second agent starts beside it.
+Nothing is closed, so a tab you take out of the list stays open. Changed any
+other way (in the file, or with `corral config set`), the settings apply at the
+next `corral --fresh` or `T`, and corral knows Control Center by its prefix: after
+a new one, an open Control Center shows no crew counts in herdr's sidebar until
+then.
 
 The settings screen's Control Center tab has the prefix and the workspace name at
 the top, and edits the list below them: add, change, remove

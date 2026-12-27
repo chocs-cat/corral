@@ -81,10 +81,6 @@ CUSTOM_NOTE = (
 )
 
 
-CONTROL_NOTE = (
-    "Control Center is the workspace corral --fresh opens. What you set here applies to the "
-    "next corral --fresh: saving it doesn't change a Control Center that is already open."
-)
 # What a Control Center tab can run (DEC-31), as the editor's choices.
 RUNS = (("A command", "command"), ("An agent", "agent"), ("A plain shell", "shell"))
 
@@ -889,6 +885,7 @@ class SettingsScreen(Screen[Config | None]):
         self.default_agents: list[str] = list(self.orig.default_agents)
         self.commands: list[str] = list(self.orig.favorite_commands)
         self.control_tabs: list[ControlTab] = list(self.orig.control_center.tabs)
+        self.control_saved = False  # a save changed Control Center, or was made in its tab
         self.asked: set[str] = set()  # the names the shell was asked about
         self.prune_extra_only = self.orig.prune >= DEFAULT_PRUNE
         # The Utility tab edits the layout by position: one row per pane of
@@ -1074,7 +1071,6 @@ class SettingsScreen(Screen[Config | None]):
                                     classes="tool-install",
                                 )
             with TabPane("Control Center", id="tab-control"):
-                yield Static(CONTROL_NOTE, classes="note")
                 with Horizontal(classes="row"):
                     yield Label("Prefix", classes="field")
                     yield Input(c.control_center.prefix, id="control-prefix", classes="short")
@@ -2148,6 +2144,10 @@ class SettingsScreen(Screen[Config | None]):
         except ConfigError as e:
             self.notify(str(e), title="Not saved", severity="error", timeout=8, markup=False)
             return
+        self.control_saved = (
+            self.query_one(TabbedContent).active == "tab-control"
+            or saved.control_center != self.baseline.control_center
+        )
         self.dismiss(saved)
 
     @on(Button.Pressed, "#cancel")

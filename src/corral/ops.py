@@ -24,10 +24,17 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 from corral import closing, config, crew, goals, harnesses, herdr_config, labels, sidebar, tools
-from corral.config import CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
+from corral.config import (
+    CORRAL_TAB,
+    Config,
+    ConfigError,
+    ControlCenter,
+    ControlTab,
+    expand_user,
+)
 from corral.crew import Crew, CrewError
 from corral.goals import GoalError
-from corral.herdr import Agent, Herdr, HerdrError, Integration, Pane, Snapshot, Workspace
+from corral.herdr import Agent, Herdr, HerdrError, Integration, Pane, Snapshot, Tab, Workspace
 from corral.herdr_config import EditError
 from corral.projects import Tree, agent_tabs, find_workspace, label_for, match_workspaces, scan
 
@@ -217,6 +224,19 @@ class FreshResult:
     @property
     def ok(self) -> bool:
         return self.action in ("reset", "would-reset")
+
+
+@dataclass
+class ControlResult:
+    """Bringing the open Control Center up to date with its settings (DEC-31)."""
+
+    workspace: str = ""  # "" when none is open
+    tabs: list[TabResult] = field(default_factory=list)  # the configured ones
+    error: str = ""  # what went wrong, the tabs' failures included
+
+    @property
+    def ok(self) -> bool:
+        return not self.error
 
 
 @dataclass
@@ -2829,6 +2849,166 @@ def fresh(
         res.action, res.error = "failed", "some workspaces didn't close"
     else:
         res.action = "reset"
+    return res
+
+
+def _find_control_center(
+    snap: Snapshot, known: Collection[ControlCenter], me: str
+) -> Workspace | None:
+    """The open Control Center, by the labels it may have been given (`known`).
+    As it is about to be relabelled, a prefix alone isn't enough: another
+    workspace can start with the same characters, so there has to be a Corral
+    tab too. Of several, corral's own (`me`) or the only one with a full label."""
+    exact = {c.label for c in known}
+    found = [
+        w
+        for w in snap.workspaces
+        if w.label in exact
+        or (
+            any(c.has_label(w.label) for c in known)
+            and any(t.label == CORRAL_TAB for t in snap.tabs_in(w.id))
+        )
+    ]
+    for some in (
+        [w for w in found if w.id == me],
+        [w for w in found if w.label in exact],
+        found,
+    ):
+        if len(some) == 1:
+            return some[0]
+    if found:
+        ids = ", ".join(w.id for w in found)
+        raise ConfigError(f"several workspaces could be Control Center ({ids}); none was changed")
+    return None
+
+
+def _open_control_tabs(
+    snap: Snapshot, ws: str, before: Config, cfg: Config, tab_labels: list[str]
+) -> list[Tab | None]:
+    """The open tab of each configured one, None for one that isn't open. A tab
+    is known by its label: the one its entry had `before`, while the entry still
+    runs the same or keeps that label, else the one it has now. An agent's may
+    since have been renamed as an orchestrator's (DEC-36). Its agent's name then
+    tells whose it is, but not that it is nobody's: herdr's name is the one it was
+    started with, if corral started it. So an entry whose tab isn't found takes an
+    orchestrator's of its kind that is left, rather than open a second agent."""
+    tabs = cfg.control_center.tabs
+    left = [t for t in snap.tabs_in(ws) if t.label != CORRAL_TAB]
+    out: list[Tab | None] = [None] * len(tabs)
+
+    def claim(i: int, is_it: Callable[[Tab], bool]) -> None:
+        if out[i] is None and (tab := next(filter(is_it, left), None)):
+            out[i] = tab
+            left.remove(tab)
+
+    def labelled(label: str) -> Callable[[Tab], bool]:
+        return lambda tab: labels.normalize(tab.label) == labels.normalize(label)
+
+    def led(kind: str, label: str = "") -> Callable[[Tab], bool]:
+        """An orchestrator's tab with an agent of `kind`, "" for one that exited,
+        started under `label` if given."""
+
+        def is_it(tab: Tab) -> bool:
+            if not tab.label or tab.label != before.orchestrator_tab:
+                return False
+            a = snap.agent_on_tab(tab.id)
+            if a is None:
+                return not kind
+            return a.kind == kind and (not label or a.name == labels.agent_name(kind, label))
+
+        return is_it
+
+    was: dict[int, str] = {}  # the labels of the entries that had a tab before
+    kinds: dict[int, str] = {}  # and what their agents are
+    old = list(zip(before.control_center.tabs, control_tab_labels(before), strict=True))
+    for i, t in enumerate(tabs):
+        if not t.origin or t.origin[0] >= len(old):
+            continue
+        entry, label = old[t.origin[0]]
+        same = (entry.command, entry.agent) == (t.command, t.agent) or label == tab_labels[i]
+        if entry == t.origin[1] and same:
+            was[i] = label
+            if entry.agent:
+                kinds[i] = before.model(parse_spec(entry.agent)[0]).tool
+    for i, label in was.items():
+        claim(i, labelled(label))
+    for i, label in enumerate(tab_labels):
+        claim(i, labelled(label))
+
+    for i, kind in kinds.items():
+        claim(i, led(kind, was[i]))
+    for i, kind in kinds.items():
+        claim(i, led(kind))
+    for i in kinds:
+        claim(i, led(""))
+    for i, t in enumerate(tabs):  # taken out of the list and put back, say
+        if t.agent and i not in was:
+            claim(i, led(cfg.model(parse_spec(t.agent)[0]).tool, tab_labels[i]))
+    return out
+
+
+def refresh_control_center(
+    h: Herdr,
+    before: Config,
+    cfg: Config,
+    known: Collection[ControlCenter],
+    *,
+    ws: str | None = None,
+    report: Report = _quiet,
+) -> ControlResult:
+    """Bring the open Control Center in line with `cfg`, just saved over
+    `before` (DEC-31, DEC-61): label it, and open the configured tabs that
+    aren't. `known` has the prefixes and names it may carry until then. An open
+    tab is left alone whatever runs in it, but for its label when its entry was
+    renamed; nothing is closed, stopped or restarted. With no Control Center
+    open it does nothing. Failures are in the result, and don't stop the rest."""
+    me = _own_workspace(ws, "refreshing Control Center")
+    res = ControlResult()
+    snap = h.snapshot()
+    try:
+        center = _find_control_center(snap, known, me)
+    except ConfigError as e:
+        res.error = str(e)
+        report(f"  FAILED — {e}", error=True)
+        return res
+    if center is None:
+        report("  no Control Center is open")
+        return res
+
+    res.workspace = center.id
+    failed = []
+    if center.label != (label := cfg.control_center.label):
+        try:
+            h.rename_workspace(center.id, label)
+            report(f"  renamed {center.id} '{center.label}' to '{label}'")
+        except HerdrError as e:
+            failed.append(f"not renamed: {e.message}")
+            report(f"  FAILED to rename {center.id} '{center.label}' — {e.message}", error=True)
+
+    tab_labels = control_tab_labels(cfg)
+    tabs = _open_control_tabs(snap, center.id, before, cfg, tab_labels)
+    mine = {t.id for t in tabs if t}
+    others = {labels.normalize(t.label) for t in snap.tabs_in(center.id) if t.id not in mine}
+    # Every label first: a new tab may take one that an open tab gives up.
+    done: dict[int, TabResult] = {}
+    for i, (tab, label) in enumerate(zip(tabs, tab_labels, strict=True)):
+        if tab is None:
+            continue
+        done[i] = TabResult(label, "have")
+        want = labels.normalize(label)
+        same = labels.normalize(tab.label) == want
+        if same or tab.label == before.orchestrator_tab or want in others:
+            continue
+        try:
+            h.rename_tab(tab.id, label)
+            report(f"  renamed tab {tab.label} to {label}")
+        except HerdrError as e:
+            done[i] = TabResult(label, "failed", error=e.message)
+            report(f"  FAILED to rename tab {tab.label} to {label} — {e.message}", error=True)
+    for i, (t, label) in enumerate(zip(cfg.control_center.tabs, tab_labels, strict=True)):
+        res.tabs.append(done.get(i) or build_control_tab(h, cfg, center.id, t, label, report))
+    failed += [f"{t.label}: {t.error}" for t in res.tabs if t.failed]
+    res.error = "; ".join(failed)
     return res
 
 

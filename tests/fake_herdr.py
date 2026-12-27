@@ -360,6 +360,9 @@ class FakeHerdr:
             raise fail("internal", "can't launch it")
         p["ran"].append(command)
 
+    def rename_workspace(self, ws: str, label: str) -> None:
+        self._need("workspace", self.ws, ws)["label"] = label
+
     def rename_tab(self, tab: str, label: str) -> None:
         self._need("tab", self.tabs, tab)["label"] = label
 

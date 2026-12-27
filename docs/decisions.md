@@ -491,9 +491,20 @@ isn't in the list, so no setting can leave Control Center without corral.
 **One pane per tab.** Pane layouts like the utility tab's (DEC-27) were left
 out: they would make the format and the settings screen much bigger.
 
-**The list applies to the next `--fresh`.** Saving it changes nothing in
-herdr, and no command opens Control Center on its own or adds tabs to one
-that is already open.
+**Saving it in the settings screen opens the tabs that are missing.** Inside
+herdr, a save made in the Control Center tab, or one that changes its settings,
+opens in the Control Center of that session the configured tabs that aren't open
+there. An open tab is left alone, whether or not its program still runs, and
+nothing is closed, stopped or restarted, a tab taken out of the list included.
+A tab is known by its label, and by the one its entry had before the save: when
+only the entry's name changed, the open tab is renamed. An agent's tab may have
+become an orchestrator's (DEC-36), so an entry whose tab isn't found takes such a
+tab of the same harness, or one whose agent has exited. It may be one opened
+another way, and then the entry's own isn't opened: better than a second agent
+beside a running one. An entry just added takes one only by its agent's name.
+With no Control Center open, saving just saves, and no command opens one on its
+own. The list used to apply only to the next `--fresh`, which is still so for a
+change made any other way. (Changed 2026-12)
 
 **A configured tab that fails doesn't stop the reset.** When its agent
 doesn't start, its folder is missing or herdr refuses it, the failure is
@@ -1356,9 +1367,12 @@ space between them.
   label. Going back to the default name, or refusing an empty one, was turned
   down. It is refused only when the prefix is `~` or has letters or digits: such
   a label could be a project's, which Control Center must not take (DEC-26).
-- **A change applies at the next `--fresh` or `T`,** as the tabs do (DEC-31).
-  Renaming the workspace that is open was turned down: corral would rename one it
-  found by its label.
+- **Saving in the settings screen relabels the open Control Center,** when it
+  opens the missing tabs (DEC-31). It is found by the label it had before the
+  save. A prefix alone isn't enough, since another workspace can start with it:
+  there has to be a `Corral` tab too. When several could be it, none is changed,
+  unless corral runs in one of them. Waiting for the next `--fresh` or `T` was the
+  rule at first, and still is for a change made any other way. (Changed 2026-12)
 - **The prefix tells Control Center from other workspaces,** so its crew counts
-  (DEC-41) stay when only the name changes. With a new prefix they go until the
-  next `--fresh`. `Control Center` alone, its label before this, still counts.
+  (DEC-41) stay when only the name changes. With a new prefix they go until it is
+  relabelled. `Control Center` alone, its label before this, still counts.

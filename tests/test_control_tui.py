@@ -355,3 +355,84 @@ async def test_tabs_go_with_their_model(herdr, cfg_path):
         assert len(config.load_file(cfg_path).control_center.tabs) == 4  # until Save
         await save(pilot, app)
     assert [t.agent for t in config.load_file(cfg_path).control_center.tabs] == ["opus/high", ""]
+
+
+# --- the open Control Center, after a save -----------------------------------------
+
+
+@pytest.fixture
+def inside(herdr, monkeypatch) -> str:
+    """corral runs in a workspace of its own."""
+    ws, _, _ = herdr.create_workspace("/", "me")
+    monkeypatch.setenv("HERDR_WORKSPACE_ID", ws)
+    return ws
+
+
+def open_center(herdr, tabs=("Corral", "Logs")) -> str:
+    ws, tab, _ = herdr.create_workspace("/", "🟪 Control Center")
+    herdr.rename_tab(tab, tabs[0])
+    for label in tabs[1:]:
+        herdr.create_tab(ws, "/", label)
+    return ws
+
+
+def tabs_of(herdr, ws: str) -> list[str]:
+    return [t["label"] for t in herdr.tabs.values() if t["ws"] == ws]
+
+
+async def test_saving_refreshes_the_open_control_center(herdr, cfg_path, inside):
+    ws = open_center(herdr)
+    app = app_with(herdr, cfg_path, TABS)
+    async with app.run_test(size=(140, 50)) as pilot:
+        s = await open_tab(pilot, app)
+        s.query_one("#control-prefix", Input).value = "★"
+        await save(pilot, app)
+        # Again, maybe before the first is done: nothing is opened twice.
+        s = await open_tab(pilot, app)
+        s.query_one("#control-name", Input).value = "Base"
+        await save(pilot, app)
+        await settle(pilot, app)
+        assert not app.busy
+    assert herdr.ws[ws]["label"] == "★ Base"
+    assert tabs_of(herdr, ws) == ["Corral", "Logs", "Opus•high"]
+    assert herdr.ws[inside]["label"] == "me"
+
+
+async def test_only_a_save_about_control_center_refreshes_it(herdr, cfg_path, inside):
+    ws = open_center(herdr)
+    app = app_with(herdr, cfg_path, TABS)
+    async with app.run_test(size=(140, 50)) as pilot:
+        s = await open_tab(pilot, app)
+        s.query_one(TabbedContent).active = "tab-general"
+        await pilot.pause()
+        await save(pilot, app)
+        await settle(pilot, app)
+        assert tabs_of(herdr, ws) == ["Corral", "Logs"]
+        # Nothing changed, but saved in its tab: what was closed comes back.
+        await open_tab(pilot, app)
+        await save(pilot, app)
+        await settle(pilot, app)
+        assert tabs_of(herdr, ws) == ["Corral", "Logs", "Opus•high"]
+
+
+async def test_outside_herdr_saving_just_saves(herdr, cfg_path):
+    ws = open_center(herdr)
+    app = app_with(herdr, cfg_path, TABS)
+    async with app.run_test(size=(140, 50)) as pilot:
+        s = await open_tab(pilot, app)
+        s.query_one("#control-prefix", Input).value = "★"
+        await save(pilot, app)
+        await settle(pilot, app)
+    assert config.load_file(cfg_path).control_center.prefix == "★"
+    assert herdr.ws[ws]["label"] == "🟪 Control Center"
+    assert tabs_of(herdr, ws) == ["Corral", "Logs"]
+
+
+async def test_a_refresh_that_fails_says_so(herdr, cfg_path, inside):
+    open_center(herdr)
+    app = app_with(herdr, cfg_path, '[[control_center.tabs]]\nname = "x"\nfolder = "~/gone"\n')
+    async with app.run_test(size=(140, 50)) as pilot:
+        await open_tab(pilot, app)
+        await save(pilot, app)
+        await settle(pilot, app)
+        assert any("no such folder: ~/gone" in n.message for n in app._notifications)

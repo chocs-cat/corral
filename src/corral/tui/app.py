@@ -46,7 +46,7 @@ from corral import (
     releases,
     tools,
 )
-from corral.config import Config, ConfigError
+from corral.config import Config, ConfigError, ControlCenter
 from corral.crew import CrewError
 from corral.herdr import Agent, Herdr, HerdrError, Workspace
 from corral.herdr_config import EditError
@@ -347,6 +347,9 @@ class CorralApp(App):
         self.filter_text = ""
         self.detailed = ""  # the project whose details show
         self.self_ws = ops.self_workspace()
+        # What Control Center may be labelled with: the settings of this session.
+        self.centers: list[ControlCenter] = [cfg.control_center]
+        self.center_lock = asyncio.Lock()  # a refresh of the open one
         self.inactive: set[str] = set()  # the workspaces without an open agent session
         self.scanned = False
         self.favorites_lock = asyncio.Lock()  # a save, or a rescan reading the list
@@ -764,7 +767,9 @@ class CorralApp(App):
         """What the app is still doing, but for the worker that asks, in words;
         what it has started since `stand_still` too, so ask until there is none."""
         me = get_current_worker()
-        out = [f"working on {rel}" for rel in sorted(self.busy - {INACTIVE, TEARDOWN})]
+        out = [f"working on {rel}" for rel in sorted(self.busy - {INACTIVE, TEARDOWN, CENTER})]
+        if CENTER in self.busy:
+            out.append("refreshing Control Center")
         if self.busy & {INACTIVE, TEARDOWN}:
             out.append("closing workspaces")
         groups = {w.group for w in self.workers if w is not me and not w.is_finished}
@@ -853,7 +858,15 @@ class CorralApp(App):
                 str(e), title="Can't read the settings file", severity="error", markup=False
             )
             return
-        self.push_screen(screen, self.apply_settings)
+
+        def closed(saved: Config | None) -> None:
+            known = tuple(self.centers)
+            self.apply_settings(saved)
+            if saved and screen.control_saved and self.self_ws:
+                known = (*known, screen.baseline.control_center)
+                self.refresh_control_center(screen.baseline, saved, known)
+
+        self.push_screen(screen, closed)
 
     def apply_settings(self, saved: Config | None) -> None:
         """Use settings the settings screen just saved: re-scan the (maybe
@@ -863,6 +876,7 @@ class CorralApp(App):
         if self.root_override:
             saved.root = self.cfg.root  # the override, as this session started with it
         self.cfg = saved
+        self.centers.append(saved.control_center)
         self.sub_title = config.tilde(saved.root)
         self.scan_tree = self.ptree = Tree(saved.root, {}, [])
         self.favs = []
@@ -877,6 +891,28 @@ class CorralApp(App):
         self.sync_herdr()
         self.show_release()
         self.notify(f"Saved to {config.tilde(self.config_path)}", markup=False)
+
+    @work(group="ops")
+    async def refresh_control_center(
+        self, before: Config, saved: Config, known: tuple[ControlCenter, ...]
+    ) -> None:
+        """Bring the open Control Center in line with the settings saved over
+        `before` (DEC-31). One at a time: two at once would each open the same
+        tab. Then herdr's sidebar again, which knows it by its label."""
+        async with self.center_lock:
+            if self.closing_many():
+                return
+            self.busy.add(CENTER)
+            await self._operate(
+                CENTER,
+                "refresh Control Center",
+                ops.refresh_control_center,
+                before,
+                saved,
+                known,
+                ws=self.self_ws,
+            )
+        self.sync_herdr()
 
     @work(group="herdr")
     async def sync_herdr(self) -> None:
@@ -1304,6 +1340,9 @@ class CorralApp(App):
 
     @work(group="ops")
     async def _run_op(self, rel: str, title: str, fn, *args, **kwargs) -> None:
+        await self._operate(rel, title, fn, *args, **kwargs)
+
+    async def _operate(self, rel: str, title: str, fn, *args, **kwargs) -> None:
         """Run an ops.* function in a thread; stream its report lines. The log
         ends in "failed" when it raised or its result says any part failed."""
         self.query_one("#log", RichLog).write(Text(f"$ {title}", style="bold"))
@@ -1318,6 +1357,13 @@ class CorralApp(App):
             if isinstance(out, ops.FreshResult) and not out.ok:
                 self.notify(
                     out.error, title="Teardown not finished", severity="error", markup=False
+                )
+            if isinstance(out, ops.ControlResult) and not out.ok:
+                self.notify(
+                    out.error,
+                    title="Control Center not fully refreshed",
+                    severity="error",
+                    markup=False,
                 )
             agent = results[-1] if results else None  # add_agent's tab for it is the last
             if isinstance(agent, ops.TabResult) and agent.failed:
@@ -1709,9 +1755,11 @@ class CorralApp(App):
             self.move_to(rel)
 
 
-# busy keys for what works on many workspaces, which are no project's row
+# busy keys for what is no project's row: what works on many workspaces, then
+# Control Center's tabs being opened after a save
 INACTIVE = "\0inactive"
 TEARDOWN = "\0teardown"
+CENTER = "\0center"
 
 
 def _named(w: Workspace) -> str:
