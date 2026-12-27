@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.0](https://github.com/chocs-cat/corral/compare/v0.25.0...v0.26.0) (2026-12-27)
+
+
+### Features
+
+* **tui:** refresh the open Control Center when its settings are saved ([#317](https://github.com/chocs-cat/corral/issues/317)) ([60167d2](https://github.com/chocs-cat/corral/commit/60167d25ad5609c97c490d1c97c4a8ba71eaf502))
+
 ## [0.25.0](https://github.com/chocs-cat/corral/compare/v0.24.1...v0.25.0) (2026-12-27)
 
 
