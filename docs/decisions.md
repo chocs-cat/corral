@@ -1143,10 +1143,13 @@ something that is usually gone soon.
 - **The log never has the focus.** The project list keeps the keys, and the wheel
   still scrolls the log. A log that can be focused, with its focus shown and the
   way out documented, was turned down. (#173)
-- **Only the left button** presses a key in a key bar or a button, as in a
-  dialog's key hints: terminals use the others to paste or for a menu. (#190)
-  The same goes for picking in a dialog's list and flipping a switch (#257), and
-  for the drop-downs, tabs and tables in Settings (#259).
+- **Only the left button** selects, opens or folds a project in the list: a double
+  click there starts agents, and terminals use the other buttons to paste or for a
+  menu. (#190)
+- **Any button** presses a key or a button, picks in a dialog's list, switches tab
+  or flips a switch, as in Textual. Changed 2026-12: these took the left button
+  alone (#190, #257, #259), because that meant replacing Textual's internal
+  classes, which a Textual update can break, and the shared look (DEC-62) doesn't.
 
 ## DEC-46: Ctrl+Q quits the TUI from any screen (2026-12)
 
@@ -1376,3 +1379,24 @@ space between them.
 - **The prefix tells Control Center from other workspaces,** so its crew counts
   (DEC-41) stay when only the name changes. With a new prefix they go until it is
   relabelled. `Control Center` alone, its label before this, still counts.
+
+## DEC-62: The TUI has the look catkit-py shares (2026-12)
+
+corral's TUI takes its themes, status colours, stylesheet, header, keys bar and `?`
+panel from `catkit_py.tui`, so that it and tack look alike and an improvement
+reaches both. What that promises is in catkit-py's design.md, *The shared look*.
+corral brings its name, its glyph `Ω` and its copper accent. (#319)
+
+- **Two themes, dark and light,** and none of Textual's others.
+- **An idle agent is grey, and green is for one that is done,** so finished work
+  stands out. Working is `busy`, blocked is `error`, and idle, exited and unknown are
+  `muted`, each with a glyph of its own. Idle in green too, told from done only by
+  its glyph, was turned down.
+- **The theme picked is saved at once in the config file,** as `theme` under
+  `[tui]`: `"dark"`, the default, or `"light"`. It follows the config to other
+  machines, like favorites (DEC-32), and `corral config get` and `set` take it as
+  `tui.theme` (DEC-56). A state file for each machine, and always starting dark,
+  were turned down. Only that setting changes in the file (DEC-6). When it can't be
+  saved, corral says so and the theme stays on until it quits.
+- **It is picked in the command palette only** (`ctrl+p`, *Theme*). The settings
+  screen doesn't list it: nothing there applies before Save.
