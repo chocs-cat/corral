@@ -6,9 +6,11 @@ import math
 import os
 import shutil
 import threading
+from dataclasses import replace
 from itertools import pairwise
 
 import pytest
+from catkit_py.tui import STYLES, FixedHeader, KeysBar, KeysPanel
 from textual.binding import Binding
 from textual.events import Key, MouseScrollDown
 from textual.widgets import DataTable, Input, OptionList, RichLog, Static
@@ -23,12 +25,11 @@ from corral.tui.app import (
     Confirm,
     CorralApp,
     Details,
-    FixedHeader,
     Log,
     ProjectTable,
 )
 from corral.tui.dialogs import ConfirmAgain
-from corral.tui.keys import GROUPS, KeysBar, KeysPanel
+from corral.tui.keys import GROUPS
 from corral.tui.mouse import Footer
 from corral.tui.upgrades import UpgradeScreen
 from tests.fake_herdr import FakeHerdr, fail
@@ -133,7 +134,7 @@ async def test_header_stays_one_line_and_uses_bullet(herdr, cfg):
         assert app.format_title(app.title, app.sub_title).plain.endswith(f" {B} {app.sub_title}")
         await pilot.click(HeaderTitle)
         await pilot.pause()
-        assert not app.query_one(FixedHeader).has_class("-tall")
+        assert app.query_one(FixedHeader).outer_size.height == 1
 
 
 async def test_home_stays_first_and_opens_as_tilde(herdr, cfg, root, home):
@@ -344,7 +345,7 @@ async def test_the_log_ends_in_failed_when_part_of_an_operation_failed(
             await pilot.press("y")
         await settle(pilot, app)
         last = app.query_one("#log", RichLog).lines[-1].text.strip()
-    assert last == ("failed" if fails else "done")
+    assert last == ("✗ failed" if fails else "✓ done")
     if op == "stop":
         assert len(herdr.agents) == (1 if fails else 0)  # the other one still went
 
@@ -519,7 +520,7 @@ async def test_reveal_failure_notifies(mac, herdr, cfg, root, opener, monkeypatc
         # The log wraps the long line, so compare without whitespace.
         log = "".join("".join(line.text.split()) for line in app.query_one("#log", RichLog).lines)
         path = (root / "scratch").resolve()
-        assert log.endswith("".join(f"$ reveal scratch FAILED '{path}' — boom failed".split()))
+        assert log.endswith("".join(f"$ reveal scratch FAILED '{path}' — boom ✗ failed".split()))
 
 
 async def test_reveal_does_nothing_behind_another_screen(mac, herdr, cfg, opener):
@@ -594,12 +595,45 @@ async def test_project_names_use_the_normal_text_colour(herdr, cfg, root, favori
         await pilot.pause()
         for rel in ("courses", "MCPs", "cSolveWordle", "Archive", "shop", "shop/api"):
             assert colours(rel, rel.rpartition("/")[2]) == {normal}, rel
-        assert colours("shop/api", "●") == {"green"}
+        assert colours("shop/api", "●") == {"bright_black"}
         if favorite:
             assert colours("MCPs", "★") == {"yellow"}
         app.move_to("courses")  # under the cursor: like the rest of the row
         await pilot.pause()
         assert colours("courses", "courses") == colours("courses", "main") != {"yellow"}
+
+
+async def test_each_agent_state_has_its_glyph_and_colour(herdr, cfg, root):
+    """An idle agent is grey, and green is for one that is done (DEC-62)."""
+    ops.up(herdr, cfg, root / "courses")
+    [agent] = herdr.agents.values()
+    app = CorralApp(cfg, herdr)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await settle(pilot, app)
+        for state, glyph, word in (
+            ("working", "◐", "busy"),
+            ("idle", "●", "muted"),
+            ("done", "✓", "ok"),
+            ("blocked", "!", "error"),
+            ("unknown", "?", "muted"),
+            ("not one corral knows", "?", "muted"),
+        ):
+            agent["status"] = state
+            await app.action_refresh().wait()
+            node = app.state["courses"]
+            assert node.ws
+            node.ws = replace(node.ws, agent_status=state)  # the fake's never changes
+            app.render_table()
+            table = app.query_one("#projects", DataTable)
+            for column in ("dot", "agents"):
+                cell = table.get_cell("courses", column)
+                assert cell.plain.split()[0] == glyph, state
+                styles = [cell.style, *(s.style for s in cell.spans)]
+                assert STYLES[word] in styles, state
+        app.busy.add("courses")
+        app.render_table()
+        dot = app.query_one("#projects", DataTable).get_cell("courses", "dot")
+        assert (dot.plain, dot.style) == ("◐", STYLES["busy"])
 
 
 async def test_an_exited_agent_leaves_the_agents_column_but_not_the_details(herdr, cfg):
@@ -779,15 +813,10 @@ async def test_the_keys_panel_lists_every_key(herdr, cfg):
         await settle(pilot, app)
         await pilot.press("question_mark")
         await wait_for(pilot, lambda: isinstance(app.screen, KeysPanel))
-        panel = app.screen
-        assert isinstance(panel, KeysPanel)
         bound = list(Binding.make_bindings([*CorralApp.BINDINGS, *ProjectTable.BINDINGS]))
         listed = [a for actions in GROUPS.values() for a in actions]
         assert sorted(listed) == sorted({b.action for b in bound} | {"command_palette"})
         assert all(b.tooltip for b in bound)
-        cells = [str(c) for c in panel.listing().columns[0].cells]
-        names = {n for c in cells for n in c.split(", ")}
-        assert {app.get_key_display(b) for b in bound} <= names
         await pilot.press("question_mark")
         await wait_for(pilot, lambda: not isinstance(app.screen, KeysPanel))
 

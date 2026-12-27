@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from catkit_py.tui import KeysPanel
 from textual.events import Key
 from textual.widgets import Button, Switch
 
@@ -16,7 +17,6 @@ from corral import config, herdr_config, ops, plugin, sidebar
 from corral.herdr import HerdrError
 from corral.tui import dialogs
 from corral.tui.app import Confirm, CorralApp, HerdrOffer, PluginOffer
-from corral.tui.keys import KeysPanel
 from corral.tui.settings import SettingsScreen
 from tests.harness_stub import make
 from tests.herdr_stub import newer, tree

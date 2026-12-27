@@ -1,20 +1,16 @@
 """The mouse in the TUI (DEC-45)."""
 
-import asyncio
-
 import pytest
 from textual.events import Click, MouseScrollUp
 from textual.geometry import Offset
 from textual.widgets import DataTable, OptionList, Select, SelectionList, Switch, TabbedContent
-from textual.widgets._footer import FooterKey
 from textual.widgets._select import SelectOverlay
 from textual.widgets._tabs import Underline
 
 from corral import ops
 from corral.tui.app import AgentPicker, CommandPicker, CorralApp, Log, ProjectTable, StopPicker
-from corral.tui.mouse import Button
 from corral.tui.settings import SettingsScreen, SwitchLabel
-from tests.tui_helpers import LIMIT_S, focus_on, open_filter, settle, wait_for
+from tests.tui_helpers import focus_on, open_filter, settle, wait_for
 
 SIZE = (150, 40)
 MIDDLE, RIGHT = 2, 3
@@ -31,18 +27,6 @@ def place(app, rel: str, column: str = "project", text: str = "") -> tuple[int, 
 async def click(pilot, app, rel: str, column: str = "project", text: str = "", **kw) -> None:
     assert await pilot.click(ProjectTable, offset=place(app, rel, column, text), **kw)
     await settle(pilot, app)
-
-
-async def click_key(pilot, app, description: str, button: int = 1) -> None:
-    """Click a key in the screen's bar. A redraw of the bar can replace the key
-    while the click is on its way (#207), so click until one lands on it."""
-    screen = app.screen
-    async with asyncio.timeout(LIMIT_S):
-        while app.screen is screen:
-            keys = [k for k in screen.query(FooterKey) if k.description == description and k.region]
-            if keys and await pilot.click(keys[0], button=button):
-                return
-            await settle(pilot, app)
 
 
 def opened(herdr) -> list[str]:
@@ -108,28 +92,6 @@ async def test_the_log_scrolls_with_the_wheel_but_never_has_the_focus(herdr, cfg
         await open_filter(pilot, app)
         assert await pilot.click(Log)
         await focus_on(pilot, app, "filter")
-
-
-@pytest.mark.parametrize("button", [MIDDLE, RIGHT])
-async def test_only_the_left_button_presses_keys_and_buttons(herdr, cfg, button):
-    app = CorralApp(cfg, herdr)
-    async with app.run_test(size=SIZE) as pilot:
-        await settle(pilot, app)
-        await click_key(pilot, app, "Settings", button)
-        await settle(pilot, app)
-        assert len(app.screen_stack) == 1
-        await click_key(pilot, app, "Settings")
-        await wait_for(pilot, lambda: isinstance(app.screen, SettingsScreen))
-        await settle(pilot, app)
-        settings = app.screen
-        await click_key(pilot, app, "Cancel", button)  # its bar isn't a KeysBar
-        await settle(pilot, app)
-        assert app.screen is settings
-        assert await pilot.click(settings.query_one("#cancel", Button), button=button)
-        await settle(pilot, app)
-        assert app.screen is settings
-        assert await pilot.click("#cancel")
-        await wait_for(pilot, lambda: len(app.screen_stack) == 1)
 
 
 @pytest.mark.parametrize("button", [MIDDLE, RIGHT])

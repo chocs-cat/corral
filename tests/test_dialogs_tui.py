@@ -4,6 +4,7 @@ what a dialog needs to be answered stays in view."""
 import threading
 
 import pytest
+from catkit_py.tui import KeysPanel
 from textual.content import Content
 from textual.widgets import Input, OptionList, RichLog, SelectionList, Static
 from textual.widgets._toast import Toast
@@ -11,7 +12,7 @@ from textual.widgets._toast import Toast
 from corral import config, ops
 from corral.tui.app import AgentPicker, CommandPicker, Confirm, CorralApp, PluginOffer, StopPicker
 from corral.tui.dialogs import DialogBody, KeyHints
-from corral.tui.keys import KeysPanel
+from corral.tui.keys import GROUPS
 from corral.tui.settings import (
     CommandEditor,
     ControlTabEditor,
@@ -86,7 +87,7 @@ def screens(app, root) -> dict:
         "model": ModelEditor(None, [], set(), lambda tool: ["low"]),
         "favorite": CommandEditor(),
         "control": ControlTabEditor(None, [], cfg),
-        "keys": KeysPanel(app.main_keys()),
+        "keys": KeysPanel(app.main_keys(), GROUPS),
     }
 
 

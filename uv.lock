@@ -4,11 +4,11 @@ requires-python = ">=3.11"
 
 [[package]]
 name = "catkit-py"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/64/9c/c160eddaf40d9cd238e119f3c5af85127eb8b70b33fa75abc3b283004d92/catkit_py-0.1.0.tar.gz", hash = "sha256:1d74692ecd8a4d430fa8b050b27f29e1e27828d35e02ca72b1541bed74c274e4", size = 30679, upload-time = "2026-12-26T20:09:18.571Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/00/62/e693908b96ced31c02be6a95153dbc94ee0414bcfd7aa5e858e5b9d2befb/catkit_py-0.2.0.tar.gz", hash = "sha256:4fa3fe932e8bbcc0b3da4dc40e5bdb882cc505c6c47ef39ceccb7daf65a19e22", size = 57014, upload-time = "2026-12-27T06:03:10.341Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e3/1b/f561cccc1f1e5e8c11ae5fb843b0ab6565c5618520b47d826a6ab8502426/catkit_py-0.1.0-py3-none-any.whl", hash = "sha256:225748ec8302efbb78a3262232e3bf532e1f74e06be696bab106cccf766accbd", size = 15069, upload-time = "2026-12-26T20:09:17.36Z" },
+    { url = "https://files.pythonhosted.org/packages/df/63/1e17f664347b3f259091e98cbb546ddf3594930a56f38c56b1bb8f6acaf1/catkit_py-0.2.0-py3-none-any.whl", hash = "sha256:39c598790444f8e8fc247eccc2001e926ad395baabb5fbf031a6b20e646e4aaa", size = 24444, upload-time = "2026-12-27T06:03:09.07Z" },
 ]
 
 [[package]]
@@ -41,8 +41,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "catkit-py", specifier = ">=0.1,<0.2" },
-    { name = "textual", specifier = ">=8,<9" },
+    { name = "catkit-py", specifier = ">=0.2,<0.3" },
+    { name = "textual", specifier = ">=8.2.8,<9" },
     { name = "tomlkit", specifier = ">=0.15.3,<0.16" },
 ]
 
