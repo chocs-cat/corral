@@ -568,6 +568,9 @@ class Herdr:
     def pane_run(self, pane: str, command: str) -> None:
         self.call("pane", "run", pane, command)
 
+    def rename_workspace(self, ws: str, label: str) -> None:
+        self.call("workspace", "rename", ws, label)
+
     def rename_tab(self, tab: str, label: str) -> None:
         self.call("tab", "rename", tab, label)
 

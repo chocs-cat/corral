@@ -550,10 +550,13 @@ folder = "~/notes"
 
 Check the edit with `corral config show --json`: a bad entry exits 2 with a
 message naming it, else `control_center` is `{"prefix", "name", "tabs": [{"name",
-"command", "agent", "folder"}, …]}`, `""` for a tab's unset key. It applies the
-next time the user runs `corral --fresh`, which you don't run; an open Control Center
-doesn't change. A tab that can't be opened then is reported and doesn't stop
-the rest, and a program that isn't installed leaves a plain shell.
+"command", "agent", "folder"}, …]}`, `""` for a tab's unset key. An edit of the
+file, or `corral config set`, applies the next time the user runs `corral --fresh`,
+which you don't run. To have it in the Control Center that is open, the user can
+save in the settings screen's Control Center tab, in a corral running inside herdr:
+that relabels it and opens the configured tabs that aren't open, and closes
+nothing. A tab that can't be opened is reported and doesn't stop the rest, and a
+program that isn't installed leaves a plain shell.
 
 `corral harnesses upgrade [claude|codex]` upgrades Claude Code and Codex, each
 the way it was installed (`brew upgrade`, `npm install -g`, or its own

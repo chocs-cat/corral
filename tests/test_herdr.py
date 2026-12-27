@@ -235,6 +235,12 @@ def test_agent_prompt_blocked_raises_its_code(stub):
     assert e.value.code == "agent_blocked"
 
 
+def test_a_workspace_is_renamed_by_id(stub):
+    stub({"stdout": ok({})})
+    Herdr().rename_workspace("w1", "🟪 My Base")
+    assert stub.calls() == [["workspace", "rename", "w1", "🟪 My Base"]]
+
+
 def test_fake_errors_match_real_ones(stub, herdr):
     """FakeHerdr raises what the real wrapper raises for the same herdr output."""
     from tests.fake_herdr import fail

@@ -1611,6 +1611,174 @@ def test_close_inactive_and_worktrees(herdr, me, active):
     assert set(herdr.ws) == ({me, main, tree} if active else {me})
 
 
+# --- refreshing the open Control Center (DEC-31, DEC-61) ---------------------------
+
+
+def saved_with(tmp_path, *tabs: ControlTab, **label: str) -> config.Config:
+    """The settings as loaded from a file, whose tabs know where they come from."""
+    cfg = with_tabs(*tabs)
+    cfg.control_center = replace(cfg.control_center, **label)
+    path = tmp_path / "saved.toml"
+    path.unlink(missing_ok=True)
+    config.save(cfg, path)
+    return config.load_file(path)
+
+
+def edited(before: config.Config, *tabs: ControlTab, **label: str) -> config.Config:
+    return replace(before, control_center=replace(before.control_center, tabs=tabs, **label))
+
+
+def center(herdr, cfg) -> str:
+    """An open Control Center, as `--fresh` builds it."""
+    res = ops.FreshResult()
+    assert ops._build_control_center(
+        herdr, cfg, res, TUI, ops.control_tab_labels(cfg), lambda *a, **k: None
+    )
+    return res.workspace
+
+
+def refresh(herdr, before, after, *known) -> ops.ControlResult:
+    return ops.refresh_control_center(herdr, before, after, [before.control_center, *known])
+
+
+def test_refresh_relabels_control_center_and_opens_what_is_missing(herdr, me, tmp_path):
+    before = saved_with(tmp_path, ControlTab("Logs", command="true --old"), ControlTab("Gone"))
+    ws = center(herdr, before)
+    logs, gone = (i for i, t in herdr.tabs.items() if t["label"] in ("Logs", "Gone"))
+    herdr.close_tab(gone)
+    panes = {k: dict(v) for k, v in herdr.panes.items()}
+    after = edited(
+        before,
+        replace(before.control_center.tabs[0], command="true --new"),  # open: left alone
+        before.control_center.tabs[1],
+        ControlTab("New", command="true"),
+        ControlTab(agent="opus/high"),
+        prefix="★",
+        name="Base",
+    )
+    res = refresh(herdr, before, after)
+    assert res.ok
+    assert (res.workspace, herdr.ws[ws]["label"]) == (ws, "★ Base")
+    assert [(t.label, t.action) for t in res.tabs] == [
+        ("Logs", "have"),
+        ("Gone", "added"),
+        ("New", "added"),
+        ("Opus•high", "added"),
+    ]
+    assert {k: v for k, v in herdr.panes.items() if k in panes} == panes
+    assert herdr.tabs[logs]["label"] == "Logs"
+    assert herdr.focused == []
+    assert herdr.ws[me]["label"] == "blog"
+
+    n = len(herdr.tabs)
+    assert [t.action for t in refresh(herdr, after, after).tabs] == ["have"] * 4
+    assert len(herdr.tabs) == n
+
+
+def test_refresh_never_closes_a_tab_taken_out(herdr, me, tmp_path):
+    before = saved_with(tmp_path, ControlTab("Logs", command="true"), ControlTab(agent="opus"))
+    ws = center(herdr, before)
+    was = control_tabs(herdr, ws)
+    assert refresh(herdr, before, edited(before)).ok
+    assert control_tabs(herdr, ws) == was
+    assert len(herdr.agents) == 1
+
+
+def test_refresh_knows_a_renamed_or_moved_entrys_tab(herdr, me, tmp_path):
+    opus = ControlTab(agent="opus/high")
+    before = saved_with(tmp_path, ControlTab("Logs", command="true"), opus, opus)
+    ws = center(herdr, before)
+    logs, first, second = before.control_center.tabs
+    # A third agent before the second takes its label; Logs gets another name.
+    after = edited(before, first, opus, second, replace(logs, name="Tail"))
+    res = refresh(herdr, before, after)
+    assert [(t.label, t.action) for t in res.tabs] == [
+        ("Opus•high", "have"),
+        ("Opus•high-2", "added"),
+        ("Opus•high-3", "have"),
+        ("Tail", "have"),
+    ]
+    assert [label for label, _, _ in control_tabs(herdr, ws)] == [
+        "Corral",
+        "Tail",
+        "Opus•high",
+        "Opus•high-3",
+        "Opus•high-2",
+    ]
+
+
+def test_refresh_opens_an_entry_that_now_runs_another_model(herdr, me, tmp_path):
+    before = saved_with(tmp_path, ControlTab(agent="opus/high"))
+    ws = center(herdr, before)
+    after = edited(before, replace(before.control_center.tabs[0], agent="sonnet/low"))
+    assert [t.action for t in refresh(herdr, before, after).tabs] == ["added"]
+    assert [t[0] for t in control_tabs(herdr, ws)] == ["Corral", "Opus•high", "Sonnet•low"]
+
+
+@pytest.mark.parametrize("exited", [False, True])
+def test_refresh_knows_an_agent_tab_renamed_as_an_orchestrators(herdr, me, tmp_path, exited):
+    before = saved_with(tmp_path, ControlTab(agent="opus/high"))
+    center(herdr, before)
+    tab = next(i for i, t in herdr.tabs.items() if t["label"] == "Opus•high")
+    herdr.rename_tab(tab, before.orchestrator_tab)
+    if exited:
+        herdr.agents.clear()
+    after = edited(before, *before.control_center.tabs, ControlTab(agent="opus/high"))
+    res = refresh(herdr, before, after)
+    assert [(t.label, t.action) for t in res.tabs] == [
+        ("Opus•high", "have"),
+        ("Opus•high-2", "added"),
+    ]
+    assert herdr.tabs[tab]["label"] == before.orchestrator_tab
+
+
+def test_refresh_leaves_other_workspaces_alone(herdr, me, tmp_path):
+    before = saved_with(tmp_path, ControlTab("Logs"))
+    after = edited(before, *before.control_center.tabs, prefix="★")
+    for label in ("🟪 notes", "★ notes", "★ Control Center"):
+        old_workspace(herdr, label)
+    was = [w["label"] for w in herdr.ws.values()]
+    res = refresh(herdr, before, after)
+    assert (res.ok, res.workspace, res.tabs) == (True, "", [])
+    assert [w["label"] for w in herdr.ws.values()] == was
+
+    ws = center(herdr, before)
+    herdr.rename_workspace(ws, "🟪 Mine")  # by hand: its prefix and Corral tab still tell
+    assert refresh(herdr, before, after).workspace == ws
+    assert herdr.ws[ws]["label"] == "★ Control Center"
+
+
+def test_refresh_changes_nothing_when_it_cannot_tell(herdr, me, tmp_path, monkeypatch):
+    before = saved_with(tmp_path)
+    one, two = center(herdr, before), center(herdr, before)
+    after = edited(before, ControlTab("Logs"), name="Base")
+    res = refresh(herdr, before, after)
+    assert not res.ok
+    assert one in res.error
+    assert {herdr.ws[w]["label"] for w in (one, two)} == {"🟪 Control Center"}
+    monkeypatch.setenv("HERDR_WORKSPACE_ID", two)  # corral runs in it
+    assert refresh(herdr, before, after).workspace == two
+    assert herdr.ws[one]["label"] == "🟪 Control Center"
+
+
+def test_refresh_says_what_failed_and_does_the_rest(herdr, me, tmp_path, monkeypatch):
+    before = saved_with(tmp_path)
+    ws = center(herdr, before)
+    failing(herdr, monkeypatch, "rename_workspace", lambda *a: True)
+    after = edited(before, ControlTab("Bad", folder="~/gone"), ControlTab("Good"), name="Base")
+    res = refresh(herdr, before, after)
+    assert "rename_workspace failed" in res.error
+    assert "Bad: no such folder" in res.error
+    assert [t.action for t in res.tabs] == ["failed", "added"]
+    assert [t[0] for t in control_tabs(herdr, ws)] == ["Corral", "Good"]
+
+
+def test_refresh_runs_only_inside_herdr(herdr, tmp_path):
+    before = saved_with(tmp_path)
+    with pytest.raises(ConfigError, match="only inside herdr"):
+        refresh(herdr, before, before)
+
+
 # --- stop and teardown (DEC-60) ----------------------------------------------------
 
 
