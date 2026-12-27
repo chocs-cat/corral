@@ -13,7 +13,7 @@ import pytest
 from catkit_py.tui import STYLES, FixedHeader, KeysBar, KeysPanel
 from textual.binding import Binding
 from textual.events import Key, MouseScrollDown
-from textual.widgets import DataTable, Input, OptionList, RichLog, Static
+from textual.widgets import DataTable, Footer, Input, OptionList, RichLog, Static
 from textual.widgets._footer import FooterKey
 from textual.widgets._header import HeaderTitle
 
@@ -30,7 +30,6 @@ from corral.tui.app import (
 )
 from corral.tui.dialogs import ConfirmAgain
 from corral.tui.keys import GROUPS
-from corral.tui.mouse import Footer
 from corral.tui.upgrades import UpgradeScreen
 from tests.fake_herdr import FakeHerdr, fail
 from tests.tui_helpers import LIMIT_S, open_filter, pick_agent, settle, wait_for

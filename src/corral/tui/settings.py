@@ -13,20 +13,28 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from catkit_py.tui import STYLES, KeyHints, status
 from rich.text import Text, TextType
 from textual import on, work
 from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.events import Click
 from textual.screen import ModalScreen, Screen
 from textual.suggester import Suggester
 from textual.widgets import (
+    Button,
+    DataTable,
     DirectoryTree,
+    Footer,
     Input,
     Label,
+    OptionList,
+    Select,
     Static,
+    Switch,
+    TabbedContent,
     TabPane,
 )
 from textual.widgets.option_list import Option
@@ -51,17 +59,7 @@ from corral.config import (
 )
 from corral.herdr import AGENT_KINDS, Herdr
 from corral.tui.connect import Change, change_herdr
-from corral.tui.dialogs import AgentPicker, Confirm, DialogBody, EditorFoot, KeyHints
-from corral.tui.mouse import (
-    Button,
-    DataTable,
-    Footer,
-    OptionList,
-    Select,
-    Switch,
-    TabbedContent,
-    left_only,
-)
+from corral.tui.dialogs import AgentPicker, Confirm, EditorFoot
 from corral.tui.upgrades import harness_status
 
 if TYPE_CHECKING:
@@ -110,7 +108,7 @@ def _seconds(ms: int) -> str:
     return str(int(s)) if s == int(s) else str(s)
 
 
-CANT_PARSE = "✗ can't parse this command"
+CANT_PARSE = "can't parse this command"
 
 
 async def ask_shell(commands: list[tuple[str, Path | None]], asked: set[str]) -> bool:
@@ -143,7 +141,7 @@ def command_status(cmd: str, folder: Path | None = None, where: str = "below") -
     try:
         prog = tools.first_program(cmd)
     except ValueError:
-        return Text(CANT_PARSE, style="red")
+        return status("error", CANT_PARSE)
     if not prog:
         return Text("runs as written, in your shell", style="dim")
     if folder is None and tools.is_relative(prog):
@@ -152,15 +150,13 @@ def command_status(cmd: str, folder: Path | None = None, where: str = "below") -
     found = tools.find_program(prog, folder)
     if found:
         return Text.assemble(
-            (f"✓ {config.tilde(Path(found))}", "green"),
+            status("ok", config.tilde(Path(found))),
             (f"  ({tool.summary})" if tool else "", "dim"),
         )
     if tools.shell_answer(prog):
-        return Text(f"✓ your shell knows {prog}", style="green")
-    return Text.assemble(
-        (f"✗ {prog} is not installed -- a plain shell instead", "yellow"),
-        (f" (install it {where})", "yellow") if tool else "",
-    )
+        return status("ok", f"your shell knows {prog}")
+    install = f" (install it {where})" if tool else ""
+    return status("warn", f"{prog} is not installed -- a plain shell instead{install}")
 
 
 def command_name(cmd: str) -> str:
@@ -231,13 +227,13 @@ def layout_diagram(panes: tuple[Pane, ...], w: int = 44, h: int = 10) -> str | N
 def tool_status(name: str) -> Text:
     st = tools.status_of(name)
     if st.path:
-        return Text(f"✓ installed: {config.tilde(Path(st.path))}", style="green")
+        return status("ok", f"installed: {config.tilde(Path(st.path))}")
     if st.install:
         return Text.assemble(
-            ("✗ not installed", "yellow"), (f"  Install runs: {shlex.join(st.install)}", "dim")
+            status("warn", "not installed"), (f"  Install runs: {shlex.join(st.install)}", "dim")
         )
     return Text.assemble(
-        ("✗ not installed", "yellow"),
+        status("warn", "not installed"),
         (f"  no Homebrew here: see {st.homepage}", "dim"),
     )
 
@@ -274,8 +270,6 @@ class SwitchLabel(Label):
     """The label of the switch in its row: a click flips the switch."""
 
     def on_click(self, event: Click) -> None:
-        if not left_only(event):
-            return
         event.stop()
         switch = self.parent.query_one(Switch) if self.parent else None
         if switch and not switch.disabled:
@@ -288,8 +282,6 @@ class CommandList(OptionList):
     selects."""
 
     def on_click(self, event: Click) -> None:
-        if not left_only(event):
-            return
         event.prevent_default()  # OptionList's own handler, which selects
         i = event.style.meta.get("option")
         if i is None or self.options[i].disabled:
@@ -327,9 +319,6 @@ class FolderTree(DirectoryTree):
         elif node.parent is not None:
             self.move_cursor(node.parent)
 
-    def on_click(self, event: Click) -> None:
-        left_only(event)
-
     def process_label(self, label: TextType) -> Text:
         """Folder names as they are: a Tree parses a str as markup."""
         return super().process_label(Text(label) if isinstance(label, str) else label)
@@ -342,8 +331,8 @@ class FolderPicker(ModalScreen[Path | None]):
     """Browse for a folder. Returns the chosen path. A `start` that isn't
     there starts at home."""
 
+    CSS = "FolderPicker #folder-dialog { height: 30; }"
     DEFAULT_CSS = """
-    FolderPicker #folder-dialog { height: 30; }
     FolderPicker FolderTree { height: 1fr; }
     FolderPicker #folder-chosen { margin-top: 1; }
     """
@@ -415,11 +404,8 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
     start from: saving makes a custom model that replaces it."""
 
     DEFAULT_CSS = """
-    ModelEditor .row { height: auto; }
-    ModelEditor .row > Label.field { width: 12; padding-top: 1; }
-    ModelEditor .row > Input, ModelEditor .row > Select { width: 1fr; }
-    ModelEditor .hint { margin-left: 12; color: $text-muted; height: auto; margin-bottom: 1; }
-    ModelEditor #m-preview { height: auto; }
+    ModelEditor .row > Select { width: 1fr; }
+    ModelEditor #m-preview { height: auto; margin-top: 1; }
     """
 
     BINDINGS = [
@@ -445,13 +431,13 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
 
     def compose(self) -> ComposeResult:
         m = self.model
-        with Vertical(classes="dialog"):
-            with DialogBody(can_focus=False):
-                if m and self.new:
-                    title = f"Customize {m.display} (replaces the built-in)"
-                else:
-                    title = "Edit model" if m else "Add a model"
-                yield Label(Text(title), classes="title")
+        with Vertical(classes="dialog form"):
+            if m and self.new:
+                title = f"Customize {m.display} (replaces the built-in)"
+            else:
+                title = "Edit model" if m else "Add a model"
+            yield Label(Text(title), classes="title")
+            with VerticalScroll(classes="body", can_focus=False):
                 with Horizontal(classes="row"):
                     yield Label("Key", classes="field")
                     yield Input(m.key if m else "", placeholder="opus", id="m-key")
@@ -519,12 +505,12 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
                     "e.g. tab ",
                     (labels.tab_label(spec.display, effort), "bold"),
                     "  runs  ",
-                    (argv, "cyan"),
+                    (argv, STYLES["muted"]),
                 )
             )
         else:
             preview.update("")
-        self.query_one("#m-error", Static).update(Text(error or "", style="red"))
+        self.query_one("#m-error", Static).update(Text(error or "", style=STYLES["error"]))
 
     def build(self) -> tuple[ModelSpec | None, str]:
         key = self.query_one("#m-key", Input).value.strip()
@@ -569,9 +555,7 @@ class ModelEditor(ModalScreen[ModelSpec | None]):
 class CommandEditor(ModalScreen[str | None]):
     """Add or edit a favorite command (DEC-37). Returns its text."""
 
-    DEFAULT_CSS = """
-    CommandEditor .hint { color: $text-muted; height: auto; }
-    """
+    CSS = "CommandEditor .form .hint { margin-left: 0; }"
 
     BINDINGS = [
         Binding("escape", "cancel", "Cancel"),
@@ -583,12 +567,12 @@ class CommandEditor(ModalScreen[str | None]):
         self.command = command
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog"):
-            with DialogBody(can_focus=False):
-                yield Label(
-                    "Edit favorite command" if self.command else "Add a favorite command",
-                    classes="title",
-                )
+        with Vertical(classes="dialog form"):
+            yield Label(
+                "Edit favorite command" if self.command else "Add a favorite command",
+                classes="title",
+            )
+            with VerticalScroll(classes="body", can_focus=False):
                 yield Input(self.command, placeholder="/corral:orchestrator", id="command")
                 yield Static(
                     "sent to the new agent as its first prompt; write a slash command as you "
@@ -627,12 +611,9 @@ class ControlTabEditor(ModalScreen[ControlTab | None]):
     to offer, and `others` are the list's other tabs, whose names are taken."""
 
     DEFAULT_CSS = """
-    ControlTabEditor .row { height: auto; }
-    ControlTabEditor .row > Label.field { width: 12; padding-top: 1; }
-    ControlTabEditor .row > Input, ControlTabEditor .row > Select { width: 1fr; }
-    ControlTabEditor .row > Static { width: 1fr; padding-top: 1; }
+    ControlTabEditor .row > Select { width: 1fr; }
+    ControlTabEditor .body .row > Static { width: 1fr; padding-top: 1; }
     ControlTabEditor .row > Button { margin-left: 1; }
-    ControlTabEditor .hint { margin-left: 12; color: $text-muted; height: auto; margin-bottom: 1; }
     ControlTabEditor .unused { display: none; }
     """
 
@@ -661,12 +642,12 @@ class ControlTabEditor(ModalScreen[ControlTab | None]):
     def compose(self) -> ComposeResult:
         t = self.edited
         runs = "agent" if t.agent else "command" if t.command or self.adding else "shell"
-        with Vertical(classes="dialog"):
-            with DialogBody(can_focus=False):
-                yield Label(
-                    "Add a Control Center tab" if self.adding else "Edit Control Center tab",
-                    classes="title",
-                )
+        with Vertical(classes="dialog form"):
+            yield Label(
+                "Add a Control Center tab" if self.adding else "Edit Control Center tab",
+                classes="title",
+            )
+            with VerticalScroll(classes="body", can_focus=False):
                 with Horizontal(classes="row"):
                     yield Label("Runs", classes="field")
                     yield Select(RUNS, value=runs, allow_blank=False, id="c-runs")
@@ -731,7 +712,7 @@ class ControlTabEditor(ModalScreen[ControlTab | None]):
         self.query_one("#c-agent", Static).update(Text(label, style="bold"))
         self.query_one("#c-name", Input).placeholder = label if runs == "agent" else ""
         self.query_one("#c-folder-status", Static).update(self.folder_status(tab))
-        self.query_one("#c-error", Static).update(Text(self.error(tab), style="red"))
+        self.query_one("#c-error", Static).update(Text(self.error(tab), style=STYLES["error"]))
 
     @work(exclusive=True, group="editor-shell")
     async def ask_shell(self, tab: ControlTab) -> None:
@@ -746,8 +727,8 @@ class ControlTabEditor(ModalScreen[ControlTab | None]):
         if not tab.folder.startswith(("/", "~")):
             return Text("")  # the error says it
         if ops.start_folder(tab.folder):
-            return Text("✓ where it starts", style="green")
-        return Text("✗ no such folder -- the tab won't open until there is", style="yellow")
+            return status("ok", "where it starts")
+        return status("warn", "no such folder -- the tab won't open until there is")
 
     @on(Button.Pressed, "#c-agent-pick")
     def pick_agent(self) -> None:
@@ -825,21 +806,18 @@ class SettingsScreen(Screen[Config | None]):
         Binding("escape", "cancel", "Cancel"),
     ]
 
+    CSS = """
+    SettingsScreen.form .row > Input.short { width: 14; }
+    SettingsScreen.form .row > Input.percent { width: 8; }
+    SettingsScreen.form .tool > Label.field { padding-top: 0; text-style: bold; }
+    """
     DEFAULT_CSS = """
     SettingsScreen { layout: vertical; }
-    SettingsScreen #settings-title { padding: 0 1; background: $panel; width: 1fr; }
     SettingsScreen TabbedContent { height: 1fr; }
     SettingsScreen TabPane { padding: 1 2; }
-    SettingsScreen .row { height: auto; margin-top: 1; }
-    SettingsScreen .row > Label.field { width: 18; padding-top: 1; }
-    SettingsScreen .row > Input { width: 1fr; }
-    SettingsScreen .row > Input.short { width: 14; }
     SettingsScreen .row > Button { margin-left: 1; }
     SettingsScreen .status { margin-left: 18; height: auto; }
-    SettingsScreen .hint { color: $text-muted; margin-left: 18; height: auto; }
-    SettingsScreen .note { color: $text-muted; height: auto; margin-bottom: 1; }
-    SettingsScreen .warning { color: $warning; height: auto; margin-top: 1; }
-    SettingsScreen .section { margin-top: 1; text-style: bold; }
+    SettingsScreen .warning { color: $status-warn; height: auto; margin-top: 1; }
     SettingsScreen #default-agents { height: auto; max-height: 12; margin-top: 1; }
     SettingsScreen #favorite-commands { height: auto; max-height: 12; margin-top: 1; }
     SettingsScreen #builtin-table { height: auto; max-height: 16; margin-top: 1; }
@@ -854,19 +832,14 @@ class SettingsScreen(Screen[Config | None]):
     SettingsScreen .row > Switch.git { margin-left: 1; }
     SettingsScreen ContentSwitcher { height: 1fr; }
     SettingsScreen TabPane { height: 100%; overflow-y: auto; }
-    SettingsScreen .row > Input.percent { width: 8; }
     SettingsScreen .row > Label.unit { padding: 1 3 0 1; }
     SettingsScreen .tool { height: auto; margin-bottom: 1; }
-    SettingsScreen .tool > Label.field { width: 18; text-style: bold; }
     SettingsScreen .tool > Vertical { height: auto; }
     SettingsScreen .tool-row { height: auto; }
     SettingsScreen .tool-row > Static { width: auto; padding-top: 1; }
     SettingsScreen .tool-row > Button { margin-left: 2; }
     SettingsScreen .tool-row > Button.hidden { display: none; }
     SettingsScreen .harness-row > Static { width: auto; padding-top: 1; }
-    SettingsScreen #bottom { height: auto; padding: 0 1; border-top: solid $panel; }
-    SettingsScreen #file { width: 1fr; padding-top: 1; color: $text-muted; }
-    SettingsScreen #bottom Button { margin-left: 1; }
     /* Messages go below the tabs, clear of Save and Cancel. */
     SettingsScreen ToastRack { dock: top; align: right top; margin: 2 0 0 0; }
     """
@@ -874,7 +847,7 @@ class SettingsScreen(Screen[Config | None]):
     def __init__(
         self, path: Path, kinds: list[str] | None = None, root_override: str | None = None
     ) -> None:
-        super().__init__()
+        super().__init__(classes="form")
         self.path = path
         self.kinds = kinds or []
         self.root_override = root_override
@@ -901,7 +874,7 @@ class SettingsScreen(Screen[Config | None]):
 
     def compose(self) -> ComposeResult:
         c = self.orig
-        yield Static("[b]Settings[/b]", id="settings-title")
+        yield Static("Settings", id="settings-title", classes="title-bar")
         with TabbedContent(id="tabs"):
             with TabPane("General", id="tab-general"):
                 yield Static(
@@ -1187,11 +1160,12 @@ class SettingsScreen(Screen[Config | None]):
                     classes="hint",
                     markup=False,
                 )
-        with Horizontal(id="bottom"):
+        with Horizontal(id="bottom", classes="foot"):
             where = config.tilde(self.path)
             yield Static(
                 f"saved to {where}" + ("" if self.orig.path else " (a new file)"),
                 id="file",
+                classes="hint",
                 markup=False,
             )
             yield Button("Save", variant="primary", id="save")
@@ -1238,10 +1212,10 @@ class SettingsScreen(Screen[Config | None]):
 
     async def _scan_root(self) -> None:
         await asyncio.sleep(SCAN_DEBOUNCE)
-        status = self.query_one("#root-status", Static)
+        line = self.query_one("#root-status", Static)
         root = config.expand_user(self.query_one("#root", Input).value.strip() or "~")
         if root is None or not root.is_dir():
-            status.update(Text("✗ no such folder", style="red"))
+            line.update(status("error", "no such folder"))
             return
         try:
             depth = int(self.query_one("#scan-depth", Input).value)
@@ -1253,17 +1227,13 @@ class SettingsScreen(Screen[Config | None]):
             nested_folders=self.query_one("#nested-folders", Switch).value,
             prune=self.read_prune(),
         )
-        status.update(Text("scanning…", style="dim"))
+        line.update(Text("scanning…", style="dim"))
         tree = projects.visible(await asyncio.to_thread(projects.scan, probe), ())
         found = [p for p in tree.nodes.values() if not p.is_home]
         n = len(found)
         repos = sum(1 for p in found if p.is_repo)
-        status.update(
-            Text(
-                f"✓ {n} project{'s' if n != 1 else ''}, {repos} of them git repos",
-                style="green" if n else "yellow",
-            )
-        )
+        says = f"{n} project{'s' if n != 1 else ''}, {repos} of them git repos"
+        line.update(status("ok" if n else "warn", says))
 
     def read_prune(self) -> frozenset[str]:
         """The folder names to skip: the field's, plus the built-in list when
@@ -1317,7 +1287,7 @@ class SettingsScreen(Screen[Config | None]):
         key, effort = ops.parse_spec(spec)
         model = next((m for m in self.draft_config().models if m.key == key), None)
         if not model:
-            return Text(f"{spec}  (unknown model)", style="red")
+            return Text(f"{spec}  (unknown model)", style=STYLES["error"])
         return Text.assemble(
             (labels.tab_label(model.display, effort), "bold"), (f"  {spec}", "dim")
         )
@@ -1736,13 +1706,13 @@ class SettingsScreen(Screen[Config | None]):
         folder too, which the table shows beside it."""
         folder = ops.start_folder(tab.folder)
         if folder is None:
-            return Text("✗ no such folder" + f": {tab.folder}" * full, style="yellow")
+            return status("warn", "no such folder" + f": {tab.folder}" * full)
         try:
             prog = tools.missing_program(tab.command, folder)
         except ValueError:
-            return Text(CANT_PARSE, style="red")
+            return status("error", CANT_PARSE)
         if prog:
-            return Text(f"✗ {prog} is not installed", style="yellow")
+            return status("warn", f"{prog} is not installed")
         return Text("")
 
     def control_index(self) -> int | None:
@@ -1858,18 +1828,18 @@ class SettingsScreen(Screen[Config | None]):
         table.clear()
         for m in self.builtins:
             if draft.replaced(m):
-                status = Text("replaced by custom", style="yellow")
+                offer = Text("replaced by custom", style=STYLES["warn"])
             elif m.key in self.hidden:
-                status = Text("hidden", style="dim")
+                offer = Text("hidden", style="dim")
             else:
-                status = Text("offered", style="green")
+                offer = Text("offered", style=STYLES["ok"])
             dim = "dim" if m.key in self.hidden or draft.replaced(m) else ""
             table.add_row(
                 Text(m.key, style=dim),
                 Text(m.display, style=dim),
                 config.SOURCE_NAMES.get(m.source, m.source),
                 Text(" ".join(draft.efforts_of(m))),
-                status,
+                offer,
                 key=m.key,
             )
         if self.builtins:

@@ -233,6 +233,7 @@ class CorralApp(LookApp):
     #picker { height: 12; max-height: 100%; }
     #picker OptionList { width: 1fr; height: 100%; }
     #agents, #commands { height: auto; max-height: 100%; }
+    .form EditorFoot > .row { margin-top: 0; }  /* right below the error line */
     """
 
     BINDINGS = [

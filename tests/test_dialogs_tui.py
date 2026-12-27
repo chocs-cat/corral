@@ -4,14 +4,14 @@ what a dialog needs to be answered stays in view."""
 import threading
 
 import pytest
-from catkit_py.tui import KeysPanel
+from catkit_py.tui import KeyHints, KeysPanel
 from textual.content import Content
 from textual.widgets import Input, OptionList, RichLog, SelectionList, Static
 from textual.widgets._toast import Toast
 
 from corral import config, ops
+from corral.projects import AgentTab
 from corral.tui.app import AgentPicker, CommandPicker, Confirm, CorralApp, PluginOffer, StopPicker
-from corral.tui.dialogs import DialogBody, KeyHints
 from corral.tui.keys import GROUPS
 from corral.tui.settings import (
     CommandEditor,
@@ -33,13 +33,13 @@ def app(herdr, root, tmp_path, monkeypatch) -> CorralApp:
     return CorralApp(config.load(path), herdr, config_path=path)
 
 
-async def click_hint(pilot, app, text: str, button: int = 1) -> None:
+async def click_hint(pilot, app, text: str) -> None:
     """Click the middle of a hint, where it is on the screen."""
     hints = app.screen.query_one(KeyHints)
     lines = str(hints.render()).split("\n")
     y = next(i for i, line in enumerate(lines) if text in line)
     at = (lines[y].index(text) + len(text) // 2, y)
-    assert await pilot.click(hints, offset=at, button=button)
+    assert await pilot.click(hints, offset=at)
     await pilot.pause()
 
 
@@ -135,24 +135,6 @@ async def test_a_workspace_is_closed_or_kept_with_the_mouse(app, root):
         assert ws not in app.herdr.ws
 
 
-@pytest.mark.parametrize("button", [2, 3])
-async def test_only_the_left_button_answers(app, root, button):
-    async with app.run_test(size=SIZE) as pilot:
-        ws = await with_shop(pilot, app, root)
-        await pilot.press("x")
-        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
-        await click_hint(pilot, app, "y proceed", button)
-        await click_hint(pilot, app, "n cancel", button)
-        assert isinstance(app.screen, Confirm)
-        assert ws in app.herdr.ws
-        await pilot.press("n")
-        await settle(pilot, app)
-
-        answers = await show(pilot, app, screens(app, root)["favorite"])  # an editor's foot
-        await click_hint(pilot, app, "esc: cancel", button)
-        assert not answers
-
-
 def messages(app) -> list[str]:
     return [str(t.render()) for t in app.screen.query(Toast) if t.region.height]
 
@@ -240,15 +222,15 @@ async def test_a_long_question_scrolls_above_its_keys(app):
         await settle(pilot, app)
         question = "Close all 40 other workspaces? " + "Every tab and pane goes. " * 4 + "Sure?"
         await show(pilot, app, Confirm(question, body))
-        in_view(app, KeyHints)
+        in_view(app, ".title", KeyHints)
         lines = [strip.text for strip in app.screen._compositor.render_strips()]
         assert any("Sure?" in line for line in lines)  # wrapped, not cut off
-        scroll = app.screen.query_one(DialogBody)
+        scroll = app.screen.query_one(".body")
         await pilot.press("end")
         await wait_for(pilot, lambda: scroll.scroll_y == scroll.max_scroll_y > 0)
         text = scroll.query(Static).last()
         assert text.region.bottom == scroll.region.bottom  # its last line shows
-        in_view(app, KeyHints)
+        in_view(app, ".title", KeyHints)
 
 
 async def test_long_lists_leave_the_keys_in_view(app):
@@ -256,18 +238,26 @@ async def test_long_lists_leave_the_keys_in_view(app):
         await settle(pilot, app)
         commands = tuple(f"/c{i}" for i in range(40))
         await show(pilot, app, CommandPicker(Content("Which\nof these"), commands, False))
-        in_view(app, KeyHints, "#commands")
+        in_view(app, ".title", KeyHints, "#commands")
+        agents = [AgentTab(f"w1:t{i}", f"Opus•{i}", "working", f"w1:p{i}") for i in range(40)]
+        await show(pilot, app, StopPicker("Stop agents in shop", agents))
+        in_view(app, ".title", ".body", "#agents", KeyHints)
 
 
-@pytest.mark.parametrize(("name", "prefix"), [("model", "m"), ("control", "c")])
-async def test_an_editors_buttons_and_error_stay_in_view(app, root, name, prefix):
-    ids = (f"#{prefix}-error", f"#{prefix}-save", f"#{prefix}-cancel")
-    last = {"model": "#m-efforts", "control": "#c-folder"}[name]
+@pytest.mark.parametrize(
+    ("name", "prefix"), [("model", "m"), ("favorite", "command"), ("control", "c")]
+)
+async def test_an_editors_title_and_foot_stay_in_view(app, root, name, prefix):
+    ids = (".title", f"#{prefix}-save", f"#{prefix}-cancel", KeyHints)
+    if name != "favorite":  # it says what is wrong only when asked to save
+        ids = (*ids, f"#{prefix}-error")
+    last = {"model": "#m-efforts", "favorite": "#command", "control": "#c-folder"}[name]
     async with app.run_test(size=SIZE) as pilot:
         await settle(pilot, app)
         await show(pilot, app, screens(app, root)[name])
         in_view(app, *ids)
-        assert str(app.screen.query_one(ids[0], Static).render())  # an empty form's error
+        if name != "favorite":  # an empty form's error
+            assert str(app.screen.query_one(f"#{prefix}-error", Static).render())
         app.screen.query_one(last, Input).focus()
         await wait_for(pilot, lambda: shown(app, last).height == 3)
         in_view(app, last, *ids)
