@@ -820,11 +820,13 @@ tab, or changing these settings and saving from another tab, also brings the
 Control Center that is open up to date: it gets the new label, and the
 configured tabs that aren't open are opened after the others. A tab that is
 open is left alone, whether or not its program still runs, and only takes its
-entry's new `name`. Nothing is closed, so a tab you take out of the list stays
-open. Changed any other way (in the file, or with `corral config set`), the
-settings apply at the next `corral --fresh` or `T`, and corral knows Control Center
-by its prefix: after a new one, an open Control Center shows no crew counts in
-herdr's sidebar until then.
+entry's new `name`. An orchestrator's tab there can count as the open tab of an
+agent entry with the same harness, so that no second agent starts beside it.
+Nothing is closed, so a tab you take out of the list stays open. Changed any
+other way (in the file, or with `corral config set`), the settings apply at the
+next `corral --fresh` or `T`, and corral knows Control Center by its prefix: after
+a new one, an open Control Center shows no crew counts in herdr's sidebar until
+then.
 
 The settings screen's Control Center tab has the prefix and the workspace name at
 the top, and edits the list below them: add, change, remove
