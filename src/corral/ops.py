@@ -2887,8 +2887,11 @@ def _open_control_tabs(
 ) -> list[Tab | None]:
     """The open tab of each configured one, None for one that isn't open. A tab
     is known by its label: the one its entry had `before`, while the entry still
-    runs the same, else the one it has now. An agent's may since have been
-    renamed as an orchestrator's (DEC-36)."""
+    runs the same or keeps that label, else the one it has now. An agent's may
+    since have been renamed as an orchestrator's (DEC-36). Its agent's name then
+    tells whose it is, but not that it is nobody's: herdr's name is the one it was
+    started with, if corral started it. So an entry whose tab isn't found takes an
+    orchestrator's of its kind that is left, rather than open a second agent."""
     tabs = cfg.control_center.tabs
     left = [t for t in snap.tabs_in(ws) if t.label != CORRAL_TAB]
     out: list[Tab | None] = [None] * len(tabs)
@@ -2898,33 +2901,49 @@ def _open_control_tabs(
             out[i] = tab
             left.remove(tab)
 
-    was: dict[int, str] = {}  # the labels of the entries that run what they did
-    old = list(zip(before.control_center.tabs, control_tab_labels(before), strict=True))
-    for i, t in enumerate(tabs):
-        if t.origin and t.origin[0] < len(old):
-            entry, label = old[t.origin[0]]
-            if entry == t.origin[1] and (entry.command, entry.agent) == (t.command, t.agent):
-                was[i] = label
-    for i, label in was.items():
-        claim(i, lambda tab, label=label: labels.normalize(tab.label) == label)
-    for i, label in enumerate(tab_labels):
-        claim(i, lambda tab, label=label: labels.normalize(tab.label) == label)
+    def labelled(label: str) -> Callable[[Tab], bool]:
+        return lambda tab: labels.normalize(tab.label) == labels.normalize(label)
 
-    for i, label in was.items():
-        if not tabs[i].agent:
-            continue
-        tool = before.model(parse_spec(tabs[i].agent)[0]).tool
+    def led(kind: str, label: str = "") -> Callable[[Tab], bool]:
+        """An orchestrator's tab with an agent of `kind`, "" for one that exited,
+        started under `label` if given."""
 
-        def led(tab: Tab, tool=tool, label=label) -> bool:
+        def is_it(tab: Tab) -> bool:
             if not tab.label or tab.label != before.orchestrator_tab:
                 return False
-            a = snap.agent_on_tab(tab.id)  # start_agent's names, or it has exited
-            return a is None or a.name in (
-                labels.agent_name(tool, label),
-                labels.agent_name(tool, a.pane_id),
-            )
+            a = snap.agent_on_tab(tab.id)
+            if a is None:
+                return not kind
+            return a.kind == kind and (not label or a.name == labels.agent_name(kind, label))
 
-        claim(i, led)
+        return is_it
+
+    was: dict[int, str] = {}  # the labels of the entries that had a tab before
+    kinds: dict[int, str] = {}  # and what their agents are
+    old = list(zip(before.control_center.tabs, control_tab_labels(before), strict=True))
+    for i, t in enumerate(tabs):
+        if not t.origin or t.origin[0] >= len(old):
+            continue
+        entry, label = old[t.origin[0]]
+        same = (entry.command, entry.agent) == (t.command, t.agent) or label == tab_labels[i]
+        if entry == t.origin[1] and same:
+            was[i] = label
+            if entry.agent:
+                kinds[i] = before.model(parse_spec(entry.agent)[0]).tool
+    for i, label in was.items():
+        claim(i, labelled(label))
+    for i, label in enumerate(tab_labels):
+        claim(i, labelled(label))
+
+    for i, kind in kinds.items():
+        claim(i, led(kind, was[i]))
+    for i, kind in kinds.items():
+        claim(i, led(kind))
+    for i in kinds:
+        claim(i, led(""))
+    for i, t in enumerate(tabs):  # taken out of the list and put back, say
+        if t.agent and i not in was:
+            claim(i, led(cfg.model(parse_spec(t.agent)[0]).tool, tab_labels[i]))
     return out
 
 
@@ -2969,15 +2988,16 @@ def refresh_control_center(
     tab_labels = control_tab_labels(cfg)
     tabs = _open_control_tabs(snap, center.id, before, cfg, tab_labels)
     mine = {t.id for t in tabs if t}
-    others = {t.label for t in snap.tabs_in(center.id) if t.id not in mine}
+    others = {labels.normalize(t.label) for t in snap.tabs_in(center.id) if t.id not in mine}
     # Every label first: a new tab may take one that an open tab gives up.
     done: dict[int, TabResult] = {}
     for i, (tab, label) in enumerate(zip(tabs, tab_labels, strict=True)):
         if tab is None:
             continue
         done[i] = TabResult(label, "have")
-        same = labels.normalize(tab.label) == label
-        if same or tab.label == before.orchestrator_tab or label in others:
+        want = labels.normalize(label)
+        same = labels.normalize(tab.label) == want
+        if same or tab.label == before.orchestrator_tab or want in others:
             continue
         try:
             h.rename_tab(tab.id, label)

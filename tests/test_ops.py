@@ -1,3 +1,4 @@
+import itertools
 import os
 import shutil
 import subprocess
@@ -1730,6 +1731,103 @@ def test_refresh_knows_an_agent_tab_renamed_as_an_orchestrators(herdr, me, tmp_p
         ("Opus•high-2", "added"),
     ]
     assert herdr.tabs[tab]["label"] == before.orchestrator_tab
+
+
+def lead(herdr, cfg, label: str) -> str:
+    """The session in the tab `label` becomes an orchestrator."""
+    tab = next(i for i, t in herdr.tabs.items() if t["label"] == label)
+    herdr.rename_tab(tab, cfg.orchestrator_tab)
+    return tab
+
+
+def saves(herdr, *cfgs: config.Config) -> list[list[str]]:
+    """What refreshing does to the tabs at each save, one after the other."""
+    return [
+        [t.action for t in refresh(herdr, before, after).tabs]
+        for before, after in itertools.pairwise(cfgs)
+    ]
+
+
+def reloaded(tmp_path, cfg: config.Config) -> config.Config:
+    return saved_with(tmp_path, *cfg.control_center.tabs)
+
+
+def test_refresh_knows_an_orchestrators_tab_after_its_entry_is_named(herdr, me, tmp_path):
+    before = saved_with(tmp_path, ControlTab(agent="opus/high"))
+    center(herdr, before)
+    lead(herdr, before, "Opus•high")
+    named = edited(before, replace(before.control_center.tabs[0], name="Boss"))
+    assert refresh(herdr, before, named).ok
+    n = len(herdr.tabs)
+    named = reloaded(tmp_path, named)
+    assert saves(herdr, named, named, named) == [["have"], ["have"]]
+    assert (len(herdr.tabs), len(herdr.agents)) == (n, 1)
+
+
+def test_refresh_knows_a_renamed_tab_that_becomes_an_orchestrators(herdr, me, tmp_path):
+    before = saved_with(tmp_path, ControlTab(agent="opus/high"))
+    center(herdr, before)
+    named = edited(before, replace(before.control_center.tabs[0], name="Boss"))
+    assert refresh(herdr, before, named).ok
+    lead(herdr, before, "Boss")
+    n = len(herdr.tabs)
+    named = reloaded(tmp_path, named)
+    assert saves(herdr, named, named) == [["have"]]
+    assert (len(herdr.tabs), len(herdr.agents)) == (n, 1)
+
+
+def test_refresh_knows_an_orchestrator_started_again_by_hand(herdr, me, tmp_path):
+    before = saved_with(tmp_path, ControlTab(agent="opus/high"))
+    center(herdr, before)
+    lead(herdr, before, "Opus•high")
+    next(iter(herdr.agents.values()))["name"] = ""
+    n = len(herdr.tabs)
+    assert saves(herdr, before, before) == [["have"]]
+    # An entry added now has never had a tab, so the orchestrator's isn't its.
+    opus = ControlTab(agent="opus/high")
+    assert saves(herdr, before, edited(before, *before.control_center.tabs, opus)) == [
+        ["have", "added"]
+    ]
+    assert (len(herdr.tabs), len(herdr.agents)) == (n + 1, 2)
+
+
+def test_refresh_gives_each_orchestrators_tab_to_one_entry(herdr, me, tmp_path):
+    before = saved_with(tmp_path, ControlTab(agent="astra/high"), ControlTab(agent="opus/high"))
+    center(herdr, before)
+    labels_ = ops.control_tab_labels(before)
+    tabs = [lead(herdr, before, label) for label in labels_]
+    for pane, agent in list(herdr.agents.items()):
+        agent["name"] = ""
+        if herdr.panes[pane]["tab"] == tabs[1]:
+            del herdr.agents[pane]  # the first entry's harness still tells its own
+    assert saves(herdr, before, before) == [["have", "have"]]
+    herdr.close_tab(tabs[1])
+    assert saves(herdr, before, before) == [["have", "added"]]
+
+
+def test_refresh_leaves_an_orchestrators_tab_whose_entry_keeps_its_label(herdr, me, tmp_path):
+    before = saved_with(tmp_path, ControlTab("Boss", agent="opus/high"))
+    center(herdr, before)
+    lead(herdr, before, "Boss")
+    other_model = edited(before, replace(before.control_center.tabs[0], agent="sonnet/low"))
+    put_back = edited(before, ControlTab("Boss", agent="opus/high"))  # removed, then added
+    assert saves(herdr, before, other_model) == [["have"]]
+    assert saves(herdr, before, put_back) == [["have"]]
+    assert len(herdr.agents) == 1
+
+
+def test_refresh_knows_a_tab_whose_name_has_a_spaced_bullet(herdr, me, tmp_path):
+    before = saved_with(tmp_path, ControlTab("Logs • api", command="true"), ControlTab("Web"))
+    ws = center(herdr, before)
+    was = control_tabs(herdr, ws)
+    assert saves(herdr, before, before, before) == [["have", "have"]] * 2
+    assert control_tabs(herdr, ws) == was
+
+    # Its label is taken while its tab is open, however the bullet is spaced.
+    _, web = before.control_center.tabs
+    after = edited(before, replace(web, name="Logs•api"))
+    assert saves(herdr, before, after) == [["have"]]
+    assert control_tabs(herdr, ws) == was
 
 
 def test_refresh_leaves_other_workspaces_alone(herdr, me, tmp_path):

@@ -497,10 +497,14 @@ opens in the Control Center of that session the configured tabs that aren't open
 there. An open tab is left alone, whether or not its program still runs, and
 nothing is closed, stopped or restarted, a tab taken out of the list included.
 A tab is known by its label, and by the one its entry had before the save: when
-only the entry's name changed, the open tab is renamed. With no Control Center
-open, saving just saves, and no command opens one on its own. The list used to
-apply only to the next `--fresh`, which is still so for a change made any other
-way. (Changed 2026-12)
+only the entry's name changed, the open tab is renamed. An agent's tab may have
+become an orchestrator's (DEC-36), so an entry whose tab isn't found takes such a
+tab of the same harness, or one whose agent has exited. It may be one opened
+another way, and then the entry's own isn't opened: better than a second agent
+beside a running one. An entry just added takes one only by its agent's name.
+With no Control Center open, saving just saves, and no command opens one on its
+own. The list used to apply only to the next `--fresh`, which is still so for a
+change made any other way. (Changed 2026-12)
 
 **A configured tab that fails doesn't stop the reset.** When its agent
 doesn't start, its folder is missing or herdr refuses it, the failure is
