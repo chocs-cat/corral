@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 from corral import closing, config, crew, goals, harnesses, herdr_config, labels, sidebar, tools
-from corral.config import CONTROL_CENTER, CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
+from corral.config import CORRAL_TAB, Config, ConfigError, ControlTab, expand_user
 from corral.crew import Crew, CrewError
 from corral.goals import GoalError
 from corral.herdr import Agent, Herdr, HerdrError, Integration, Pane, Snapshot, Workspace
@@ -2727,9 +2727,9 @@ def build_control_tab(
     return TabResult(label, "added", agent=agent, pane=pane)
 
 
-def _not_built(res: FreshResult, e: HerdrError, report: Report) -> FreshResult:
+def _not_built(cfg: Config, res: FreshResult, e: HerdrError, report: Report) -> FreshResult:
     res.action, res.error = "failed", e.message
-    report(f"FAILED to build '{CONTROL_CENTER}': {e.message}", error=True)
+    report(f"FAILED to build '{cfg.control_center.label}': {e.message}", error=True)
     return res
 
 
@@ -2746,16 +2746,16 @@ def _build_control_center(
     left as it is."""
     home = str(Path.home())
     try:
-        ws, tab, pane = h.create_workspace(home, CONTROL_CENTER)
+        ws, tab, pane = h.create_workspace(home, cfg.control_center.label)
         res.workspace, res.tab = ws, tab
         h.rename_tab(tab, CORRAL_TAB)
         h.pane_run(pane, tui_command)
         for t, label in zip(cfg.control_center.tabs, tab_labels, strict=True):
             res.tabs.append(build_control_tab(h, cfg, ws, t, label, report))
     except HerdrError as e:
-        _not_built(res, e, report)
+        _not_built(cfg, res, e, report)
         return False
-    report(f"built {ws} '{CONTROL_CENTER}' -> {home}")
+    report(f"built {ws} '{cfg.control_center.label}' -> {home}")
     return True
 
 
@@ -2805,7 +2805,8 @@ def fresh(
     home = str(Path.home())
     if dry_run:
         report(
-            f"would build '{CONTROL_CENTER}' in {home}, tab '{CORRAL_TAB}' running {tui_command}"
+            f"would build '{cfg.control_center.label}' in {home}, tab '{CORRAL_TAB}' "
+            f"running {tui_command}"
         )
         for label in tab_labels:
             report(f"  build  {label}")
@@ -2817,7 +2818,7 @@ def fresh(
             h.focus_workspace(res.workspace)
             h.focus_tab(res.tab)
         except HerdrError as e:
-            return _not_built(res, e, report)
+            return _not_built(cfg, res, e, report)
 
     ids = [w.id for w in snap.workspaces] if snap else []
     if ids:
@@ -3077,7 +3078,8 @@ def _by_path(tree: Tree) -> dict[Path, str]:
 def _merge_settings(base: Config, edited: Config, current: Config) -> Config:
     """`current` with the settings that differ between `base` and `edited`
     taken from `edited`. A list is one setting; the utility tab's switch and
-    its panes are two, and so is each harness's."""
+    its panes are two, Control Center's prefix, name and tabs three, and each
+    harness's is one."""
 
     def pick(b, e, c):
         return c if e == b else e
@@ -3086,8 +3088,12 @@ def _merge_settings(base: Config, edited: Config, current: Config) -> Config:
         names = [f.name for f in fields(c) if f.name not in skip]
         return replace(c, **{n: pick(getattr(b, n), getattr(e, n), getattr(c, n)) for n in names})
 
-    merged = pick_fields(base, edited, current, ("utility", "harnesses", "builtin_models", "path"))
+    apart = ("utility", "control_center", "harnesses", "builtin_models", "path")
+    merged = pick_fields(base, edited, current, apart)
     merged.utility = pick_fields(base.utility, edited.utility, current.utility)
+    merged.control_center = pick_fields(
+        base.control_center, edited.control_center, current.control_center
+    )
     merged.harnesses = {
         name: pick(base.harnesses.get(name), edited.harnesses.get(name, h), h)
         for name, h in current.harnesses.items()
@@ -3135,6 +3141,7 @@ SETTINGS: dict[str, str | None] = {
     "agent_timeout_ms": "agent_timeout_ms",
     "shell_timeout_ms": "shell_timeout_ms",
     "utility.enabled": None,
+    **{f"control_center.{key}": None for key in config.LABEL_KEYS},
     **{f"harnesses.{name}.command": None for name in config.HARNESS_NAMES},
     "plugin.install": "plugin_install",
     "herdr.offer": "herdr_offer",
@@ -3154,7 +3161,7 @@ LISTS = {
     "hide_models": _SCREEN.format("Models"),
     "prune": _SCREEN.format("Advanced"),
     "prune_extra": _SCREEN.format("Advanced"),
-    "control_center": _SCREEN.format("Control Center"),
+    "control_center.tabs": _SCREEN.format("Control Center"),
     **{f"utility.{key}": _SCREEN.format("Utility") for key in ("panes", *config.SHORTHAND_KEYS)},
 }
 
@@ -3198,6 +3205,8 @@ def _setting(cfg: Config, key: str) -> bool | int | float | str:
         return str(value) if isinstance(value, Path) else value
     if key == "utility.enabled":
         return cfg.utility.enabled
+    if key.startswith("control_center."):
+        return getattr(cfg.control_center, key.split(".")[1])
     return cfg.harnesses[key.split(".")[1]].command
 
 
@@ -3206,6 +3215,9 @@ def _with_setting(cfg: Config, key: str, value: bool | int | float | str | Path)
         return replace(cfg, **{name: value})
     if key == "utility.enabled":
         return replace(cfg, utility=replace(cfg.utility, enabled=bool(value)))
+    if key.startswith("control_center."):
+        center = replace(cfg.control_center, **{key.split(".")[1]: str(value)})
+        return replace(cfg, control_center=center)
     harness = key.split(".")[1]
     command = config.HarnessSettings(str(value))
     return replace(cfg, harnesses={**cfg.harnesses, harness: command})

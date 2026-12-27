@@ -304,9 +304,16 @@ def test_control_center_counts_every_crew_and_the_questions(
     del herdr.agents[lone]  # a crew without an orchestrator counts too
     sync()
     assert shown(herdr, center)["busy"] == "1 working"
-    herdr.ws[center]["label"] = "Something else"
-    sync()
-    assert shown(herdr, center) == {}
+    for label, is_center in {
+        "🟪 Control Center": True,
+        "🟪 Its name before it was changed": True,
+        "🟪": True,
+        "🟪x": False,
+        "Something else": False,
+    }.items():
+        herdr.ws[center]["label"] = label
+        sync()
+        assert bool(shown(herdr, center)) == is_center, label
 
 
 def test_an_orchestrator_in_control_center_keeps_its_mark_and_goal(

@@ -379,6 +379,8 @@ the TUI's teardown does the same instead (DEC-60). (#56)
 Changed 2026-12: Control Center also gets the tabs the config lists
 (DEC-31), because people want more than corral open after starting over.
 
+Changed 2026-12: the label is a prefix and a name, both settings (DEC-61).
+
 ## DEC-27: The utility tab is a list of panes; a pane can be git-only (2026-10)
 
 The utility tab used to be one fixed shape, a pane on top and two below.
@@ -503,8 +505,8 @@ plain shell and isn't a failure, as in the utility tab (DEC-20).
 
 In `--fresh --json`, `tabs` holds a result per configured tab in the shape
 `corral tab` uses, and a failed one leaves `action` at `reset`. `corral config
-show --json` prints `control_center` as `{tabs: [{name, command, agent,
-folder}]}`. The settings screen's Control Center tab edits the list: adding,
+show --json` prints `control_center` as `{prefix, name, tabs: [{name, command,
+agent, folder}]}` (DEC-61). The settings screen's Control Center tab edits the list: adding,
 changing, removing and reordering tabs.
 
 **A tab goes with its model.** Hiding or deleting a model in the settings
@@ -959,7 +961,8 @@ issue or pull request, and what it is about.
   orchestrator says which one it is for. Spaces are never reordered.
 - **Control Center's space** shows the same counts over all crews, and how many
   questions wait on the user, in red and hidden at zero. Nothing shows when
-  there are no crews, and no other space gets the questions line. (#288)
+  there are no crews, and no other space gets the questions line. (#288) Its
+  label's prefix is what tells it from the others (DEC-61).
 - **Tab bar.** One total over all crews, nothing when there are none.
 - **Toasts** say when an orchestrator ends its run, and when one leaves the
   user a question asked in text. herdr already announces dialogs and finished
@@ -1342,3 +1345,20 @@ from there, in whichever workspace corral runs.
   `corral teardown` command, beside `--fresh` or in its place, was turned down.
   Agents don't run it. Limiting it to Control Center was turned down too: there
   may be none yet.
+
+## DEC-61: Control Center's label is a prefix and a name, both settings (2026-12)
+
+`[control_center]` has `prefix`, `🟪` by default, and `name`, `Control Center` by
+default. The workspace `corral --fresh` and `T` open is labelled with the two, a
+space between them.
+
+- **The prefix can't be blank.** An empty name leaves the prefix alone as the
+  label. Going back to the default name, or refusing an empty one, was turned
+  down. It is refused only when the prefix is `~` or has letters or digits: such
+  a label could be a project's, which Control Center must not take (DEC-26).
+- **A change applies at the next `--fresh` or `T`,** as the tabs do (DEC-31).
+  Renaming the workspace that is open was turned down: corral would rename one it
+  found by its label.
+- **The prefix tells Control Center from other workspaces,** so its crew counts
+  (DEC-41) stay when only the name changes. With a new prefix they go until the
+  next `--fresh`. `Control Center` alone, its label before this, still counts.

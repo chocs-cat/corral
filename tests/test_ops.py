@@ -719,7 +719,7 @@ def old_workspace(herdr, label: str, *agents: tuple[str, str]) -> str:
 
 
 def control_centers(herdr) -> list[str]:
-    return [i for i, w in herdr.ws.items() if w["label"] == config.CONTROL_CENTER]
+    return [i for i, w in herdr.ws.items() if w["label"] == config.ControlCenter().label]
 
 
 class Untouchable:
@@ -814,13 +814,20 @@ def test_fresh_builds_control_center(herdr, home):
     old_workspace(herdr, "a", ("a1", "idle"))
     res = ops.fresh(herdr, config.Config(), confirm=Confirm(), tui_command=TUI)
     assert list(herdr.ws) == [res.workspace]
-    assert herdr.ws[res.workspace]["label"] == "Control Center"
+    assert herdr.ws[res.workspace]["label"] == "🟪 Control Center"
     tabs = [i for i, t in herdr.tabs.items() if t["ws"] == res.workspace]
     assert tabs == [res.tab]
     assert herdr.tabs[res.tab]["label"] == "Corral"
     panes = [p for p in herdr.panes.values() if p["tab"] == res.tab]
     assert [(p["cwd"], p["ran"]) for p in panes] == [(str(home), [TUI])]
     assert res.workspace in herdr.focused
+
+
+@pytest.mark.parametrize(("name", "label"), [("Home base", "★ Home base"), ("", "★")])
+def test_fresh_labels_control_center_as_the_config_says(herdr, name, label):
+    cfg = config.Config(control_center=config.ControlCenter(prefix="★", name=name))
+    res = ops.fresh(herdr, cfg, confirm=Confirm(), tui_command=TUI)
+    assert herdr.ws[res.workspace]["label"] == label
 
 
 def test_fresh_builds_before_it_closes(herdr, monkeypatch):
@@ -927,7 +934,7 @@ def test_fresh_reports(herdr, home, monkeypatch):
         )
         return lines
 
-    build = f"would build 'Control Center' in {home}, tab 'Corral' running {TUI}"
+    build = f"would build '🟪 Control Center' in {home}, tab 'Corral' running {TUI}"
     herdr.unavailable = True
     assert run(herdr, dry_run=True) == [("would start the herdr server", False), (build, False)]
 
@@ -935,7 +942,7 @@ def test_fresh_reports(herdr, home, monkeypatch):
     ws = control_centers(herdr)[0]
     assert lines == [
         ("started the herdr server", False),
-        (f"built {ws} 'Control Center' -> {home}", False),
+        (f"built {ws} '🟪 Control Center' -> {home}", False),
     ]
 
     old_workspace(herdr, "a", ("a1", "working"))
@@ -946,7 +953,7 @@ def test_fresh_reports(herdr, home, monkeypatch):
         raise fail("x", "nope")
 
     monkeypatch.setattr(herdr, "rename_tab", broken)
-    assert run(herdr) == [("FAILED to build 'Control Center': nope", True)]
+    assert run(herdr) == [("FAILED to build '🟪 Control Center': nope", True)]
 
 
 # --- fresh: the configured tabs (DEC-31) ---------------------------------------
@@ -1621,7 +1628,7 @@ def test_teardown_leaves_only_a_new_control_center(herdr, me, monkeypatch):
     res = ops.teardown(herdr, with_tabs(ControlTab(name="Logs")), plan, tui_command=TUI)
     assert res.ok
     assert list(herdr.ws) == [res.workspace]
-    assert herdr.ws[res.workspace]["label"] == config.CONTROL_CENTER
+    assert herdr.ws[res.workspace]["label"] == config.ControlCenter().label
     assert [t["label"] for t in herdr.tabs.values()] == ["Corral", "Logs"]
     assert herdr.agents == {}
     # corral's own goes last, once herdr shows the new one

@@ -377,8 +377,9 @@ without the flag: leave the target open and tell the user.
 ## Starting fresh
 
 `corral --fresh` is the user's reset button: it closes every workspace and
-leaves one, `Control Center`, with a `Corral` tab running the TUI and then the
-tabs the config lists (`[[control_center.tabs]]`, under *Configuration*).
+leaves one, labelled `🟪 Control Center` unless the config says otherwise, with a
+`Corral` tab running the TUI and then the tabs the config lists
+(`[control_center]`, under *Configuration*).
 Don't run it. It refuses inside herdr, and it would close everything, yours included.
 When the user wants to start over, tell them to run `corral --fresh` from a
 plain terminal (`--dry-run` first shows what it would close). Control Center
@@ -480,7 +481,8 @@ When they ask, `corral config set KEY VALUE` changes one setting that holds a
 single value, checked and saved as the settings screen does it, and
 `corral config get KEY` reads one. The keys: `root`, `scan_depth`,
 `nested_folders`, `orchestrator_tab`, `refresh_seconds`, `agent_timeout_ms`,
-`shell_timeout_ms`, `utility.enabled`, `harnesses.claude.command`,
+`shell_timeout_ms`, `utility.enabled`, `control_center.prefix`,
+`control_center.name`, `harnesses.claude.command`,
 `harnesses.codex.command`, `plugin.install`, `herdr.offer`, `upgrade.check`,
 `crew.finished`, `crew.group` and `crew.pr_toasts`. A switch is `true` or
 `false`; `""` empties a text setting. Lists are left out, and asking for one
@@ -517,6 +519,9 @@ or function of the user's shell, or a relative path.
 go. It installs software on the user's machine (pacman runs under sudo), so
 ask before running it.
 
+`[control_center]` has the label of the workspace `corral --fresh` opens:
+`prefix` (`"🟪"`; not blank, no spaces) and `name` (`"Control Center"`; `""` leaves
+the prefix alone, which must then be a symbol), joined by a space.
 `[[control_center.tabs]]` lists the tabs `corral --fresh` opens in Control
 Center after its `Corral` tab, in order. The settings screen's Control Center
 tab edits the same list. When the user asks you for a tab, edit the file:
@@ -544,9 +549,9 @@ folder = "~/notes"
   they would take those keys in: a key below a table header belongs to it.
 
 Check the edit with `corral config show --json`: a bad entry exits 2 with a
-message naming it, else `control_center` is `{"tabs": [{"name", "command",
-"agent", "folder"}, …]}`, `""` for an unset key. It applies the next time the
-user runs `corral --fresh`, which you don't run; an open Control Center
+message naming it, else `control_center` is `{"prefix", "name", "tabs": [{"name",
+"command", "agent", "folder"}, …]}`, `""` for a tab's unset key. It applies the
+next time the user runs `corral --fresh`, which you don't run; an open Control Center
 doesn't change. A tab that can't be opened then is reported and doesn't stop
 the rest, and a program that isn't installed leaves a plain shell.
 

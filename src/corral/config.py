@@ -19,8 +19,9 @@ models are the file's [[models]]; one with a built-in's key replaces it, and
 [harnesses.<name>] can set the command that upgrades Claude Code (`claude`)
 or Codex (`codex`); corral.harnesses does the upgrading.
 
-[[control_center.tabs]] lists the tabs `corral --fresh` opens after Control
-Center's Corral tab (DEC-31); corral.ops builds them.
+[control_center] `prefix` and `name` label the workspace `corral --fresh` opens
+(DEC-61), and [[control_center.tabs]] lists the tabs it gets after its Corral
+tab (DEC-31); corral.ops builds them.
 
 `favorites` lists favorite projects as absolute or ~ paths, kept as written
 (DEC-32); corral.ops matches them against the scanned projects and changes
@@ -494,8 +495,8 @@ def reshape(current: tuple[Pane, ...], target: tuple[Pane, ...]) -> tuple[Pane, 
     return tuple(out)
 
 
-# Control Center (DEC-26): the workspace `corral --fresh` builds, and its fixed
-# first tab. Not "~", so it belongs to no project.
+# Control Center (DEC-26): the workspace `corral --fresh` builds, under the name
+# it has unless the settings say otherwise, and its fixed first tab.
 CONTROL_CENTER = "Control Center"
 CORRAL_TAB = "Corral"
 
@@ -519,14 +520,31 @@ class ControlTab:
 
 
 TAB_KEYS = ("name", "command", "agent", "folder")
+LABEL_KEYS = ("prefix", "name")
 
 
 @dataclass(frozen=True)
 class ControlCenter:
     tabs: tuple[ControlTab, ...] = ()
+    prefix: str = "🟪"  # never "" (DEC-61)
+    name: str = CONTROL_CENTER  # "" = the prefix alone
+
+    @property
+    def label(self) -> str:
+        """The workspace's label in herdr."""
+        return f"{self.prefix} {self.name}".rstrip()
+
+    def has_label(self, label: str) -> bool:
+        """Whether a workspace labelled `label` is Control Center: by its prefix,
+        so one opened before its name changed still is (DEC-61), or by the label
+        it had before there was a prefix."""
+        return label in (self.prefix, CONTROL_CENTER) or label.startswith(f"{self.prefix} ")
 
     def data(self) -> dict:
-        return {"tabs": [t.data() for t in self.tabs]}
+        return {
+            **{k: getattr(self, k) for k in LABEL_KEYS},
+            "tabs": [t.data() for t in self.tabs],
+        }
 
 
 @dataclass
@@ -642,6 +660,8 @@ def load_sidebar(path: Path | None = None, root: str | None = None) -> Config:
     data = _read(path) or {}
     cfg = Config(builtin_models=())
     _orchestrator_tab(data, cfg)
+    if "control_center" in data:
+        cfg.control_center = _control_label(_expect(data, "control_center", dict))
     _crew(data, cfg)
     return cfg
 
@@ -787,9 +807,33 @@ def check_control_tab(tab: ControlTab, others: Iterable[ControlTab], cfg: Config
         raise ConfigError("folder: expected an absolute or ~ path")
 
 
+def _control_label(table: dict) -> ControlCenter:
+    """[control_center]'s `prefix` and `name` (DEC-61), without its tabs."""
+    where = "control_center."
+    out = ControlCenter()
+    for key in LABEL_KEYS:
+        if key in table:
+            value = _expect(table, key, str, where).strip()
+            if any(ord(c) < 32 or ord(c) == 127 for c in value):
+                raise ConfigError(f"{where}{key}: expected one line of plain text")
+            out = replace(out, **{key: value})
+    if not out.prefix:
+        raise ConfigError(f"{where}prefix: it can't be blank; use a character such as 🟪")
+    if len(out.prefix.split()) > 1:
+        raise ConfigError(f"{where}prefix: '{out.prefix}' has a space in it")
+    # Alone it is the whole label, which must not be a project's (DEC-26).
+    if not out.name and (out.prefix == "~" or any(c.isalnum() for c in out.prefix)):
+        raise ConfigError(
+            f"{where}name: it can be blank only when the prefix is a symbol; '{out.prefix}' "
+            "alone could be a project's workspace"
+        )
+    return out
+
+
 def _control_center(table: dict, cfg: Config) -> ControlCenter:
-    """[[control_center.tabs]], checked in list order (DEC-31). `cfg` already
-    has its models."""
+    """[control_center]: its label, and [[control_center.tabs]] checked in list
+    order (DEC-31). `cfg` already has its models."""
+    out = _control_label(table)
     value = table.get("tabs", [])
     if not isinstance(value, list):
         raise ConfigError("control_center.tabs: expected an array of tables")
@@ -809,7 +853,7 @@ def _control_center(table: dict, cfg: Config) -> ControlCenter:
         except ConfigError as e:
             raise ConfigError(f"{where}: {e}") from None
         tabs.append(replace(tab, origin=(i, tab)))
-    return ControlCenter(tuple(tabs))
+    return replace(out, tabs=tuple(tabs))
 
 
 def from_dict(data: dict) -> Config:
@@ -1907,7 +1951,7 @@ def save(cfg: Config, path: Path) -> None:
         elif key == "utility":
             _put_utility(doc, cfg.utility)
         elif key == "control_center":
-            continue  # below: it leaves TABS_MARK in doc
+            continue  # below: it leaves TABS_MARK in doc, and works on the text
         elif isinstance(value, dict) and isinstance(doc.get(key), dict):
             default = defaults.get(key, {})
             rest = ""
@@ -1935,12 +1979,62 @@ def save(cfg: Config, path: Path) -> None:
     if new_tabs is not None:
         text = _place_tabs(text, new_tabs)
     try:
+        text = _put_control_label(text, cfg.control_center)
         written = to_data(from_dict(tomllib.loads(text)))
     except (tomllib.TOMLDecodeError, ConfigError) as e:
         raise ConfigError(f"{path}: not saved, the result wouldn't load: {e}") from e
     if written != to_data(from_dict(data)):
         raise ConfigError(f"{path}: not saved, the result wouldn't say the same settings")
     _replace_file(path, _with_endings(text, raw))
+
+
+def _put_control_label(text: str, center: ControlCenter) -> str:
+    """The dumped document with Control Center's prefix and name (DEC-61): in
+    [control_center] in the file's form, or under a header of its own, above
+    the list of tabs if the file has one."""
+    data = tomllib.loads(text).get("control_center", {})
+    if not isinstance(data, dict):
+        return text  # `save` refuses it
+    default = ControlCenter()
+    new = {
+        k: want
+        for k in LABEL_KEYS
+        if (want := getattr(center, k)) != str(data.get(k, getattr(default, k))).strip()
+    }
+    if not new:
+        return text
+    doc = _parse(text)
+    owners = [
+        (n, k, item)
+        for n, (k, item) in enumerate(doc.body)
+        if k is not None and k.key == "control_center"
+    ]
+    # [control_center] itself, not one implied by [[control_center.tabs]].
+    own = [
+        item
+        for _, k, item in owners
+        if isinstance(item, InlineTable)
+        or (isinstance(item, Table) and (k.is_dotted() or not item.is_super_table()))
+    ]
+    for key in list(new):
+        if (table := next((t for t in own if key in t), None)) is not None:
+            table[key] = new.pop(key)
+    if own:
+        for key, value in new.items():
+            _add_key(own[0], key, value)
+        return _dumps(doc)
+    lines = [f"{k} = {tomlkit.item(v).as_string()}\n" for k, v in new.items()]
+    table = "".join(["[control_center]\n", *lines])
+    if not owners:
+        above = text.rstrip("\n")
+        return f"{above}\n\n{table}" if above else table
+    mark = f"{TABS_MARK}\n"  # a whole line, or tomlkit adds a blank one after it
+    doc.body.insert(owners[0][0], (None, Whitespace(mark)))
+    before, _, after = _dumps(doc).partition(mark)
+    before, comment = _split_above(before)
+    if before.strip() and not before.endswith("\n\n"):
+        before += "\n"
+    return f"{before}{table}\n{comment}{after}"
 
 
 def _with_endings(text: str, old: str) -> str:
@@ -2077,12 +2171,17 @@ direction = "right"
 percent = 65
 git_only = true
 
-# Control Center, the workspace `corral --fresh` opens: the tabs it gets after
-# its Corral tab, in this order. Each runs a shell `command` or an `agent`
-# (a "model/effort" spec), or is a plain shell with neither. `name` is the
+# Control Center, the workspace `corral --fresh` opens. Its label is `prefix`, a
+# space and `name`. `prefix` can't be blank; with name = "" it is the whole label.
+# [control_center]
+# prefix = "🟪"
+# name = "Control Center"
+#
+# The tabs it gets after its Corral tab, in this order. Each runs a shell
+# `command` or an `agent` (a "model/effort" spec), or is a plain shell with neither. `name` is the
 # tab's label, required unless it runs an agent. `folder` is where it starts,
-# an absolute or ~ path; without it, your home directory. Changes apply at the
-# next `corral --fresh`.
+# an absolute or ~ path; without it, your home directory. Changes to the label
+# and the tabs apply at the next `corral --fresh`.
 #
 # [[control_center.tabs]]
 # name = "Monitor"

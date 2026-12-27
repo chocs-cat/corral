@@ -709,6 +709,66 @@ def test_saving_other_settings_keeps_the_control_center_tabs(tmp_path, text):
     save_text(tmp_path, text, others)
 
 
+LABEL_FORMS = {
+    **CONTROL_FORMS,
+    "none": HAND_WRITTEN,
+    "empty": "",
+    "no-newline": 'root = "~/Code"',
+    "default": config.DEFAULT_TOML,
+    "keys": '[control_center]\nprefix = "★"  # mine\nname = "Base"\n\n[crew]\ngroup = false\n',
+    "keys-below": '[[control_center.tabs]]\nname = "x"\n\n[control_center]\nprefix = "★"\n',
+    "dotted-keys": 'control_center.prefix = "★"\nscan_depth = 2\n\n[crew]\ngroup = false\n',
+    "inline-keys": 'control_center = { prefix = "★" }\nscan_depth = 2\n',
+    "bare-header": "[control_center]\n# nothing yet\n\n[crew]\ngroup = false\n",
+    "marked-models": """\
+[[models]]
+key = "a"
+tool = "claude"
+display = "A"
+
+[[control_center.tabs]]
+name = "x"
+
+[[models]]
+key = "b"
+tool = "claude"
+display = "B"
+""",
+}
+
+
+@pytest.mark.parametrize("tabs", [None, *TAB_CHANGES], ids=str)
+@pytest.mark.parametrize("text", LABEL_FORMS.values(), ids=LABEL_FORMS)
+def test_control_center_labels_reload_from_every_form(tmp_path, text, tabs):
+    """With the tabs left alone, or changed in the same save (DEC-61)."""
+
+    def edit(new: dict, tabs: str | None = None):
+        def change(c: config.Config) -> None:
+            old = c.control_center.tabs
+            if tabs in ("added", "added-unnamed", "emptied") or (tabs and len(old) == 3):
+                new["tabs"] = TAB_CHANGES[tabs](old)
+            c.control_center = replace(c.control_center, **new)
+
+        return change
+
+    out = save_text(tmp_path, text, edit({"prefix": "◆", "name": 'My "base"'}, tabs))
+    kept = [line for line in text.splitlines() if line.startswith("#") and "control" not in line]
+    if tabs is None:
+        assert all(line in out.splitlines() for line in kept)
+        assert save_text(tmp_path, out, lambda c: None) == out
+    out = save_text(tmp_path, out, edit({"name": ""}))
+    save_text(tmp_path, out, edit({"prefix": "🟪", "name": "Control Center"}))
+
+
+def test_a_control_center_label_goes_above_the_tabs(tmp_path):
+    def rename(c: config.Config) -> None:
+        c.control_center = replace(c.control_center, name="Base")
+
+    text = CONTROL_FORMS["tables"]
+    header = '[control_center]\nname = "Base"\n\n# for logs\n'
+    assert save_text(tmp_path, text, rename) == text.replace("# for logs\n", header)
+
+
 @pytest.mark.parametrize("form", ["tables", "array"])
 def test_control_center_tabs_keep_their_own_comments(tmp_path, form):
     text = save_text(tmp_path, CONTROL_FORMS[form], with_tabs(lambda t: (t[2], t[0], t[1])))

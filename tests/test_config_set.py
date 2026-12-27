@@ -48,6 +48,8 @@ NEW = {
     "agent_timeout_ms": ("300000", 300000),
     "shell_timeout_ms": ("1000", 1000),
     "utility.enabled": ("false", False),
+    "control_center.prefix": ("★", "★"),
+    "control_center.name": ("", ""),
     "harnesses.claude.command": ("claude update", "claude update"),
     "harnesses.codex.command": ("codex update", "codex update"),
     "plugin.install": ("false", False),
@@ -98,6 +100,8 @@ def test_every_key_is_saved_as_its_own_setting(run, conf, root, capsys):
         ("utility.panes", "x", "Utility tab"),
         ("utility.top", "htop", "Utility tab"),
         ("control_center.tabs", "x", "Control Center tab"),
+        ("control_center", "x", "control_center.prefix"),
+        ("control_center.prefix", " ", "can't be blank"),
     ],
 )
 def test_a_refused_change_says_why_and_writes_nothing(run, conf, capsys, key, value, says):

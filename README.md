@@ -388,7 +388,7 @@ for 💎 chocs-cat/corral
 Control Center's space, and no other, sums up all crews:
 
 ```
-● Control Center
+● 🟪 Control Center
 2 blocked
 1 question for you
 3 working · 1 idle
@@ -500,11 +500,11 @@ the herdr session it reaches; any other loses the values when it restarts.
 ### Starting fresh
 
 `corral --fresh`, run from a plain terminal, starts herdr over. It starts the
-herdr server if it isn't running, builds a `Control Center` workspace in your
-home directory with a `Corral` tab running the TUI, followed by any tabs you
-[configure](#control-centers-tabs), closes every other workspace, and
-attaches to herdr with Control Center focused. When an agent
-is working or blocked, it names them and asks before changing anything;
+herdr server if it isn't running, builds a workspace labelled
+`🟪 Control Center` (you can [change that](#control-center)) in your home directory
+with a `Corral` tab running the TUI, followed by any tabs you configure, closes
+every other workspace, and attaches to herdr with Control Center focused. When an
+agent is working or blocked, it names them and asks before changing anything;
 `--yes` skips the question. With `--json`, or no terminal to ask on, it
 can't ask, so it stops there (exit 1) unless `--yes` is given. `--dry-run` shows what it would do and changes
 nothing. It refuses to run inside herdr. Nothing it closes comes back: corral
@@ -714,7 +714,11 @@ direction = "right"
 percent = 65
 git_only = true                     # a plain shell outside a git repo
 
-[[control_center.tabs]]             # a tab `corral --fresh` opens after Corral
+[control_center]                    # the workspace `corral --fresh` opens
+prefix = "🟪"                       # in front of its name; can't be blank
+name = "Control Center"             # "" = the prefix alone
+
+[[control_center.tabs]]             # a tab it gets after Corral
 name = "Notes"
 command = "nvim todo.md"
 folder = "~/notes"                  # default: your home directory
@@ -789,7 +793,14 @@ of the six shows as *Custom*: its commands, sizes and switches are editable
 there, and its shape is changed in the file. Saving keeps the older keys
 while the layout fits them; otherwise it writes `[[utility.panes]]`.
 
-### Control Center's tabs
+### Control Center
+
+`[control_center]` sets the label of the workspace `corral --fresh` opens:
+`prefix`, a space and `name`, so `🟪 Control Center` by default. The prefix can't be
+blank or have a space in it. With `name = ""` the label is the prefix alone, which
+then has to be a symbol: `~`, letters or digits could be a project's label. corral
+knows Control Center by its prefix, so after changing that, an open one shows no
+crew counts in herdr's sidebar until the next `corral --fresh`.
 
 `[[control_center.tabs]]` lists the tabs `corral --fresh` opens in Control
 Center after its `Corral` tab, in that order. Each is one pane that runs a
@@ -801,14 +812,15 @@ the tab starts, an absolute or `~` path; without it, your home directory. An
 entry that breaks these rules is a config error, and corral exits with status
 2.
 
-The list applies at the next `corral --fresh`; a Control Center that's
-already open doesn't change. When a tab can't be opened (its folder is gone,
-its agent doesn't start), corral says so, opens the rest and finishes
+The label and the list apply at the next `corral --fresh` (or `T`); a Control
+Center that's already open doesn't change. When a tab can't be opened (its
+folder is gone, its agent doesn't start), corral says so, opens the rest and finishes
 starting over; it exits with status 1 if it doesn't attach to herdr. A
 command whose program isn't installed, or that corral can't parse (an unclosed
 quote), opens a plain shell.
 
-The settings screen's Control Center tab edits the list: add, change, remove
+The settings screen's Control Center tab has the prefix and the workspace name at
+the top, and edits the list below them: add, change, remove
 and reorder the tabs after `Corral`, which stays first. It points out a folder
 that doesn't exist, a program that isn't installed or a command it can't parse
 (in full under the list, for the highlighted tab), and refuses an entry the

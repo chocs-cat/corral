@@ -1093,7 +1093,7 @@ async def test_teardown_asks_until_a_yes_covers_everything(herdr, cfg, inside, m
         await wait_for(pilot, lambda: again.quiet_since < math.inf)  # shown
         await pilot.press("y")
         await settle(pilot, app)
-    assert [w["label"] for w in herdr.ws.values()] == [config.CONTROL_CENTER]
+    assert [w["label"] for w in herdr.ws.values()] == [config.ControlCenter().label]
     assert ["corral --root /x"] in [p["ran"] for p in herdr.panes.values()]
 
 

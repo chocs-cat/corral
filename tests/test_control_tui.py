@@ -88,6 +88,29 @@ async def save(pilot, app) -> None:
     await wait_for(pilot, lambda: not isinstance(app.screen, SettingsScreen))
 
 
+async def test_the_workspaces_label_is_edited_and_needs_a_prefix(herdr, cfg_path):
+    app = app_with(herdr, cfg_path, TABS)
+    async with app.run_test(size=(140, 50)) as pilot:
+        s = await open_tab(pilot, app)
+        prefix, name = (s.query_one(f"#control-{k}", Input) for k in ("prefix", "name"))
+        assert (prefix.value, name.value) == ("🟪", "Control Center")
+        assert prefix.region.y < name.region.y < s.query_one("#control-table").region.y
+
+        before = cfg_path.read_text()
+        prefix.value, name.value = " ", "Base"
+        await pilot.press("ctrl+s")
+        await wait_for(pilot, lambda: bool(app._notifications))
+        assert "can't be blank" in next(iter(app._notifications)).message
+        assert app.screen is s
+        assert cfg_path.read_text() == before
+
+        prefix.value = "★"
+        await save(pilot, app)
+        assert app.cfg.control_center.label == "★ Base"
+    saved = config.load_file(cfg_path).control_center
+    assert (saved.label, len(saved.tabs)) == ("★ Base", 2)
+
+
 async def test_a_list_made_in_the_screen_is_what_fresh_builds(herdr, cfg_path, root, home):
     app = app_with(herdr, cfg_path)
     async with app.run_test(size=(140, 50)) as pilot:

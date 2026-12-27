@@ -23,7 +23,7 @@ from pathlib import Path
 import tomlkit
 
 from corral import __version__, labels, releases
-from corral.config import CONTROL_CENTER, Config, expand_user
+from corral.config import Config, expand_user
 from corral.crew import Crew, Worker
 from corral.herdr import Agent, Pane, Snapshot
 
@@ -283,7 +283,7 @@ def spaces(crews: list[Crew], snap: Snapshot, cfg: Config) -> dict[str, dict[str
         else:
             values[GOAL] = last.goal
     for w in snap.workspaces:
-        if w.label == CONTROL_CENTER:
+        if cfg.control_center.has_label(w.label):
             out[w.id] |= _count(_everyone(crews), snap)
             out[w.id][QUESTIONS] = _questions(_everyone(crews))
     if snap.workspaces:
