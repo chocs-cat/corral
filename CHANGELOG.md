@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/chocs-cat/corral/compare/v0.26.0...v0.27.0) (2026-12-28)
+
+
+### Features
+
+* **tui:** take the look catkit-py shares, with a dark and a light theme ([#321](https://github.com/chocs-cat/corral/issues/321)) ([88bb2f6](https://github.com/chocs-cat/corral/commit/88bb2f6cc5323009658ca213f37b16aa37870c65)), refs [#319](https://github.com/chocs-cat/corral/issues/319)
+
 ## [0.26.0](https://github.com/chocs-cat/corral/compare/v0.25.0...v0.26.0) (2026-12-27)
 
 
