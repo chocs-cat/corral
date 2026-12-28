@@ -13,16 +13,16 @@ and act with single keys, or the CLI (with `--json`) for scripts and coding
 agents.
 
 ```
-                                     corral 0.4.0 • ~/Code
+                                   Ω corral 0.4.0 • ~/Code
 ────────────────────────────────────────────────────┬───────────────────────────────────────────
   Project               WS  Agents        Branch    │ shop/api
 ○   ~                                               │ ~/Code/shop/api
 ●   blog                w2  ● Sonnet med  main      │
 ○ ▾ shop                                  main      │ kind     git repo, nested in the shop repo
-● ├─ api                w1  ● Opus xhi    develop   │ branch   develop  2 changed
+◐ ├─ api                w1  ◐ Opus xhi    develop   │ branch   develop  2 changed
 ○ ├─ infra                                main      │
 ○ └─ web                                  feat/cart │ workspace w1 'shop/api'  2 tabs
-○ ▸ Archive/ · 3 repos                              │   ● Opus•xhigh  working  claude-opus-xhigh
+○ ▸ Archive/ · 3 repos                              │   ◐ Opus•xhigh  working  claude-opus-xhigh
 ○   dotfiles                              master    │
 ────────────────────────────────────────────────────┴───────────────────────────────────────────
 $ up blog --no-focus
@@ -30,9 +30,9 @@ workspace w2 'blog' -> /Users/you/Code/blog
   added  blog (yazi / shell / lazygit)
   added  Sonnet•medium (claude-sonnet-medium, w2:p4)
 ready: w2
-  done
+  ✓ done
 ────────────────────────────────────────────────────────────────────────────────────────────────
-space Fold  o Go  a Add agent  c Command  u Utility  s Stop  x Close WS  r Reveal  / Filter  g Refresh  U Upgrades  , Settings
+o Go a Add agent s Stop x Close WS c Command                            ? Keys , Settings q Quit
 ```
 
 ## Install
