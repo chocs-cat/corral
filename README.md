@@ -622,7 +622,7 @@ answered. If you open another dialog or screen before the question for `x`,
 | `/` | filter the list by path: enter or `↓` goes to the list, esc clears the filter |
 | `ctrl+d` `ctrl+u` | scroll the project's details down or up |
 | `g` | refresh |
-| `q` | quit; `ctrl+q` does so from any screen, and asks first when Settings has unsaved changes. corral doesn't quit while it is installing or upgrading something |
+| `q` | quit; `ctrl+q` does so from any screen, and asks first when Settings has unsaved changes. Favorites and a theme you just chose are saved first. corral doesn't quit while it is installing or upgrading something |
 | `?` | list every key |
 | `U` | upgrades: corral's, Claude Code's and Codex's versions, and upgrading them; herdr's integrations when missing or out of date |
 | `,` | settings |

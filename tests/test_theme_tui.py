@@ -102,6 +102,42 @@ async def test_picks_are_saved_in_order(herdr, file, held):
     assert config.load_file(file).tui_theme == "light"
 
 
+async def test_quitting_waits_for_every_save_asked_for(herdr, root, file, held):
+    """The first is being written, the others wait behind it (#324)."""
+    began, gate, saved = held
+    app = app_for(herdr, file)
+    async with app.run_test(size=SIZE, notifications=True) as pilot:
+        await settle(pilot, app)
+        await pick(pilot, app, "light")
+        await wait_for(pilot, began.is_set)
+        await pick(pilot, app, "dark")
+        app.move_to("courses")
+        await pilot.press("f", "q", "q")
+        await wait_for(
+            pilot, lambda: app._exit or any("saved" in n.message for n in app._notifications)
+        )
+        assert not app._exit
+        gate.set()
+        await wait_for(pilot, lambda: app._exit)
+    assert saved == ["light", "dark"]
+    now = config.load_file(file)
+    assert (now.tui_theme, now.favorites) == ("dark", (str(root / "courses"),))
+
+
+async def test_a_save_that_fails_while_quitting_is_said_in_the_terminal(herdr, file, held):
+    began, gate, _ = held
+    app = app_for(herdr, file)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot, app)
+        await pick(pilot, app, "light")
+        await wait_for(pilot, began.is_set)
+        file.write_text("[nope\n")
+        await pilot.press("q")
+        gate.set()
+        await wait_for(pilot, lambda: app._exit)
+        assert "Theme not saved" in " ".join(str(r) for r in app._exit_renderables)
+
+
 async def test_a_pick_that_cant_be_saved_stays_on_and_says_so(herdr, file):
     app = app_for(herdr, file)
     async with app.run_test(size=SIZE, notifications=True) as pilot:

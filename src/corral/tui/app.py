@@ -149,6 +149,9 @@ DOING = {
     "upgrades-check-herdr": "checking herdr's integrations",
 }
 
+# The worker groups that save what was chosen at once, one at a time.
+SAVES = ("favorites", "theme")
+
 
 # --- app ---------------------------------------------------------------------
 
@@ -788,9 +791,9 @@ class CorralApp(LookApp):
         self.save_theme(theme)
 
     @work(group="theme")
-    async def save_theme(self, theme: str) -> None:
+    async def save_theme(self, theme: str) -> str:
         """Save a picked theme at once, off the event loop. When that fails, the
-        theme stays on for this session."""
+        theme stays on for this session. Returns why it failed, or ""."""
         async with self.save_lock:  # in the order of the picks
             try:
                 await asyncio.to_thread(
@@ -798,8 +801,9 @@ class CorralApp(LookApp):
                 )
             except (ConfigError, OSError) as e:
                 self.notify(str(e), title="Theme not saved", severity="error", markup=False)
-                return
+                return f"Theme not saved: {e}"
             self.cfg.tui_theme = theme
+        return ""
 
     # upgrades
 
@@ -879,14 +883,32 @@ class CorralApp(LookApp):
         elif any(isinstance(s, SettingsScreen) and s.unsaved() for s in self.screen_stack):
             self.push_screen(QuitQuestion(), self.quit_unsaved)
         else:
-            self.exit()
+            self.quit_once_saved()
 
     def quit_unsaved(self, yes: bool | None) -> None:
         """Quit without saving, unless an installer began while that was asked."""
         if yes and (why := self.cant_quit()):
             self.notify(why, severity="warning")
         elif yes:
-            self.exit()
+            self.quit_once_saved()
+
+    @work(group="quit")
+    async def quit_once_saved(self) -> None:
+        """Quit when the favorites and themes chosen so far are saved: they are
+        saved one at a time, and quitting would drop those still waiting (#324).
+        One that fails now is said in the terminal, as the screen is gone."""
+        me = get_current_worker()
+        if any(w.group == "quit" and w is not me and not w.is_finished for w in self.workers):
+            return  # the key again: a new worker in its place would cancel the saves
+        failed: list[str] = []
+        await self.caught_up()  # a theme just chosen in the palette
+        while saves := [w for w in self.workers if w.group in SAVES and not w.is_finished]:
+            self.notify("corral quits once your last changes are saved")
+            failed += filter(None, await asyncio.gather(*(w.wait() for w in saves)))
+        if why := self.cant_quit():  # an upgrade began meanwhile
+            self.notify(why, severity="warning")
+        else:
+            self.exit(message=Text("\n".join(failed)) if failed else None)
 
     def action_help_quit(self) -> None:
         self.notify("Press ctrl+q to quit corral", title="Do you want to quit?")
@@ -1776,11 +1798,11 @@ class CorralApp(LookApp):
     @work(group="favorites")
     async def save_favorites(
         self, rel: str, step: int | None, among: set[str] | None = None
-    ) -> None:
+    ) -> str:
         """Add or remove `rel` as a favorite (`step` None), or move it a place
         (`step` -1 or 1) among those the filter shows (`among`), saving the
         file's list off the event loop. A failed save is reported and changes
-        nothing; the cursor follows the row."""
+        nothing; the cursor follows the row. Returns why it failed, or ""."""
         async with self.save_lock:  # one save at a time, in key order
             if step is None:
                 remove = rel in self.favs
@@ -1800,15 +1822,16 @@ class CorralApp(LookApp):
             r = res.results[0]
             if r.action == "failed":
                 self.notify(r.error, title=f"Couldn't change {rel}", severity="error", markup=False)
-                return
+                return f"Couldn't change {rel}: {r.error}"
             if r.action == "unchanged":
-                return
+                return ""
             self.cfg.favorites = tuple(res.favorites)
             self.favs = await asyncio.to_thread(ops.favorite_projects, self.cfg, self.scan_tree)
             self.list_projects()
         with contextlib.suppress(NoMatches):  # the app quit while saving
             self.render_table()
             self.move_to(rel)
+        return ""
 
 
 # busy keys for what is no project's row: what works on many workspaces, then
