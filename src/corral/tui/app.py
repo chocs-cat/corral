@@ -16,10 +16,20 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TypeVar, cast
 
+from catkit_py.tui import (
+    STYLES,
+    BarKeys,
+    Brand,
+    FixedHeader,
+    KeysBar,
+    KeysPanel,
+    LookApp,
+    status,
+)
 from rich.style import Style
 from rich.text import Text
 from textual import on, work
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.content import Content
@@ -29,7 +39,6 @@ from textual.events import Click, Key
 from textual.notifications import Notification, Notify
 from textual.widgets import (
     DataTable,
-    Header,
     Input,
     RichLog,
     Static,
@@ -62,8 +71,7 @@ from corral.tui.dialogs import (
     Question,
     StopPicker,
 )
-from corral.tui.keys import WIDE, KeysBar, KeysPanel
-from corral.tui.mouse import left_only
+from corral.tui.keys import DETAILS, DETAILS_DOWN, GROUPS, MOUSE, MOVE, MOVE_UP, RIGHT
 from corral.tui.settings import QuitQuestion, SettingsScreen
 from corral.tui.upgrades import ONE_AT_A_TIME, STILL_UPGRADING, Standstill, UpgradeScreen
 
@@ -78,19 +86,22 @@ __all__ = [
     "run",
 ]
 
-STATUS_STYLE = {
-    "working": "yellow",
-    "idle": "green",
-    "blocked": "bold red",
-    "done": "cyan",
-    "unknown": "dim",
-    "exited": "dim",  # red is for blocked, which needs someone
+# Each agent state's status in the shared look, and its glyph, "" being the
+# status's own (DEC-62).
+AGENT_STATUS = {
+    "working": ("busy", ""),
+    "idle": ("muted", "●"),
+    "done": ("ok", ""),
+    "blocked": ("error", "!"),
+    "exited": ("muted", ""),
+    "unknown": ("muted", "?"),
 }
 RESCAN_SECONDS = 30.0
 RELEASE_SECONDS = 5.0  # between reads of what is known of corral's releases
 MARK = " ↑ "  # before a newer release, in the header
 BRANCH_WIDTH = 18
 T = TypeVar("T")
+LEFT_BUTTON = 1
 FOLD = "fold"  # in the style of a fold marker, for a click to know it by
 
 
@@ -100,8 +111,15 @@ class NodeState:
     agents: list[AgentTab] = field(default_factory=list)
 
 
-def status_text(status: str) -> Text:
-    return Text("○" if status == "exited" else "●", style=STATUS_STYLE.get(status, "dim"))
+def agent_status(state: str, text: str = "") -> Text:
+    """The glyph of an agent's state, then `text`, in the state's colour."""
+    word, glyph = AGENT_STATUS.get(state, AGENT_STATUS["unknown"])
+    return status(word, text, glyph)
+
+
+def outcome(ok: bool) -> Text:
+    """The log's last line about what ran."""
+    return Text("  ").append_text(status("ok", "done") if ok else status("error", "failed"))
 
 
 class Threads(ThreadPoolExecutor):
@@ -125,6 +143,7 @@ DOING = {
     "herdr": "updating herdr's sidebar",
     "herdr-change": "changing herdr's config",
     "favorites": "saving your favorites",
+    "theme": "saving the theme",
     "upgrades-check": "checking Claude Code's and Codex's versions",
     "upgrades-check-corral": "checking corral's version",
     "upgrades-check-herdr": "checking herdr's integrations",
@@ -138,7 +157,8 @@ class ProjectTable(DataTable):
     """DataTable whose left/right fold the tree instead of moving columns.
 
     With the mouse, a click selects the row, whatever the column, a double click
-    builds its project's workspace, and a click on a fold marker folds or unfolds (DEC-45)."""
+    builds its project's workspace, and a click on a fold marker folds or unfolds. Only
+    the left button does any of it (DEC-45)."""
 
     clicked: str | None = None  # the project a second click would open
 
@@ -168,7 +188,7 @@ class ProjectTable(DataTable):
         # By project, not by place: a refresh between two clicks can move rows.
         before, self.clicked = self.clicked, None
         row = event.style.meta.get("row", -1)
-        if not left_only(event) or not self.is_valid_row_index(row):
+        if event.button != LEFT_BUTTON or not self.is_valid_row_index(row):
             return
         self.move_cursor(row=row)
         if event.style.meta.get(FOLD):
@@ -197,55 +217,28 @@ class Details(VerticalScroll, can_focus=False):
     them, and the project list keeps the focus, as with the log (DEC-52)."""
 
 
-class FixedHeader(Header):
-    """A Header that stays one line: Textual's grows taller on click."""
-
-    def on_click(self, event: Click) -> None:
-        event.prevent_default()  # stops Header's own handler, later in the MRO
-
-
-class CorralApp(App):
+class CorralApp(LookApp):
     TITLE = "corral"
-    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (100, "-medium"), (WIDE, "-wide")]
-    VERTICAL_BREAKPOINTS = [(0, "-short"), (30, "-tall")]
+    BRAND = Brand("corral", "Ω", accent="#c9813d", accent_light="#84491a")
     CSS = """
     #filter { display: none; }
     #filter.visible { display: block; }
     #main { height: 1fr; }
     #projects { width: 3fr; }
-    #details { width: 2fr; padding: 0 1; border-left: solid $panel; }
+    #details { width: 2fr; }
     #details-text { height: auto; }
-    #log { height: 10; border-top: solid $panel; }
+    #log { height: 10; }
     .-short #log { height: 5; }  /* DEC-52 */
-    /* Every screen's keys; at 80 columns the main one's need them all. */
-    Footer { height: 3; padding: 1 0; }
-    .-medium Footer { padding: 1 2; }
-    .-wide Footer { padding: 1 3; }
-    .-wide FooterKey { margin-right: 2; }
-    .-wide KeysBar FooterKey { margin-right: 3; }
-    .-wide KeysBar FooterKey.-joined, .-wide KeysBar FooterKey.-end { margin-right: 0; }
-    .-short Footer { height: 1; padding: 0; }
-    .-short.-medium Footer { padding: 0 2; }
-    .-short.-wide Footer { padding: 0 3; }
     #error { display: none; background: $error; color: $text; padding: 0 1; }
     #error.visible { display: block; }
-    ModalScreen { align: center middle; }
-    .dialog {
-        width: 76; height: auto; max-height: 90%;
-        border: thick $accent; background: $surface; padding: 1 2;
-    }
-    .dialog.wide { width: 90%; max-width: 120; }
-    .dialog .title { width: 100%; margin-bottom: 1; }  /* the width wraps it */
-    .dialog > .title { dock: top; }
-    /* On a dialog, messages go to the top: its keys and buttons are at its foot. */
-    ModalScreen ToastRack { dock: top; align: right top; margin-bottom: 0; }
     #picker { height: 12; max-height: 100%; }
     #picker OptionList { width: 1fr; height: 100%; }
     #agents, #commands { height: auto; max-height: 100%; }
+    .form EditorFoot > .row { margin-top: 0; }  /* right below the error line */
     """
 
     BINDINGS = [
-        # The label is for the keys bar, the tooltip for the ? panel (tui/keys.py).
+        # The label is for the keys bar, the tooltip for the ? panel (catkit_py.tui).
         # The list has its own enter (row_selected); this one is for the keys bar
         # and the panel.
         Binding(
@@ -289,8 +282,16 @@ class CorralApp(App):
         Binding(
             "f", "favorite", "Favorite", tooltip="Add the project to the favorites, or take it off"
         ),
-        Binding("K,shift+up", "move_favorite(-1)", "Move up", tooltip="Move a favorite up"),
-        Binding("J,shift+down", "move_favorite(1)", "Move down", tooltip="Move a favorite down"),
+        Binding(
+            "K,shift+up", "move_favorite(-1)", "Move up", tooltip="Move a favorite up", group=MOVE
+        ),
+        Binding(
+            "J,shift+down",
+            "move_favorite(1)",
+            "Move down",
+            tooltip="Move a favorite down",
+            group=MOVE,
+        ),
         # priority: acted on before the next key is handed to what has the focus
         Binding(
             "slash",
@@ -299,8 +300,20 @@ class CorralApp(App):
             tooltip="Filter the list by path; enter or ↓ goes to it",
             priority=True,
         ),
-        Binding("ctrl+d", "scroll_details(1)", "Details down", tooltip="Scroll the details down"),
-        Binding("ctrl+u", "scroll_details(-1)", "Details up", tooltip="Scroll the details up"),
+        Binding(
+            "ctrl+d",
+            "scroll_details(1)",
+            "Details down",
+            tooltip="Scroll the details down",
+            group=DETAILS,
+        ),
+        Binding(
+            "ctrl+u",
+            "scroll_details(-1)",
+            "Details up",
+            tooltip="Scroll the details up",
+            group=DETAILS,
+        ),
         Binding("g", "rescan", "Refresh", tooltip="Refresh the projects and their workspaces"),
         Binding(
             "U",
@@ -326,7 +339,7 @@ class CorralApp(App):
         look: bool = True,
         tui_command: str = "corral",
     ) -> None:
-        super().__init__()
+        super().__init__(look_theme=cfg.tui_theme)
         self.cfg = cfg
         self.tui_command = tui_command  # what a new Control Center runs (DEC-60)
         self.look = look  # whether to look_around at start
@@ -352,7 +365,7 @@ class CorralApp(App):
         self.center_lock = asyncio.Lock()  # a refresh of the open one
         self.inactive: set[str] = set()  # the workspaces without an open agent session
         self.scanned = False
-        self.favorites_lock = asyncio.Lock()  # a save, or a rescan reading the list
+        self.save_lock = asyncio.Lock()  # a favorite or the theme, or a rescan reading the list
         # The plugin look at start (DEC-33): "" until it starts, then
         # looking, waiting (to ask, behind another screen), asking, done.
         self.plugin_look_state = ""
@@ -373,7 +386,7 @@ class CorralApp(App):
 
     def format_title(self, title: str, sub_title: str) -> Content:
         name, mark, newer = title.partition(MARK)
-        shown = Content.assemble(name, mark[:1], (mark[1:] + newer, "bold $warning"))
+        shown = Content.assemble(name, mark[:1], (mark[1:] + newer, "bold $status-warn"))
         if not sub_title:
             return shown
         return Content.assemble(shown, (f" {labels.BULLET} ", "dim"), (sub_title, "dim"))
@@ -384,10 +397,17 @@ class CorralApp(App):
         yield FilterBox(placeholder="filter projects (matches the path)…", id="filter")
         with Horizontal(id="main"):
             yield ProjectTable(id="projects", cursor_type="row", zebra_stripes=True)
-            with Details(id="details"):
+            with Details(id="details", classes="divided-left"):
                 yield Static(id="details-text")
-        yield Log(id="log", markup=False, highlight=False, wrap=True, max_lines=2000)
-        yield KeysBar(self.main_keys(), self.useful_actions, self.filter_keys)
+        yield Log(
+            id="log",
+            classes="divided-top",
+            markup=False,
+            highlight=False,
+            wrap=True,
+            max_lines=2000,
+        )
+        yield KeysBar(self.main_keys(), self.bar_keys)
 
     def on_mount(self) -> None:
         asyncio.get_running_loop().set_default_executor(self.threads)
@@ -438,7 +458,7 @@ class CorralApp(App):
     )  # fmt: skip
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        # False: disabled. What the keys bar shows is useful_actions' business.
+        # False: disabled. What the keys bar shows is bar_keys' business.
         if action in self.MAIN_SCREEN_ACTIONS and len(self.screen_stack) > 1:
             return False
         if action == "command_palette" and self.standstill:
@@ -464,38 +484,43 @@ class CorralApp(App):
         )
         return list(Binding.make_bindings([*ProjectTable.BINDINGS, *CorralApp.BINDINGS, palette]))
 
-    def useful_actions(self) -> list[str]:
-        """What the keys bar shows besides its fixed keys: the actions that
-        would do something on the selected row or in the current state, the
-        first ones kept when the bar is short of room. It disables nothing."""
+    def bar_keys(self) -> BarKeys:
+        """What the keys bar shows: at its ends always the same keys, but for Go,
+        which takes the place of Open on a project whose workspace is open. Between
+        them, the actions that would do something on the selected row or in the
+        current state, the first ones kept when the bar is short of room. While the
+        filter has the focus, its keys only. It disables nothing."""
         out: list[str] = []
         try:
             p = self.current()
             filtering = self.query_one("#filter", Input).has_class("visible")
         except NoMatches:  # before the list is mounted
-            return out
+            return BarKeys()
         s = self.st(p.rel) if p else NodeState()
         if filtering:
             out.append("clear_filter")
-        if s.ws:
-            out.append("go_to")  # in the place of Open
         if any(a.running and a.pane_id for a in s.agents):
             out.append("stop")
         if s.ws and s.ws.id != self.self_ws:  # its own workspace it won't close
             out.append("close_ws")
         if p and p.rel in self.favs:
-            out.append("move_favorite")
+            out.append(MOVE_UP)  # and down: they are a group
         if p and self.shown_children(p.rel) and not self.filter_text:
             out.append("toggle_fold")
         if self.query_one(Details).show_vertical_scrollbar:
-            out.append("scroll_details")
+            out.append(DETAILS_DOWN)
         if self.self_ws and any(w != self.self_ws for w in self.inactive):
             out.append("close_inactive")
         if p and self.cfg.favorite_commands:  # late: it takes no other key's room
             out.append("add_command")
         if self.release:
             out.append("upgrades")
-        return out
+        return BarKeys(
+            left=("go_to" if s.ws else "open", "add_agent"),
+            useful=out,
+            right=RIGHT,
+            only=self.filter_keys(),
+        )
 
     def filter_keys(self) -> list[Binding]:
         """What the keys bar shows instead while the filter has the focus,
@@ -508,7 +533,7 @@ class CorralApp(App):
         return []
 
     def action_keys(self) -> None:
-        self.push_screen(KeysPanel(self.main_keys()))
+        self.push_screen(KeysPanel(self.main_keys(), GROUPS, {"Mouse": MOUSE}))
 
     # what corral offers at every start, in the background: one question at most
 
@@ -751,6 +776,31 @@ class CorralApp(App):
                 markup=n.markup,
             )
 
+    # the theme (DEC-62)
+
+    def search_themes(self) -> None:
+        """The palette's list of themes, unless corral began to upgrade itself
+        after *Theme* was chosen: a pick would be saved under the installer."""
+        if not self.standstill:
+            super().search_themes()
+
+    def look_theme_picked(self, theme: str) -> None:
+        self.save_theme(theme)
+
+    @work(group="theme")
+    async def save_theme(self, theme: str) -> None:
+        """Save a picked theme at once, off the event loop. When that fails, the
+        theme stays on for this session."""
+        async with self.save_lock:  # in the order of the picks
+            try:
+                await asyncio.to_thread(
+                    ops.set_setting, self.herdr, "tui.theme", theme, self.config_path
+                )
+            except (ConfigError, OSError) as e:
+                self.notify(str(e), title="Theme not saved", severity="error", markup=False)
+                return
+            self.cfg.tui_theme = theme
+
     # upgrades
 
     def action_upgrades(self) -> None:
@@ -762,6 +812,13 @@ class CorralApp(App):
     def stand_still(self) -> None:
         """Start nothing more. The timers go on, and do nothing."""
         self.standstill = True
+
+    async def caught_up(self) -> None:
+        """Wait until what is queued for the app, as the palette queues the
+        command that was chosen, has begun, so that `unfinished` knows of it."""
+        begun = asyncio.Event()
+        self.call_later(begun.set)
+        await begun.wait()
 
     def unfinished(self) -> list[str]:
         """What the app is still doing, but for the worker that asks, in words;
@@ -950,7 +1007,7 @@ class CorralApp(App):
         # only that key, so the session's root override stays (DEC-5). Under
         # the lock, so a list read before a favorites key saves can't be shown
         # after it (#106).
-        async with self.favorites_lock:
+        async with self.save_lock:
             with contextlib.suppress(ConfigError):  # a file that won't load: keep ours
                 file_cfg = await asyncio.to_thread(config.load_file, self.config_path)
                 if file_cfg.path:  # and no file at all, too
@@ -1081,18 +1138,18 @@ class CorralApp(App):
         for p, prefix in self.rows():
             s = self.st(p.rel)
             if p.rel in self.busy:
-                dot = Text("⟳", style="bold magenta")
+                dot = status("busy")
             elif s.ws:
-                dot = status_text(s.ws.agent_status or "unknown")
+                dot = agent_status(s.ws.agent_status or "unknown")
             else:
-                dot = Text("○", style="dim")
+                dot = status("muted")
 
             fav = p.rel in self.favs
             # with favorites, a gutter for their star; without, the list as before
             # (styled on its own: a base style would colour the whole cell, #153)
             name = Text()
             if self.favs:
-                name.append("★ " if fav else "  ", style="yellow")
+                name.append("★ " if fav else "  ", style=STYLES["warn"])
             name.append(prefix, style="dim")
             has_kids = bool(self.shown_children(p.rel))
             folded = has_kids and not (filtering or p.rel in self.expanded)
@@ -1109,14 +1166,14 @@ class CorralApp(App):
                 name.append(f" · {self.below(p)}", style="dim")
                 n_open = self.subtree_open(p.rel) - (1 if s.ws else 0)
                 if n_open:
-                    name.append(f" · {n_open} open", style="green")
+                    name.append(f" · {n_open} open")
 
             agents = Text()
             # only what runs: a tab whose agent exited is listed in the details
             for i, a in enumerate(a for a in s.agents if a.running):
                 if i:
                     agents.append("  ")
-                agents.append_text(status_text(a.status))
+                agents.append_text(agent_status(a.status))
                 agents.append(" " + labels.short(a.label))
             branch = p.branch
             if len(branch) > BRANCH_WIDTH:
@@ -1234,9 +1291,9 @@ class CorralApp(App):
         if p.is_repo:
             dirty = await asyncio.to_thread(_git_dirty_count, p.path)
             t.append("branch   ")
-            t.append(p.branch or "?", style="cyan")
+            t.append(p.branch or "?")
             if dirty:
-                t.append(f"  {dirty} changed", style="yellow")
+                t.append(f"  {dirty} changed", style=STYLES["warn"])
             t.append("\n")
         t.append("\n")
         if s.ws:
@@ -1247,9 +1304,10 @@ class CorralApp(App):
                 t.append("  no agent tabs\n", style="dim")
             for a in s.agents:
                 t.append("  ")
-                t.append_text(status_text(a.status))
+                state = agent_status(a.status)
+                t.append_text(state)
                 t.append(f" {a.label}  ")
-                t.append(a.status, style=STATUS_STYLE.get(a.status, "dim"))
+                t.append(a.status, style=state.style)
                 if a.name:
                     t.append(f"  {a.name}", style="dim")
                 t.append("\n")
@@ -1300,7 +1358,7 @@ class CorralApp(App):
     # running operations
 
     def log_line(self, line: str, error: bool = False) -> None:
-        self.query_one("#log", RichLog).write(Text(line, style="red" if error else ""))
+        self.query_one("#log", RichLog).write(Text(line, style=STYLES["error"] if error else ""))
 
     def _reporter(self):
         def report(line: str, error: bool = False) -> None:
@@ -1377,9 +1435,7 @@ class CorralApp(App):
             ok = False
         finally:
             self.busy.discard(rel)
-        self.query_one("#log", RichLog).write(
-            Text("  done" if ok else "  failed", style="green" if ok else "red")
-        )
+        self.query_one("#log", RichLog).write(outcome(ok))
         self.action_refresh()
 
     async def plan(self, fn, *args, **kwargs) -> tuple[bool, str]:
@@ -1701,10 +1757,10 @@ class CorralApp(App):
         log.write(Text(f"$ reveal {p.rel}", style="bold"))
         res = await asyncio.to_thread(ops.reveal_folder, p.path, report=self._reporter())
         if res.action == "failed":
-            log.write(Text("  failed", style="red"))
+            log.write(outcome(False))
             self.notify(res.error, title=f"Couldn't reveal {p.rel}", severity="error", markup=False)
         else:
-            log.write(Text("  done", style="green"))
+            log.write(outcome(True))
 
     # favorites (DEC-32)
 
@@ -1725,7 +1781,7 @@ class CorralApp(App):
         (`step` -1 or 1) among those the filter shows (`among`), saving the
         file's list off the event loop. A failed save is reported and changes
         nothing; the cursor follows the row."""
-        async with self.favorites_lock:  # one save at a time, in key order
+        async with self.save_lock:  # one save at a time, in key order
             if step is None:
                 remove = rel in self.favs
                 res = await asyncio.to_thread(

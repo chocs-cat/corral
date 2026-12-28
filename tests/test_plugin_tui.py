@@ -7,10 +7,10 @@ import shutil
 from pathlib import Path
 
 import pytest
+from catkit_py.tui import KeysPanel
 
 from corral import __version__, config, plugin
 from corral.tui.app import CorralApp, PluginOffer
-from corral.tui.keys import KeysPanel
 from corral.tui.settings import SettingsScreen
 from tests.harness_stub import make
 from tests.tui_helpers import settle, wait_for

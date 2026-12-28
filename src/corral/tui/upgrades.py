@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, cast
 
 from catkit_py import selfupgrade
 from catkit_py.selfupgrade import UpgradeResult
+from catkit_py.tui import STYLES, KeyHints, status
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult, SuspendNotSupported
@@ -29,13 +30,12 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Label, Static
+from textual.widgets import Button, Footer, Label, Static
 
 from corral import __version__, config, harnesses, ops, releases
 from corral.config import Config
 from corral.herdr import HerdrError, Integration
-from corral.tui.dialogs import Confirm, DialogBody, KeyHints
-from corral.tui.mouse import Button, Footer
+from corral.tui.dialogs import Confirm
 
 if TYPE_CHECKING:
     from corral.tui.app import CorralApp
@@ -48,37 +48,37 @@ ONE_AT_A_TIME = "corral is still installing or upgrading something -- try again 
 def harness_status(st: harnesses.HarnessStatus, checking: bool = False) -> Text:
     """The installed version, and the latest version out."""
     if not st.installed:
-        return Text.assemble(("✗ not installed", "yellow"), (f"  see {st.homepage}", "dim"))
+        return Text.assemble(status("warn", "not installed"), (f"  see {st.homepage}", "dim"))
     if checking:
         newest = ("checking for a newer version…", "dim")
     elif st.outdated:
-        newest = (f"→ {st.latest} available", "yellow")
+        newest = (f"→ {st.latest} available", STYLES["warn"])
     elif st.outdated is False:
-        newest = ("the latest", "green")
+        newest = ("the latest", STYLES["ok"])
     else:
         newest = ("couldn't check for a newer version", "dim")
-    return Text.assemble((f"✓ {st.version or 'unknown version'}", "green"), " ", newest)
+    return Text.assemble(status("ok", st.version or "unknown version"), " ", newest)
 
 
 def corral_status(mine: UpgradeResult | None) -> Text:
     """The version of the corral that is running, the installed one when that is
     another, and the latest one its install can get; None while that is looked up."""
-    here = f"✓ {__version__}"
+    here = __version__
     if mine and mine.before != __version__:
         here += f" running, {mine.before} installed"
     if mine is None:
         newest = ("checking for a newer version…", "dim")
     elif mine.action == "planned":
-        newest = (f"→ {mine.latest} available", "yellow")
+        newest = (f"→ {mine.latest} available", STYLES["warn"])
     elif releases.older_copy(mine):
-        newest = ("this is an older copy: quit and start corral again", "yellow")
+        newest = ("this is an older copy: quit and start corral again", STYLES["warn"])
     elif mine.action == "current":
-        newest = ("the latest", "green")
+        newest = ("the latest", STYLES["ok"])
     elif mine.action == "unsupported":
-        newest = (mine.error, "yellow")
+        newest = (mine.error, STYLES["warn"])
     else:
-        newest = (mine.error, "red")
-    return Text.assemble((here, "green"), " ", newest)
+        newest = (mine.error, STYLES["error"])
+    return Text.assemble(status("ok", here), " ", newest)
 
 
 class Standstill(ModalScreen[None]):
@@ -99,7 +99,7 @@ class Standstill(ModalScreen[None]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Label("Upgrading corral", classes="title")
-            with DialogBody():
+            with VerticalScroll(classes="body"):
                 yield Static(id="standstill-text", markup=False)
             yield KeyHints(("esc: cancel", "cancel"), classes="dim cancel")
             yield KeyHints(("enter: restart corral", "restart"), classes="restart")
@@ -181,7 +181,6 @@ class UpgradeScreen(Screen[None]):
 
     DEFAULT_CSS = """
     UpgradeScreen { layout: vertical; }
-    UpgradeScreen #upgrades-title { padding: 0 1; background: $panel; width: 1fr; }
     UpgradeScreen #upgrades-body { height: 1fr; padding: 1 2; }
     UpgradeScreen .note { color: $text-muted; height: auto; margin-bottom: 1; }
     UpgradeScreen .note.harnesses { margin-top: 2; margin-bottom: 0; }
@@ -211,7 +210,7 @@ class UpgradeScreen(Screen[None]):
         return cast("CorralApp", self.app)
 
     def compose(self) -> ComposeResult:
-        yield Static("[b]Upgrades[/b]", id="upgrades-title")
+        yield Static("Upgrades", id="upgrades-title", classes="title-bar")
         with VerticalScroll(id="upgrades-body"):
             yield Static(
                 "corral is upgraded the way it was installed, then restarts here. Your "
@@ -230,7 +229,9 @@ class UpgradeScreen(Screen[None]):
                 with Horizontal(classes="row"):
                     yield Label("Command", classes="field")
                     lines = [selfupgrade.by_hand(self.install, c) for c in self.install.commands]
-                    yield Static(Text("\n".join(lines), style="cyan"), id="u-corral-command")
+                    yield Static(
+                        Text("\n".join(lines), style=STYLES["muted"]), id="u-corral-command"
+                    )
             with Horizontal(classes="upgrade-row"):
                 yield Button("Upgrade corral", id="u-corral-upgrade", classes="hidden")
             yield Static(
@@ -321,7 +322,7 @@ class UpgradeScreen(Screen[None]):
             cant = "may not" if outdated else "can't"
             self.query_one(f"#u-{h.name}-integration", Static).update(
                 Text.assemble(
-                    (f"✗ {state}", "yellow"),
+                    status("warn", state),
                     (f"  herdr {cant} resume its conversations after a restart", "dim"),
                 )
             )
@@ -353,7 +354,7 @@ class UpgradeScreen(Screen[None]):
         command = shlex.join(st.command) if st.command else ""
         self.query_one(f"#u-{name}-command", Static).update(
             Text.assemble(
-                (command, "cyan"), ("  (yours, from Settings)" if st.custom else "", "dim")
+                (command, STYLES["muted"]), ("  (yours, from Settings)" if st.custom else "", "dim")
             )
         )
         button = self.query_one(f"#u-{name}-upgrade", Button)
@@ -458,6 +459,7 @@ class UpgradeScreen(Screen[None]):
         app.stand_still()
         try:
             await app.push_screen(still)
+            await app.caught_up()
             while doing := app.unfinished():
                 still.wait_for(doing)
                 await asyncio.sleep(WAIT_POLL_S)

@@ -123,8 +123,11 @@ a bug, stopped and closed the user's real workspace. So:
 - App-level key bindings fire on every screen. `CorralApp.check_action`
   disables the project list's keys while another screen is on top; add new
   main-screen actions to `MAIN_SCREEN_ACTIONS`.
-- A screen's `DEFAULT_CSS` is scoped to that screen, so each dialog carries
-  its own.
+- The shared look (DEC-62) is `catkit_py.tui`'s stylesheet, which beats every
+  `DEFAULT_CSS`, without a warning. A screen's `DEFAULT_CSS` is scoped to that
+  screen and holds only what the shared classes don't set. To override a shared
+  rule, use the screen's `CSS`: it isn't scoped, so start each selector with the
+  screen's name, and make it at least as specific as the shared one.
 - To look at the TUI: in `run_test`, `app.save_screenshot("x.svg")`, then
   `rsvg-convert -w 1400 x.svg -o x.png`.
 - Keep lengthy or repeated test runs to what the question needs: the tests a

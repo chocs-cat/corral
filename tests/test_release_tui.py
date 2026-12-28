@@ -9,10 +9,10 @@ import time
 
 import pytest
 from catkit_py import notice
+from catkit_py.tui import KeysBar
 
 from corral import __version__, config, releases
 from corral.tui.app import CorralApp
-from corral.tui.keys import KeysBar
 from tests.install_layouts import NEW
 from tests.tui_helpers import settle, wait_for
 

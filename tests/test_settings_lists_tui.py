@@ -185,4 +185,4 @@ command = "{program} --x"
         await pilot.press("down", "down")
         await wait_for(pilot, lambda: program in str(line.render()))
         shown = "\n".join(strip.text for strip in s._compositor.render_strips(s.size))
-        assert f"✗ {program} is not installed" in shown
+        assert f"! {program} is not installed" in shown

@@ -224,8 +224,8 @@ async def test_a_missing_folder_or_program_is_pointed_out_not_refused(herdr, cfg
         await wait_for(pilot, lambda: app.screen is e)
         await accept(pilot, app, s)
         assert [r[1] for r in table(s)[1:]] == [
-            "✗ no-such-zz[/x] is not installed",
-            "✗ no such folder",
+            "! no-such-zz[/x] is not installed",
+            "! no such folder",
         ]
         await save(pilot, app)
     assert [t.name for t in config.load_file(cfg_path).control_center.tabs] == ["A", "B"]

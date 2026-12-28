@@ -473,8 +473,9 @@ then to be ready for its prompt (`--timeout` overrides it), and
 are top-level, from 1000 to 300000. `[crew] finished` (`"close"`, or `"keep"`)
 says whether `corral crew finish` closes the worker's tab, `group` whether
 herdr's agents list keeps crews together, and `pr_toasts` whether herdr
-announces a new pull request. People can also change every setting from the TUI's settings screen
-(press `,`), so point a user there rather than changing the file for them
+announces a new pull request. `[tui] theme` (`"dark"`, or `"light"`) is the TUI's
+theme, which people pick in its command palette (`ctrl+p`). They can change every
+other setting from the TUI's settings screen (press `,`), so point a user there rather than changing the file for them
 unless they ask.
 
 When they ask, `corral config set KEY VALUE` changes one setting that holds a
@@ -484,7 +485,8 @@ single value, checked and saved as the settings screen does it, and
 `shell_timeout_ms`, `utility.enabled`, `control_center.prefix`,
 `control_center.name`, `harnesses.claude.command`,
 `harnesses.codex.command`, `plugin.install`, `herdr.offer`, `upgrade.check`,
-`crew.finished`, `crew.group` and `crew.pr_toasts`. A switch is `true` or
+`tui.theme` (`dark` or `light`), `crew.finished`, `crew.group` and
+`crew.pr_toasts`. A switch is `true` or
 `false`; `""` empties a text setting. Lists are left out, and asking for one
 says where to change it. Both read the file's value (or the default), not a
 `--root` or `$CORRAL_ROOT`, which is never saved. `get --json` prints `{key,

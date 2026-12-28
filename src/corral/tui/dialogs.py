@@ -5,9 +5,13 @@ doesn't control (names, paths, errors, anything from the config) is always
 passed as `Content` or rich's `Text`, or with `markup=False` (#53). A dialog's
 title and body are shown as written.
 
-A dialog is a `.dialog` container whose keys are named in a `KeyHints` row,
-docked at its foot so it stays in view when the rest is taller than the
-terminal. What is above it scrolls: a list by itself, or a `DialogBody`.
+A dialog is built from the shared look's classes (catkit-py's design.md, *The
+stylesheet*): a `.dialog` container with a `.title`, a `.body` that scrolls when
+it is taller than the terminal, or a list, which scrolls by itself, and its keys
+in a `KeyHints` row, or an editor's `EditorFoot`, always in view. A screen that
+changes one of the look's rules does it in its `CSS`, not in `DEFAULT_CSS`, which
+that stylesheet beats; `CSS` isn't scoped, so its selectors start with the
+screen's name.
 
 A dialog that asks before something is done is a `Question`: no message covers
 it."""
@@ -18,21 +22,20 @@ import math
 import time
 from typing import TYPE_CHECKING, ClassVar, cast
 
+from catkit_py.tui import KeyHints
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
-from textual.events import Click, Key
+from textual.events import Key
 from textual.screen import ModalScreen, ScreenResultType
-from textual.style import Style
-from textual.widgets import Label, Static
+from textual.widgets import Button, Label, OptionList, SelectionList, Static
 from textual.widgets.option_list import Option
 
 from corral import labels, ops
 from corral.config import Config, ModelSpec
 from corral.projects import AgentTab
-from corral.tui.mouse import Button, OptionList, SelectionList, left_only
 
 if TYPE_CHECKING:
     from corral.tui.app import CorralApp
@@ -43,66 +46,17 @@ def as_written(text: str | Content) -> Content:
     return Content(text) if isinstance(text, str) else text
 
 
-class KeyHints(Label):
-    """A dialog's keys, each hint clickable. A hint is its text and the screen
-    action a left click runs, the one its key runs; a hint without an action is
-    plain text. `[b]…[/b]` marks up the keys: never pass text corral doesn't
-    control."""
-
-    DEFAULT_CSS = """
-    KeyHints { dock: bottom; margin-top: 1; width: 100%; }
-    KeyHints.dim { text-style: dim; }
-    """
-
-    def __init__(
-        self, *hints: tuple[str, str], gap: str = "  ", note: str = "", classes: str = ""
-    ) -> None:
-        row = self.row(hints, gap)
-        super().__init__(Content("\n").join([row, Content(note)]) if note else row, classes=classes)
-        self.auto_links = False  # looks like text, not like links
-
-    @staticmethod
-    def row(hints: tuple[tuple[str, str], ...], gap: str = "  ") -> Content:
-        parts = [
-            Content.from_markup(text).stylize(Style.from_meta({"@click": f"screen.{action}"}))
-            if action
-            else Content.from_markup(text)
-            for text, action in hints
-        ]
-        return Content(gap).join(parts)
-
-    def on_click(self, event: Click) -> None:
-        # Widget's own handler runs the action, here and in each container the
-        # click would bubble up to.
-        left_only(event)
-
-
-class DialogBody(VerticalScroll):
-    """What a dialog shows above its key hints, scrolling when it's too tall."""
-
-    DEFAULT_CSS = """
-    DialogBody { height: auto; max-height: 100%; }
-    """
-
-
 class EditorFoot(Vertical):
     """An editor's foot, in view while its fields scroll: the error line, then
     Save and Cancel with their keys. The ids start with `prefix`."""
 
-    DEFAULT_CSS = """
-    EditorFoot { dock: bottom; height: auto; }
-    EditorFoot .buttons { height: auto; margin-top: 1; }
-    EditorFoot .buttons > Button { margin-right: 1; }
-    EditorFoot KeyHints { dock: none; width: auto; margin: 1 0 0 1; }
-    """
-
     def __init__(self, prefix: str) -> None:
-        super().__init__()
+        super().__init__(classes="foot")
         self.prefix = prefix
 
     def compose(self) -> ComposeResult:
         yield Static(id=f"{self.prefix}-error")
-        with Horizontal(classes="buttons"):
+        with Horizontal(classes="row"):
             yield Button("Save", variant="primary", id=f"{self.prefix}-save")
             yield Button("Cancel", id=f"{self.prefix}-cancel")
             yield KeyHints(("ctrl+s: save", "save"), ("esc: cancel", "cancel"), classes="dim")
@@ -164,7 +118,7 @@ class AgentPicker(ModalScreen[str | None]):
         return self.focused is not None and self.focused.id == "efforts"
 
     def on_descendant_focus(self) -> None:
-        self.query_one(KeyHints).update(KeyHints.row(self.hints()))
+        self.query_one(KeyHints).show(*self.hints())
 
     def on_mount(self) -> None:
         models = self.query_one("#models", OptionList)
@@ -263,6 +217,9 @@ class CommandPicker(ModalScreen[str | None]):
 class StopPicker(ModalScreen[list[str] | None]):
     """Choose running agents to stop. Returns pane ids."""
 
+    # The list has the height the note above it leaves.
+    DEFAULT_CSS = "StopPicker #agents { margin: 1 0; }"
+
     BINDINGS = [
         Binding("escape", "cancel", "Cancel"),
         Binding("s", "stop", "Stop selected"),
@@ -277,6 +234,7 @@ class StopPicker(ModalScreen[list[str] | None]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Label(self.title_text, classes="title")
+            yield Static("Stopping closes the agent's pane.", classes="body")
             yield SelectionList[str](
                 *[
                     (
@@ -292,7 +250,6 @@ class StopPicker(ModalScreen[list[str] | None]):
                 ("a: all", "select_all"),
                 ("s: stop selected", "stop"),
                 ("esc: cancel", "cancel"),
-                note="Stopping closes the agent's pane.",
                 classes="dim",
             )
 
@@ -343,13 +300,12 @@ class Confirm(Question[bool]):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog wide" if self.wide else "dialog"):
-            with DialogBody():
-                yield Label(self.title_text, classes="title")
+            yield Label(self.title_text, classes="title")
+            with VerticalScroll(classes="body"):
                 yield Static(Content(self.body))
             yield KeyHints(
                 ("[b]y[/b] proceed", "answer(True)"),
                 ("[b]n[/b] cancel", "answer(False)"),
-                gap="   ",
             )
 
     def action_answer(self, yes: bool) -> None:
@@ -419,8 +375,8 @@ class PluginOffer(Offer):
     def compose(self) -> ComposeResult:
         names = " and ".join(self.titles)
         with Vertical(classes="dialog"):
-            with DialogBody():
-                yield Label(Content(f"Install corral's plugin in {names}?"), classes="title")
+            yield Label(Content(f"Install corral's plugin in {names}?"), classes="title")
+            with VerticalScroll(classes="body"):
                 yield Static(
                     Content(
                         "The plugin's skills teach agents corral's CLI, and let a session "
@@ -433,7 +389,6 @@ class PluginOffer(Offer):
                 ("[b]i[/b] install", "answer('install')"),
                 ("[b]n[/b] not now", "answer('later')"),
                 ("[b]d[/b] don't ask again", "answer('never')"),
-                gap="   ",
             )
 
 
@@ -464,8 +419,8 @@ class HerdrOffer(Offer):
     def compose(self) -> ComposeResult:
         title, body = HERDR_UPDATE if self.update_only else HERDR_OFFER
         with Vertical(classes="dialog wide"):
-            with DialogBody():
-                yield Label(title, classes="title")
+            yield Label(title, classes="title")
+            with VerticalScroll(classes="body"):
                 yield Static(Content(f"{body}\n"))
                 yield Static(Content("\n".join(self.change)))
             yield KeyHints(
@@ -473,5 +428,4 @@ class HerdrOffer(Offer):
                 ("[b]n[/b] not now", "answer('later')"),
                 ("[b]d[/b] don't ask again", "answer('never')"),
                 ("↑↓ scroll", ""),
-                gap="   ",
             )
