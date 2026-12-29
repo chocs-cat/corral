@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.1](https://github.com/chocs-cat/corral/compare/v0.27.0...v0.27.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **tui:** save the last favorites and theme before quitting ([#327](https://github.com/chocs-cat/corral/issues/327)) ([8a4c3dc](https://github.com/chocs-cat/corral/commit/8a4c3dcbc706f9adcdf65574caad350eabd4ec19)), refs [#324](https://github.com/chocs-cat/corral/issues/324)
+
 ## [0.27.0](https://github.com/chocs-cat/corral/compare/v0.26.0...v0.27.0) (2026-12-28)
 
 
