@@ -38,9 +38,9 @@ The roadmap is the issue list on `chocs-cat/corral`. Keep it current:
 ## Commands
 
 - `uv sync`: set up a fresh checkout.
-- `make check`: every local check (ruff, ty, the tests). Run it before every
-  push. CI runs its two halves, `make lint` and `make test`, plus a packaging
-  check of its own.
+- `make check`: every local check (ruff, ty, the tests). Run it once on the
+  finished change, before its pull request is marked ready. CI runs its two
+  halves, `make lint` and `make test`, plus a packaging check of its own.
 - `uv run pytest tests/test_x.py`: only the tests a change touches, while you
   work.
 
@@ -53,9 +53,11 @@ The roadmap is the issue list on `chocs-cat/corral`. Keep it current:
   `chore:`, with a scope where useful (`fix(tui): …`). The type decides the
   version bump and the changelog entry, so choose it for the user-visible
   effect.
-- Before pushing: `make check`. CI runs the same checks on Linux, the tests
+- On the finished change, before the pull request is marked ready:
+  `make check`. Earlier commits need the tests related to them and the
+  linters (`make lint`). CI runs the same checks on Linux, the tests
   with Python 3.11 and 3.15, plus a packaging check; macOS is checked by
-  running `make check` locally before each push. The matrix is set in
+  running that `make check` locally. The matrix is set in
   `[repokit.ci]` in `.agents/repokit.toml`: change it there first, and keep
   it small. `master` only merges once **CI passed** is green; don't bypass
   it (no `gh pr merge --admin`).
@@ -131,7 +133,8 @@ a bug, stopped and closed the user's real workspace. So:
 - To look at the TUI: in `run_test`, `app.save_screenshot("x.svg")`, then
   `rsvg-convert -w 1400 x.svg -o x.png`.
 - Keep lengthy or repeated test runs to what the question needs: the tests a
-  change touches while you work, the whole gate before a commit.
+  change touches while you work and for each commit, the whole gate on the
+  finished change.
 - The shell may be zsh, which doesn't word-split `$var`; wrap bash-isms in
   `bash -c`.
 
@@ -219,7 +222,11 @@ the code site and in the doc that carries the rule.
   squash-merge here.
 - **Release branch:** same as the integration branch.
 - **Gate:** the command AGENTS.md's *Commands* section gives for running
-  every check. It passes before every unit commit and push.
+  every check. It runs when this file says checks run. Where nothing here says,
+  it passes once on the finished change, before the pull request is marked
+  ready; each earlier unit commit needs the tests related to it and the
+  linters; and a change to docs or instructions only needs neither, unless a
+  check reads those files.
 - **Gate budget:** 3 minutes. A change that pushes the gate past it makes its
   tests cheaper first.
 - **Risky changes:** stored data, job handling, anything that could interrupt
