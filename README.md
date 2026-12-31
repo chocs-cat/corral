@@ -855,10 +855,18 @@ they keep up with new releases without a corral update:
 - **Codex**: the models `codex debug models` lists, each with its own effort
   levels. The newest of each family gets the short key (`sol`, `astra`,
   `luna`); older ones keep their version (`5.6-sol`).
+- **Antigravity CLI**: the adjustable Gemini models `agy models` lists,
+  each family grouped into one model (`neon`, `carbon`, `helium`, `hydrogen`,
+  keeping version prefixes on repeats or collisions). Because `agy models`
+  takes about a second and requires being signed in, corral caches the parsed
+  list in its XDG state directory (`agy-models.json`) per `agy` version for
+  24 hours; `corral models` refreshes it.
 
-When a CLI isn't installed or can't be read, corral's packaged list stands
-in: the same Claude aliases with `low` to `max`; GPT-6.1 Sol, GPT-6 Astra and
-GPT-6 Luna. `hide_models` drops built-ins you don't use.
+When a CLI isn't installed, is signed out, or can't be read (with no valid
+cache), corral's packaged list stands in: the same Claude aliases with `low`
+to `max`; GPT-6.1 Sol, GPT-6 Astra and GPT-6 Luna; and Antigravity's Neon,
+Carbon (`low` to `high`), Helium and Hydrogen (`low` to `xhigh`).
+`hide_models` drops built-ins you don't use.
 
 **Custom models** are the file's `[[models]]`, offered after the built-ins.
 One with a built-in's key replaces that built-in. A custom model's `efforts`

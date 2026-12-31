@@ -2338,7 +2338,9 @@ favorite_commands = ["/corral:orchestrator"]
 
 # Built-in models come from the agent CLIs installed here, each with its own
 # effort levels: Claude Code's aliases (opus, sonnet, fable, haiku and any
-# other its --help names) and the models `codex debug models` lists, or
+# other its --help names), the models `codex debug models` lists, and
+# Antigravity CLI's adjustable Gemini models from `agy models` (cached on
+# disk per `agy` version for 24 hours; `corral models` refreshes it), or
 # corral's packaged list when one can't say. `corral models` lists them.
 # Hide the ones you don't want:
 # hide_models = ["5.6-sol", "terra"]

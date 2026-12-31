@@ -654,10 +654,14 @@ either way.
 levels; check it rather than guessing a key. Built-in models come from the
 installed CLIs (`claude-code`: the aliases `opus`, `sonnet`, `fable`,
 `haiku` and any other `claude --help` names, with its effort levels;
-`codex`: `codex debug models`), or from corral's `packaged` list when a CLI
-can't say. For Codex, the newest of each family has the short key (`sol`,
-`astra`, `luna`) and older ones keep their version (`5.6-sol`). Effort
-levels differ by model (Luna has no `ultra`).
+`codex`: `codex debug models`; `antigravity-cli`: adjustable Gemini models
+from `agy models`, cached in corral's XDG state directory per `agy` version
+for 24 hours and refreshed by `corral models`), or from corral's `packaged`
+list when a CLI isn't installed, is signed out, or can't be read with no
+valid cache. For Codex and Antigravity CLI, the first model of each family
+has the short key (`sol`, `astra`, `luna`; `neon`, `carbon`, `helium`,
+`hydrogen`) and repeats or collisions keep their version (`5.6-sol`). Effort
+levels differ by model (Luna has no `ultra`; Carbon has no `xhigh`).
 
 Built-ins update themselves, so don't copy them into the file. To drop one,
 add its key to `hide_models`. To add a model, add a `[[models]]` entry (a
