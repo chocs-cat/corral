@@ -495,6 +495,12 @@ def cmd_favorite(ctx: Ctx) -> int:
     return EXIT_OK if res.ok else EXIT_FAILED
 
 
+def _load_models(path: Path | None = None, root: str | None = None) -> Config:
+    """Refresh Antigravity's cached model list before loading config (DEC-21)."""
+    config.refresh_agy_models()
+    return config.load(path, root=root)
+
+
 def cmd_models(ctx: Ctx) -> int:
     cfg = ctx.cfg
     if ctx.json:
@@ -508,11 +514,11 @@ def cmd_models(ctx: Ctx) -> int:
             )
         )
         return EXIT_OK
-    print(f"{'key':<10} {'tool':<8} {'display':<10} {'from':<12} efforts / args")
+    print(f"{'key':<10} {'tool':<8} {'display':<10} {'from':<16} efforts / args")
     for m in cfg.models:
         src = config.SOURCE_NAMES.get(m.source, m.source)
-        print(f"{m.key:<10} {m.tool:<8} {m.display:<10} {src:<12} {'|'.join(cfg.efforts_of(m))}")
-        print(f"{'':<43} {' '.join(m.args)}")
+        print(f"{m.key:<10} {m.tool:<8} {m.display:<10} {src:<16} {'|'.join(cfg.efforts_of(m))}")
+        print(f"{'':<47} {' '.join(m.args)}")
     if hidden := [m.key for m in cfg.known_models if m not in cfg.models]:
         print(f"\nhidden: {', '.join(hidden)}")
     return EXIT_OK
@@ -1561,7 +1567,7 @@ def build_parser() -> argparse.ArgumentParser:
     fv.set_defaults(func=cmd_favorite)
 
     md = sub.add_parser("models", parents=[common], help="list the models and their effort levels")
-    md.set_defaults(func=cmd_models)
+    md.set_defaults(func=cmd_models, load=_load_models)
 
     tl = sub.add_parser(
         "tools",

@@ -148,7 +148,7 @@ def _packaged_codex_models(monkeypatch):
     Antigravity CLI, so tests don't depend on the machine."""
     monkeypatch.setattr(config, "claude_help", lambda: None)
     monkeypatch.setattr(config, "codex_catalog", lambda: None)
-    monkeypatch.setattr(config, "agy_catalog", lambda: None)
+    monkeypatch.setattr(config, "agy_catalog", lambda *, refresh=False: None)
 
 
 @pytest.fixture(autouse=True)

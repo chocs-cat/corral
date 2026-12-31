@@ -54,6 +54,7 @@ corral.sidebar apply them.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import functools
 import json
@@ -64,6 +65,7 @@ import shutil
 import stat
 import subprocess
 import threading
+import time
 import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
@@ -301,6 +303,123 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # Antigravity's models as `agy models` lists them, one entry per model: its
 # name and its effort levels, lightest first. What the disk cache holds.
 AgyCatalog = tuple[tuple[str, tuple[str, ...]], ...]
+AGY_CACHE_TTL_S = 24 * 60 * 60
+_agy_cache: list[AgyCatalog | None] = []
+
+
+def _agy_cache_path() -> Path | None:
+    """`<XDG state dir>/corral/agy-models.json`, or None when $XDG_STATE_HOME
+    names an unknown ~user."""
+    base = os.environ.get("XDG_STATE_HOME") or "~/.local/state"
+    state = expand_user(base)
+    return state.absolute() / "corral" / "agy-models.json" if state is not None else None
+
+
+def _agy_version() -> str | None:
+    """The installed Antigravity CLI's version (`agy --version`), or None."""
+    out = _run("agy", "--version")
+    if not out:
+        return None
+    line = out.strip().splitlines()[0].strip()
+    return line or None
+
+
+def _read_agy_cache(path: Path | None, version: str, now: float) -> AgyCatalog | None:
+    """The cached Antigravity catalog when it matches `version` and is under
+    24 hours old, else None."""
+    if path is None:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("version") != version:
+        return None
+    fetched = data.get("fetched_at")
+    if isinstance(fetched, bool) or not isinstance(fetched, int | float):
+        return None
+    if not (0 <= now - fetched < AGY_CACHE_TTL_S):
+        return None
+    raw = data.get("models")
+    if not isinstance(raw, list) or not raw:
+        return None
+    catalog: list[tuple[str, tuple[str, ...]]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            return None
+        model = item.get("model")
+        efforts = item.get("efforts")
+        if (
+            not isinstance(model, str)
+            or not model
+            or not isinstance(efforts, list)
+            or len(efforts) < 2
+            or not all(isinstance(e, str) and e for e in efforts)
+        ):
+            return None
+        catalog.append((model, tuple(efforts)))
+    return tuple(catalog)
+
+
+def _write_agy_cache(path: Path | None, version: str, catalog: AgyCatalog, now: float) -> None:
+    """Write the Antigravity model cache atomically; failures are ignored so a
+    read-only state directory never blocks `config.load()`."""
+    if path is None:
+        return
+    payload = {
+        "version": version,
+        "fetched_at": now,
+        "models": [{"model": m, "efforts": list(e)} for m, e in catalog],
+    }
+    with contextlib.suppress(ConfigError, OSError):
+        _replace_file(path, json.dumps(payload, indent=2) + "\n")
+
+
+def _read_agy_catalog(*, refresh: bool = False) -> AgyCatalog | None:
+    """The installed Antigravity CLI's models, cached on disk per version for
+    24 hours (DEC-21). With `refresh`, queries `agy models` even when cached,
+    keeping a still-valid cached list if the query fails."""
+    version = _agy_version()
+    if not version:
+        return None
+    path = _agy_cache_path()
+    now = time.time()
+    cached = _read_agy_cache(path, version, now)
+    if cached is not None and not refresh:
+        return cached
+    out = _run("agy", "models")
+    fresh = parse_agy_listing(out) if out else ()
+    if fresh:
+        _write_agy_cache(path, version, fresh, now)
+        return fresh
+    return cached if refresh else None
+
+
+def clear_agy_models_cache(*, disk: bool = True) -> None:
+    """Drop the in-process Antigravity model cache, and (by default) the
+    on-disk `agy-models.json` cache (DEC-21)."""
+    _agy_cache.clear()
+    if disk:
+        path = _agy_cache_path()
+        if path is not None:
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+
+
+def agy_catalog(*, refresh: bool = False) -> AgyCatalog | None:
+    """The installed Antigravity CLI's models, cached in memory for the
+    process and on disk per `agy` version for 24 hours (DEC-21)."""
+    if not refresh and _agy_cache:
+        return _agy_cache[0]
+    result = _read_agy_catalog(refresh=refresh)
+    _agy_cache[:] = [result]
+    return result
+
+
+def refresh_agy_models() -> AgyCatalog | None:
+    """Re-query `agy models` and update the disk cache, keeping a still-valid
+    cache if `agy models` fails (DEC-21)."""
+    return agy_catalog(refresh=True)
 
 
 def parse_agy_listing(text: str) -> AgyCatalog:
@@ -344,13 +463,6 @@ def agy_specs(catalog: AgyCatalog, taken: set[str] | None = None) -> tuple[Model
 def parse_agy_models(text: str, taken: set[str] | None = None) -> tuple[ModelSpec, ...]:
     """ModelSpecs for the models `agy models` lists (DEC-21)."""
     return agy_specs(parse_agy_listing(text), taken)
-
-
-@functools.cache
-def agy_catalog() -> AgyCatalog | None:
-    """The installed Antigravity CLI's models, or None when it can't say."""
-    out = _run("agy", "models")
-    return (parse_agy_listing(out) or None) if out else None
 
 
 def agy_models(taken: set[str] | None = None) -> tuple[ModelSpec, ...] | None:
