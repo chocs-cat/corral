@@ -210,6 +210,7 @@ def test_claude_help_becomes_models():
 def test_builtin_models_come_from_the_clis(monkeypatch):
     monkeypatch.setattr(config, "claude_help", lambda: CLAUDE_HELP)
     monkeypatch.setattr(config, "codex_catalog", lambda: CODEX_CATALOG)
+    monkeypatch.setattr(config, "agy_catalog", lambda: config.parse_agy_listing(AGY_LISTING))
     cfg = config.Config(default_agents=())
     assert [(m.key, m.source) for m in cfg.models] == [
         ("opus", "claude-code"),
@@ -220,8 +221,14 @@ def test_builtin_models_come_from_the_clis(monkeypatch):
         ("sol", "codex"),
         ("6-sol", "codex"),
         ("luna", "codex"),
+        ("neon", "antigravity-cli"),
+        ("carbon", "antigravity-cli"),
+        ("helium", "antigravity-cli"),
+        ("hydrogen", "antigravity-cli"),
+        ("5-neon", "antigravity-cli"),
     ]
     assert cfg.efforts_of(cfg.model("luna")) == ["low", "max"]
+    assert cfg.efforts_for("agy") == ["low", "medium", "high", "xhigh"]
 
 
 def test_without_the_clis_the_packaged_lists_stand_in():
@@ -229,8 +236,66 @@ def test_without_the_clis_the_packaged_lists_stand_in():
     assert {m.source for m in cfg.models} == {"packaged"}
     assert [m.key for m in cfg.models] == [
         "opus", "sonnet", "fable", "haiku", "sol", "astra", "luna",
+        "neon", "carbon", "helium", "hydrogen",
     ]  # fmt: skip
     assert "ultra" not in cfg.model("luna").efforts
+    assert cfg.model("carbon").efforts == ("low", "medium", "high")
+    assert cfg.model("helium").args_for("xhigh") == [
+        "--model", "gemini-helium", "--effort", "xhigh",
+    ]  # fmt: skip
+
+
+# What `agy models` prints: models unsorted by effort, Orchestrator and partner
+# models, and the odd line that isn't a model.
+AGY_LISTING = """\
+\x1b[2KLoading models...
+gemini-4-neon-high\tGemini Neon (High)
+gemini-4-neon-xhigh\tGemini Neon (XHigh)
+gemini-4-neon-medium\tGemini Neon (Medium)
+gemini-4-neon-low\tGemini Neon (Low)
+gemini-4-carbon-medium\tGemini Carbon (Medium)
+gemini-4-carbon-high\tGemini Carbon (High)
+gemini-4-carbon-low\tGemini Carbon (Low)
+gemini-helium-high\tGemini Helium (High)
+gemini-helium-low\tGemini Helium (Low)
+gemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)
+gemini-4-hydrogen-low\tGemini Hydrogen (Low)
+gemini-5-neon-max\tGemini Neon 5 (Max)
+gemini-5-neon-none\tGemini Neon 5 (None)
+gemini-flash-fast\tGemini Flash (Fast)
+gemini-flash-slow\tGemini Flash (Slow)
+gemini-solo-high\tGemini Solo (High)
+gemini-pro-orchestrator-neon\tOrchestrator (Neon)
+gemini-pro-orchestrator-carbon\tOrchestrator (Carbon)
+gemini-pro-orchestrator\tOrchestrator (Carbon)
+claude-opus-5-5-low\tClaude Opus 5.5 (Low)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+"""
+
+
+def test_agy_models_become_models():
+    specs = config.parse_agy_models(AGY_LISTING)
+    assert [(m.key, m.display, m.efforts) for m in specs] == [
+        ("neon", "Neon", ("low", "medium", "high", "xhigh")),
+        ("carbon", "Carbon", ("low", "medium", "high")),
+        ("helium", "Helium", ("low", "high")),
+        ("hydrogen", "Hydrogen", ("low", "xhigh")),
+        ("5-neon", "5-Neon", ("none", "max")),  # a repeat keeps its version
+    ]
+    assert {(m.tool, m.source) for m in specs} == {("agy", "antigravity-cli")}
+    assert specs[0].args_for("high") == ["--model", "gemini-4-neon", "--effort", "high"]
+    assert all(config._usable(m.key, m.display, set()) for m in specs)
+    # a key Claude Code or Codex already has keeps its version, or is left out
+    taken = [m.key for m in config.parse_agy_models(AGY_LISTING, {"neon", "helium"})]
+    assert taken == ["4-neon", "carbon", "hydrogen", "5-neon"]
+    assert config.parse_agy_models("Failed to start: not signed in\n") == ()
+
+
+def test_asking_agy_falls_back_quietly(monkeypatch):
+    monkeypatch.setattr(config, "agy_catalog", lambda: None)
+    assert config.agy_models() is None
+    monkeypatch.setattr(config, "agy_catalog", lambda: ())
+    assert config.agy_models() is None
 
 
 def test_asking_claude_falls_back_quietly(monkeypatch):
@@ -294,6 +359,10 @@ args = ["--model", "opus"]
         ("haiku", "packaged"),
         ("sol", "packaged"),
         ("astra", "packaged"),
+        ("neon", "packaged"),
+        ("carbon", "packaged"),
+        ("helium", "packaged"),
+        ("hydrogen", "packaged"),
         ("gem", "custom"),
     ]
     assert cfg.efforts_of(cfg.model("gem")) == ["low", "max"]

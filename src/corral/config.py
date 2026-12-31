@@ -11,8 +11,9 @@ Config back, keeping the file's comments and layout (the TUI's settings).
 Models are built-in or custom. The built-ins come from the agent CLIs
 installed here, asked once per process: Claude Code's model aliases (the
 packaged ones plus any its `--help` names) with the effort levels its
-`--help` lists, and the models `codex debug models` lists. When a CLI can't
-say, its packaged list (CLAUDE_MODELS, CODEX_MODELS) stands in. Custom
+`--help` lists, the models `codex debug models` lists, and Antigravity's
+adjustable Gemini models from `agy models`. When a CLI can't say, its
+packaged list (CLAUDE_MODELS, CODEX_MODELS, AGY_MODELS) stands in. Custom
 models are the file's [[models]]; one with a built-in's key replaces it, and
 `hide_models` drops built-ins. Each model has its own effort levels.
 
@@ -121,6 +122,7 @@ class ModelSpec:
 SOURCE_NAMES = {
     "claude-code": "Claude Code",
     "codex": "Codex",
+    "antigravity-cli": "Antigravity CLI",
     "packaged": "packaged",
     "custom": "custom",
 }
@@ -128,6 +130,10 @@ CLI_TIMEOUT_S = 10
 CLAUDE_ALIASES = ("opus", "sonnet", "fable", "haiku")
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CODEX_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
+AGY_EFFORTS = ("low", "medium", "high", "xhigh")
+# Every effort level an agent CLI names, lightest first: how Antigravity's,
+# which `agy models` lists in no particular order, are put in order.
+EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 _READ_ERRORS = (
     OSError,
     subprocess.SubprocessError,
@@ -151,12 +157,26 @@ def codex_spec(
     return ModelSpec(key, "codex", display, args, tuple(efforts), source)
 
 
+def agy_spec(
+    key: str, display: str, model: str, efforts=AGY_EFFORTS, source: str = "packaged"
+) -> ModelSpec:
+    args = ("--model", model, "--effort", EFFORT)
+    return ModelSpec(key, "agy", display, args, tuple(efforts), source)
+
+
 # Used when Claude Code or Codex can't say which models it offers.
 CLAUDE_MODELS = tuple(claude_spec(a) for a in CLAUDE_ALIASES)
 CODEX_MODELS = (
     codex_spec("sol", "Sol", "gpt-6.1-sol"),
     codex_spec("astra", "Astra", "gpt-6-astra"),
     codex_spec("luna", "Luna", "gpt-6-luna", CODEX_EFFORTS[:-1]),  # no "ultra"
+)
+# Used when Antigravity CLI can't say, and has no valid cache (DEC-21).
+AGY_MODELS = (
+    agy_spec("neon", "Neon", "gemini-4-neon"),
+    agy_spec("carbon", "Carbon", "gemini-4-carbon", AGY_EFFORTS[:-1]),  # no "xhigh"
+    agy_spec("helium", "Helium", "gemini-helium"),
+    agy_spec("hydrogen", "Hydrogen", "gemini-4-hydrogen"),
 )
 
 
@@ -272,11 +292,80 @@ def codex_models(taken: set[str] | None = None) -> tuple[ModelSpec, ...] | None:
         return None
 
 
+# One line of `agy models`: `gemini-4-neon-high<TAB>Gemini Neon (High)`.
+_AGY_LINE = re.compile(
+    r"(?P<model>gemini-[a-z0-9.-]+)-(?P<effort>[a-z]+)\s+Gemini\s.*\((?P<label>[A-Za-z]+)\)\s*"
+)
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+# Antigravity's models as `agy models` lists them, one entry per model: its
+# name and its effort levels, lightest first. What the disk cache holds.
+AgyCatalog = tuple[tuple[str, tuple[str, ...]], ...]
+
+
+def parse_agy_listing(text: str) -> AgyCatalog:
+    """Antigravity's own Gemini models with adjustable effort levels, from
+    `agy models`, in its order (DEC-21). Each model's `<model>-<effort>` lines
+    become one entry. Orchestrator models (fixed effort), partner models
+    (Claude's) and anything else it prints are left out."""
+    found: dict[str, set[str]] = {}
+    for line in text.splitlines():
+        m = _AGY_LINE.fullmatch(_ANSI.sub("", line).strip())
+        if m and m["effort"] == m["label"].lower() and m["effort"] in EFFORT_ORDER:
+            found.setdefault(m["model"], set()).add(m["effort"])
+    return tuple(
+        (model, tuple(e for e in EFFORT_ORDER if e in efforts))
+        for model, efforts in found.items()
+        if len(efforts) > 1
+    )
+
+
+def agy_specs(catalog: AgyCatalog, taken: set[str] | None = None) -> tuple[ModelSpec, ...]:
+    """ModelSpecs for an Antigravity catalog. Each family's first model gets
+    the short name ("neon", "Neon"); later ones, and one whose short name is
+    in `taken`, keep their version ("4-neon", "4-Neon")."""
+    taken = set(taken or ())
+    specs = []
+    for model, efforts in catalog:
+        name = model.removeprefix("gemini-")
+        family = name.rsplit("-", 1)[-1]
+        if family.isalpha() and family not in taken:
+            key, display = family, family.capitalize()
+        else:
+            key = name
+            display = f"{name.removesuffix(family)}{family.capitalize()}"
+        if not _usable(key, display, taken):
+            continue
+        taken.add(key)
+        specs.append(agy_spec(key, display, model, efforts, "antigravity-cli"))
+    return tuple(specs)
+
+
+def parse_agy_models(text: str, taken: set[str] | None = None) -> tuple[ModelSpec, ...]:
+    """ModelSpecs for the models `agy models` lists (DEC-21)."""
+    return agy_specs(parse_agy_listing(text), taken)
+
+
+@functools.cache
+def agy_catalog() -> AgyCatalog | None:
+    """The installed Antigravity CLI's models, or None when it can't say."""
+    out = _run("agy", "models")
+    return (parse_agy_listing(out) or None) if out else None
+
+
+def agy_models(taken: set[str] | None = None) -> tuple[ModelSpec, ...] | None:
+    """The models the installed Antigravity CLI offers, or None when it
+    can't say."""
+    catalog = agy_catalog()
+    return (agy_specs(catalog, taken) or None) if catalog else None
+
+
 def builtin_models() -> tuple[ModelSpec, ...]:
-    """Claude Code's models, then Codex's."""
+    """Claude Code's models, then Codex's, then Antigravity CLI's."""
     claude = claude_models() or CLAUDE_MODELS
     codex = codex_models({m.key for m in claude}) or CODEX_MODELS
-    return (*claude, *codex)
+    agy = agy_models({m.key for m in (*claude, *codex)}) or AGY_MODELS
+    return (*claude, *codex, *agy)
 
 
 PERCENT_MIN, PERCENT_MAX = 10, 90
