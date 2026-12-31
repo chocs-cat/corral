@@ -1073,10 +1073,10 @@ class SettingsScreen(Screen[Config | None]):
                 )
                 yield Static("Built-in", classes="section")
                 yield Static(
-                    "From Claude Code and Codex on this machine, so they follow those "
-                    "tools' updates; corral's packaged list stands in when one can't say. "
-                    "Each has its own effort levels. Hide the ones you don't use, or "
-                    "customize one to change it.",
+                    "From Claude Code, Codex and Antigravity CLI on this machine, so they "
+                    "follow those tools' updates; corral's packaged list stands in when one "
+                    "can't say. Each has its own effort levels. Hide the ones you don't "
+                    "use, or customize one to change it.",
                     classes="note",
                 )
                 yield DataTable(id="builtin-table", cursor_type="row", zebra_stripes=True)

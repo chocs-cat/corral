@@ -499,6 +499,7 @@ def test_sync_reads_the_config_without_asking_for_models(tmp_path, monkeypatch):
 
     monkeypatch.setattr(config, "claude_help", ask)
     monkeypatch.setattr(config, "codex_catalog", ask)
+    monkeypatch.setattr(config, "agy_catalog", ask)
     file = tmp_path / "c.toml"
     file.write_text(
         'orchestrator_tab = "boss"\n[crew]\nfinished = "keep"\n[control_center]\nprefix = "★"\n'
