@@ -235,9 +235,14 @@ is now a supported harness (DEC-22).
   installed version, and refreshes it after 24 hours, when `agy`'s version
   changes, on `corral models`, and after `corral harnesses upgrade agy`. Querying
   on every command, and shipping only a packaged list, were turned down.
-- When `agy` isn't installed, is signed out, or can't be read with no valid
-  cache, a packaged Antigravity list stands in (`neon` low to xhigh, `carbon`
-  low to high, `helium` low to xhigh, `hydrogen` low to xhigh). (#330)
+- When `agy` can't say (not installed, signed out, offline), the last list it
+  gave stays in use, whatever its age or version, until `agy` answers again.
+  Only when no list was ever saved does a packaged one stand in (`neon` low to
+  xhigh, `carbon` low to high, `helium` low to xhigh, `hydrogen` low to xhigh).
+  Going back to the packaged list after 24 hours was turned down: a config
+  naming a newer model then failed every command. A failed query is remembered
+  for an hour, so that commands don't each wait for it again; `corral models`
+  always asks. (#330, #334)
 
 ## DEC-22: Harnesses: corral upgrades Claude Code and Codex (2026-10)
 
