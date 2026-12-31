@@ -128,6 +128,14 @@ there (DEC-33), because it is of little use without corral. Keeping the
 marketplace files at the root, undocumented, was turned down: an install from
 them could still describe commands not yet released. (#223)
 
+Changed 2026-12: the plugin also ships an Antigravity manifest
+(`.antigravity-plugin/plugin.json`, whose version release-please bumps
+alongside `.claude-plugin/plugin.json`), because corral now installs it into
+Antigravity CLI too (DEC-33). Both skills (`corral` and `orchestrator`) keep
+their `SKILL.md` bodies under Antigravity's 24,000-byte limit by moving
+reference sections into `references/` files linked from `SKILL.md`, so
+Antigravity loads the full instructions without truncation. (#330)
+
 ## DEC-15: MIT license (2026-09)
 
 ## DEC-16: docs: changes don't release on their own (2026-09)
@@ -208,6 +216,29 @@ replaced "defining any `[[models]]` replaces the defaults", which froze a
 copy of the built-ins in each user's file. `corral config init` leaves
 `[[models]]` commented out.
 
+Changed 2026-12: added Antigravity CLI (`agy`) built-in models, because `agy`
+is now a supported harness (DEC-22).
+
+- Antigravity CLI: built-in models come from `agy models`, taking only
+  Antigravity's own Gemini models with adjustable effort levels (each model's
+  `<base>-<effort>` entries grouped into one model launched with
+  `--model <base> --effort {effort}`, efforts ordered lightest to heaviest,
+  short family keys such as `neon`, `carbon`, `helium`, `hydrogen`, keeping
+  version prefixes on repeats or collisions after Claude Code and Codex;
+  source `antigravity-cli`). Fixed-effort Orchestrator models and partner
+  Claude models listed by `agy models` are left out: Claude Code already covers
+  Claude models, and every built-in keeps the `<Model>•<effort>` contract
+  (anyone who wants them can add a `[[models]]` entry).
+- Unlike `claude --help` and `codex debug models`, `agy models` takes about
+  1.5 seconds and fails when signed out. corral caches the parsed Antigravity
+  list in its XDG state directory (`agy-models.json`), keyed by `agy`'s
+  installed version, and refreshes it after 24 hours, when `agy`'s version
+  changes, on `corral models`, and after `corral harnesses upgrade agy`. Querying
+  on every command, and shipping only a packaged list, were turned down.
+- When `agy` isn't installed, is signed out, or can't be read with no valid
+  cache, a packaged Antigravity list stands in (`neon` low to xhigh, `carbon`
+  low to high, `helium` low to xhigh, `hydrogen` low to xhigh). (#330)
+
 ## DEC-22: Harnesses: corral upgrades Claude Code and Codex (2026-10)
 
 The agent CLIs corral starts, its harnesses, are Claude Code and Codex; those
@@ -234,6 +265,15 @@ upgrade commands, and the upgrades screen uses the saved ones.
 
 Changed 2026-12: the upgrades screen lists corral too, which has rules of its
 own (DEC-43), because corral now offers its own releases. (#224)
+
+Changed 2026-12: added Antigravity CLI (`agy`) as a third supported harness
+alongside Claude Code and Codex, with `[harnesses.agy]` in the config, the
+settings screen's Harnesses tab, `corral harnesses` and the upgrades screen,
+because herdr now supports it directly. It is upgraded as a Homebrew cask or
+formula (`brew upgrade`) or with `agy update` (native installer); it has no
+npm package. Its latest version comes from Homebrew's JSON API for a cask or
+formula, and from `https://antigravity.google/api/releases.json`
+(`latest.cli.version`) for a native install. (#330)
 
 ## DEC-23: Changes arrive in relay chunks (2026-10)
 
@@ -680,6 +720,21 @@ being a second marketplace, at a path that moves on every upgrade; the GitHub
 one is gone (DEC-14) and the folder is fixed. With nothing pinned any more,
 `corral plugin --json` drops `ref` and `pinned`. (#223)
 
+Changed 2026-12: extended `corral plugin`, `corral plugin install
+[claude|codex|agy]` and the automatic offer and refresh to Antigravity CLI
+(`agy`), because `agy` is now a supported harness (DEC-22) and `agy plugin
+install` installs local plugin directories directly. `agy` has no local
+marketplace: `agy plugin install <folder>` copies the files into
+`~/.gemini/config/plugins/corral`, replaces an existing copy on update, and
+preserves a disabled state. Because `agy plugin list --json` doesn't report
+the source path of a local install, corral tracks ownership through the copy
+digest in its plugin record, combined with checking that the installed path is
+not a symlink and `source` is not a third-party marketplace. In the automatic
+path, corral offers when missing, refreshes its own install even when
+disabled, and leaves symlinks, marketplace installs and untracked pre-existing
+installs alone; `corral plugin install agy` replaces any of them and hands
+upkeep to this corral. (#330)
+
 ## DEC-34: The orchestrator skill spawns, watches and stops only its own agents (2026-12)
 
 `/corral:orchestrator` is the plugin's second skill. It turns the session
@@ -839,6 +894,10 @@ corral no longer adds a space before a favorite command or the orchestrator's
 goal-file line, because herdr has no rule against a leading `/`, and Codex
 sends a command that follows a space to the model as plain text. Claude Code
 runs it with or without the space. (#280)
+
+Changed 2026-12: Antigravity CLI (`agy`) uses `/corral:orchestrator` like
+Claude Code, so favorite-command rewriting, orchestrator tab naming (DEC-36)
+and long-goal file handoff (DEC-50) apply to `agy` tabs too. (#330)
 
 ## DEC-38: Homebrew checks run on Linux, never on GitHub's macOS runners (2026-12)
 
@@ -1221,6 +1280,11 @@ report` fails there while herdr runs.
   gives whoever connects every pane, so a command typed into a plain shell runs
   outside the sandbox.
 
+Changed 2026-12: Antigravity CLI (`agy`) workers running inside its terminal
+sandbox (`auto` mode or `--sandbox`) can also be blocked from herdr's socket;
+the orchestrator reports their issue and pull request numbers itself when they
+can't. (#330)
+
 ## DEC-52: The details scroll, and the log shrinks on short terminals (2026-12)
 
 At 80x24 a project with several agents didn't fit in the details pane, which
@@ -1267,6 +1331,12 @@ for that agent, and nothing in corral said when one was missing or out of date.
   explicit command and `--yes`, as with `corral herdr install`.
 - **corral says nothing about it when the user turned `resume_agents_on_restore`
   off.** (#144)
+
+Changed 2026-12: extended to Antigravity CLI (`agy`), mapping corral's harness
+name `agy` to herdr's integration target `antigravity-cli`, because herdr names
+the agent kind `agy` and its integration `antigravity-cli`. `corral harnesses`,
+`corral harnesses integrate [claude|codex|agy]` and the upgrades screen keep
+reporting and accepting `agy`. (#330)
 
 ## DEC-56: `corral config get` and `set` take single values only (2026-12)
 
