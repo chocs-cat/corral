@@ -656,9 +656,10 @@ installed CLIs (`claude-code`: the aliases `opus`, `sonnet`, `fable`,
 `haiku` and any other `claude --help` names, with its effort levels;
 `codex`: `codex debug models`; `antigravity-cli`: adjustable Gemini models
 from `agy models`, cached in corral's XDG state directory per `agy` version
-for 24 hours and refreshed by `corral models`), or from corral's `packaged`
-list when a CLI isn't installed, is signed out, or can't be read with no
-valid cache. For Codex and Antigravity CLI, the first model of each family
+for 24 hours, kept in use while `agy` can't answer with failed queries
+remembered for an hour, and always refreshed by `corral models`), or from
+corral's `packaged` list when a CLI can't say (and, for Antigravity CLI, no
+list was ever saved). For Codex and Antigravity CLI, the first model of each family
 has the short key (`sol`, `astra`, `luna`; `neon`, `carbon`, `helium`,
 `hydrogen`) and repeats or collisions keep their version (`5.6-sol`). Effort
 levels differ by model (Luna has no `ultra`; Carbon has no `xhigh`).

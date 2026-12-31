@@ -449,6 +449,186 @@ def test_cli_models_refreshes_agy_cache_and_formats_source(tmp_path, monkeypatch
         config.clear_agy_models_cache(disk=False)
 
 
+def test_agy_saved_list_survives_expiry_version_change_and_missing_cli(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(config, "agy_catalog", ask_agy)
+    clock = [1_700_000_000.0]
+    monkeypatch.setattr(config.time, "time", lambda: clock[0])
+    versions = ["1.6.4"]
+    argon = "gemini-4-argon-low\tGemini Argon (Low)\ngemini-4-argon-high\tGemini Argon (High)\n"
+    listings: list[str | None] = [argon]
+    _fake_agy(monkeypatch, versions, listings)
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text('default_agents = ["argon/high"]\n')
+    try:
+        # Seed the saved list with a model not in AGY_MODELS.
+        config.clear_agy_models_cache(disk=False)
+        assert config.agy_catalog() == (("gemini-4-argon", ("low", "high")),)
+
+        # Expired (>24h) + failing query: saved list stays in use.
+        clock[0] += config.AGY_CACHE_TTL_S + 60
+        listings[-1] = None
+        config.clear_agy_models_cache(disk=False)
+        cfg = config.load(cfg_file)
+        assert cfg.model("argon").source == "antigravity-cli"
+        assert cli.main(["models", "--json", "--config", str(cfg_file)]) == 0
+        assert any(
+            m["key"] == "argon" and m["source"] == "antigravity-cli"
+            for m in json.loads(capsys.readouterr().out)["models"]
+        )
+
+        # Another `agy` version + failing query: saved list still stays in use.
+        versions[-1] = "1.7.0"
+        config.clear_agy_models_cache(disk=False)
+        cfg = config.load(cfg_file)
+        assert cfg.model("argon").source == "antigravity-cli"
+        assert cli.main(["models", "--json", "--config", str(cfg_file)]) == 0
+        assert any(
+            m["key"] == "argon" and m["source"] == "antigravity-cli"
+            for m in json.loads(capsys.readouterr().out)["models"]
+        )
+
+        # `agy` missing: saved list still stays in use.
+        monkeypatch.setattr(config.shutil, "which", lambda _: None)
+        config.clear_agy_models_cache(disk=False)
+        cfg = config.load(cfg_file)
+        assert cfg.model("argon").source == "antigravity-cli"
+        assert cli.main(["models", "--json", "--config", str(cfg_file)]) == 0
+        assert any(
+            m["key"] == "argon" and m["source"] == "antigravity-cli"
+            for m in json.loads(capsys.readouterr().out)["models"]
+        )
+    finally:
+        config.clear_agy_models_cache(disk=False)
+
+
+def test_agy_failed_query_backed_off_for_one_hour(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(config, "agy_catalog", ask_agy)
+    clock = [1_700_000_000.0]
+    monkeypatch.setattr(config.time, "time", lambda: clock[0])
+    versions = ["1.6.4"]
+    argon = "gemini-4-argon-low\tGemini Argon (Low)\ngemini-4-argon-high\tGemini Argon (High)\n"
+    neon = "gemini-4-neon-low\tGemini Neon (Low)\ngemini-4-neon-high\tGemini Neon (High)\n"
+    listings: list[str | None] = [None]
+    calls = _fake_agy(monkeypatch, versions, listings)
+    cfg_file = tmp_path / "config.toml"
+    cache_file = tmp_path / "corral" / "agy-models.json"
+    try:
+        # 1. Without a saved list: first failure is remembered on disk.
+        config.clear_agy_models_cache(disk=False)
+        assert config.agy_catalog() is None
+        assert calls == [["--version"], ["models"]]
+
+        # Fresh process within an hour skips `agy models`.
+        calls.clear()
+        clock[0] += config.AGY_FAIL_TTL_S - 60
+        config.clear_agy_models_cache(disk=False)
+        assert config.agy_catalog() is None
+        assert calls == [["--version"]]
+
+        # After an hour it asks again.
+        calls.clear()
+        clock[0] += 61
+        config.clear_agy_models_cache(disk=False)
+        assert config.agy_catalog() is None
+        assert calls == [["--version"], ["models"]]
+
+        # On a version change within the hour it asks again.
+        calls.clear()
+        versions[-1] = "1.7.0"
+        config.clear_agy_models_cache(disk=False)
+        assert config.agy_catalog() is None
+        assert calls == [["--version"], ["models"]]
+
+        # `corral models` always asks, and a success clears the failure.
+        calls.clear()
+        listings[-1] = argon
+        assert cli.main(["models", "--json", "--config", str(cfg_file)]) == 0
+        capsys.readouterr()
+        assert calls == [["--version"], ["models"]]
+        saved = json.loads(cache_file.read_text())
+        assert "failed_at" not in saved
+        assert "failed_version" not in saved
+        saved_fetched_at = saved["fetched_at"]
+
+        # 2. With a saved list: expire it, then fail.
+        clock[0] += config.AGY_CACHE_TTL_S + 60
+        listings[-1] = None
+        calls.clear()
+        config.clear_agy_models_cache(disk=False)
+        assert config.agy_catalog() == (("gemini-4-argon", ("low", "high")),)
+        assert calls == [["--version"], ["models"]]
+        # Saved list and its age are untouched.
+        after_fail = json.loads(cache_file.read_text())
+        assert after_fail["version"] == "1.7.0"
+        assert after_fail["fetched_at"] == saved_fetched_at
+        assert after_fail["models"] == saved["models"]
+
+        # Fresh process within an hour reuses the saved list without calling `agy models`.
+        calls.clear()
+        clock[0] += config.AGY_FAIL_TTL_S - 60
+        config.clear_agy_models_cache(disk=False)
+        assert config.agy_catalog() == (("gemini-4-argon", ("low", "high")),)
+        assert calls == [["--version"]]
+
+        # After an hour it asks again.
+        calls.clear()
+        clock[0] += 61
+        config.clear_agy_models_cache(disk=False)
+        assert config.agy_catalog() == (("gemini-4-argon", ("low", "high")),)
+        assert calls == [["--version"], ["models"]]
+
+        # Version change within the hour asks again (and keeps the saved list on failure).
+        calls.clear()
+        versions[-1] = "1.8.0"
+        config.clear_agy_models_cache(disk=False)
+        assert config.agy_catalog() == (("gemini-4-argon", ("low", "high")),)
+        assert calls == [["--version"], ["models"]]
+
+        # `corral models` asks within the hour and replaces the list on success.
+        calls.clear()
+        listings[-1] = neon
+        assert cli.main(["models", "--json", "--config", str(cfg_file)]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert calls == [["--version"], ["models"]]
+        assert [(m["key"], m["source"]) for m in payload["models"] if m["tool"] == "agy"] == [
+            ("neon", "antigravity-cli")
+        ]
+        assert "failed_at" not in json.loads(cache_file.read_text())
+    finally:
+        config.clear_agy_models_cache(disk=False)
+
+
+def test_agy_blank_version_and_overflow_fetched_at_do_not_crash(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(config, "agy_catalog", ask_agy)
+    cfg_file = tmp_path / "missing.toml"
+    cache_file = tmp_path / "corral" / "agy-models.json"
+    try:
+        # `agy --version` prints only a blank line -> falls back cleanly, no IndexError.
+        _fake_agy(monkeypatch, [""], [None])
+        config.clear_agy_models_cache(disk=False)
+        cfg = config.load(cfg_file)
+        assert cfg.model("neon").source == "packaged"
+
+        # `fetched_at` too large for float -> treated as no usable saved list, no OverflowError.
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(
+            '{"version": "1.6.4", "fetched_at": '
+            + "9" * 400
+            + ', "models": [{"model": "gemini-4-argon", "efforts": ["low", "high"]}]}'
+        )
+        _fake_agy(monkeypatch, ["1.6.4"], [None])
+        config.clear_agy_models_cache(disk=False)
+        cfg = config.load(cfg_file)
+        assert cfg.model("neon").source == "packaged"
+    finally:
+        config.clear_agy_models_cache(disk=False)
+
+
 def test_asking_claude_falls_back_quietly(monkeypatch):
     monkeypatch.setattr(config.shutil, "which", lambda _: None)
     ask_claude.cache_clear()

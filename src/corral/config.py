@@ -12,10 +12,12 @@ Models are built-in or custom. The built-ins come from the agent CLIs
 installed here, asked once per process: Claude Code's model aliases (the
 packaged ones plus any its `--help` names) with the effort levels its
 `--help` lists, the models `codex debug models` lists, and Antigravity's
-adjustable Gemini models from `agy models`. When a CLI can't say, its
-packaged list (CLAUDE_MODELS, CODEX_MODELS, AGY_MODELS) stands in. Custom
-models are the file's [[models]]; one with a built-in's key replaces it, and
-`hide_models` drops built-ins. Each model has its own effort levels.
+adjustable Gemini models from `agy models` (cached on disk and kept in use
+while `agy` can't answer; a failed query is remembered for an hour). When a
+CLI can't say — and, for Antigravity, no list was saved — its packaged list
+(CLAUDE_MODELS, CODEX_MODELS, AGY_MODELS) stands in. Custom models are the
+file's [[models]]; one with a built-in's key replaces it, and `hide_models`
+drops built-ins. Each model has its own effort levels.
 
 [harnesses.<name>] can set the command that upgrades Claude Code (`claude`)
 or Codex (`codex`); corral.harnesses does the upgrading.
@@ -58,6 +60,7 @@ import contextlib
 import difflib
 import functools
 import json
+import math
 import os
 import re
 import shlex
@@ -111,7 +114,7 @@ class ModelSpec:
     display: str  # tab label prefix: "Sonnet"
     args: tuple[str, ...]  # agent args; "{effort}" is substituted
     efforts: tuple[str, ...] = ()  # this model's levels; () = the tool's
-    source: str = "custom"  # "claude-code" or "codex" (from the CLI), "packaged", "custom"
+    source: str = "custom"  # "claude-code", "codex" or "antigravity-cli", "packaged", "custom"
 
     @property
     def builtin(self) -> bool:
@@ -173,7 +176,7 @@ CODEX_MODELS = (
     codex_spec("astra", "Astra", "gpt-6-astra"),
     codex_spec("luna", "Luna", "gpt-6-luna", CODEX_EFFORTS[:-1]),  # no "ultra"
 )
-# Used when Antigravity CLI can't say, and has no valid cache (DEC-21).
+# Used when Antigravity CLI can't say and no list was saved on disk (DEC-21).
 AGY_MODELS = (
     agy_spec("neon", "Neon", "gemini-4-neon"),
     agy_spec("carbon", "Carbon", "gemini-4-carbon", AGY_EFFORTS[:-1]),  # no "xhigh"
@@ -304,7 +307,20 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # name and its effort levels, lightest first. What the disk cache holds.
 AgyCatalog = tuple[tuple[str, tuple[str, ...]], ...]
 AGY_CACHE_TTL_S = 24 * 60 * 60
+AGY_FAIL_TTL_S = 60 * 60
 _agy_cache: list[AgyCatalog | None] = []
+
+
+@dataclass(frozen=True)
+class _AgyCache:
+    """What `agy-models.json` holds: the last saved model list (if any) and
+    when a query last failed (if the last query failed)."""
+
+    catalog: AgyCatalog | None = None
+    version: str | None = None
+    fetched_at: float | None = None
+    failed_at: float | None = None
+    failed_version: str | None = None
 
 
 def _agy_cache_path() -> Path | None:
@@ -320,27 +336,27 @@ def _agy_version() -> str | None:
     out = _run("agy", "--version")
     if not out:
         return None
-    line = out.strip().splitlines()[0].strip()
-    return line or None
+    lines = out.strip().splitlines()
+    return lines[0].strip() or None if lines else None
 
 
-def _read_agy_cache(path: Path | None, version: str, now: float) -> AgyCatalog | None:
-    """The cached Antigravity catalog when it matches `version` and is under
-    24 hours old, else None."""
-    if path is None:
+def _parse_float(value: object) -> float | None:
+    """A finite float from JSON, or None (rejecting bools, inf/nan, and
+    integers too large for a float)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+        num = float(value)
+    except OverflowError:
         return None
-    if not isinstance(data, dict) or data.get("version") != version:
-        return None
-    fetched = data.get("fetched_at")
-    if isinstance(fetched, bool) or not isinstance(fetched, int | float):
-        return None
-    if not (0 <= now - fetched < AGY_CACHE_TTL_S):
-        return None
-    raw = data.get("models")
+    return num if math.isfinite(num) else None
+
+
+def _within_ttl(now: float, ts: float | None, ttl: float) -> bool:
+    return ts is not None and 0 <= now - ts < ttl
+
+
+def _parse_cached_models(raw: object) -> AgyCatalog | None:
     if not isinstance(raw, list) or not raw:
         return None
     catalog: list[tuple[str, tuple[str, ...]]] = []
@@ -361,38 +377,82 @@ def _read_agy_cache(path: Path | None, version: str, now: float) -> AgyCatalog |
     return tuple(catalog)
 
 
-def _write_agy_cache(path: Path | None, version: str, catalog: AgyCatalog, now: float) -> None:
+def _read_agy_cache(path: Path | None) -> _AgyCache:
+    """Read `agy-models.json`. An unreadable or invalid saved list gives
+    `catalog=None`; an invalid failure record is ignored."""
+    if path is None:
+        return _AgyCache()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return _AgyCache()
+    if not isinstance(data, dict):
+        return _AgyCache()
+    version = data.get("version")
+    fetched = _parse_float(data.get("fetched_at"))
+    catalog = (
+        _parse_cached_models(data.get("models"))
+        if isinstance(version, str) and version and fetched is not None
+        else None
+    )
+    failed_version = data.get("failed_version")
+    failed_at = _parse_float(data.get("failed_at"))
+    if not (isinstance(failed_version, str) and failed_version and failed_at is not None):
+        failed_version, failed_at = None, None
+    return _AgyCache(
+        catalog=catalog,
+        version=version if catalog is not None else None,
+        fetched_at=fetched if catalog is not None else None,
+        failed_at=failed_at,
+        failed_version=failed_version,
+    )
+
+
+def _write_agy_cache(path: Path | None, cache: _AgyCache) -> None:
     """Write the Antigravity model cache atomically; failures are ignored so a
     read-only state directory never blocks `config.load()`."""
     if path is None:
         return
-    payload = {
-        "version": version,
-        "fetched_at": now,
-        "models": [{"model": m, "efforts": list(e)} for m, e in catalog],
-    }
+    payload: dict[str, object] = {}
+    if cache.catalog is not None and cache.version is not None and cache.fetched_at is not None:
+        payload["version"] = cache.version
+        payload["fetched_at"] = cache.fetched_at
+        payload["models"] = [{"model": m, "efforts": list(e)} for m, e in cache.catalog]
+    if cache.failed_at is not None and cache.failed_version is not None:
+        payload["failed_at"] = cache.failed_at
+        payload["failed_version"] = cache.failed_version
     with contextlib.suppress(ConfigError, OSError):
         _replace_file(path, json.dumps(payload, indent=2) + "\n")
 
 
 def _read_agy_catalog(*, refresh: bool = False) -> AgyCatalog | None:
     """The installed Antigravity CLI's models, cached on disk per version for
-    24 hours (DEC-21). With `refresh`, queries `agy models` even when cached,
-    keeping a still-valid cached list if the query fails."""
+    24 hours (DEC-21). When `agy` can't answer, the last saved list stays in
+    use whatever its age or version, and a failed query is remembered for an
+    hour so commands don't each wait for it; `refresh` (`corral models`) always
+    asks."""
+    path = _agy_cache_path()
+    cache = _read_agy_cache(path)
     version = _agy_version()
     if not version:
-        return None
-    path = _agy_cache_path()
+        return cache.catalog
     now = time.time()
-    cached = _read_agy_cache(path, version, now)
-    if cached is not None and not refresh:
-        return cached
+    if not refresh:
+        if (
+            cache.catalog is not None
+            and cache.version == version
+            and _within_ttl(now, cache.fetched_at, AGY_CACHE_TTL_S)
+        ):
+            return cache.catalog
+        if cache.failed_version == version and _within_ttl(now, cache.failed_at, AGY_FAIL_TTL_S):
+            return cache.catalog
     out = _run("agy", "models")
     fresh = parse_agy_listing(out) if out else ()
     if fresh:
-        _write_agy_cache(path, version, fresh, now)
+        _write_agy_cache(path, _AgyCache(catalog=fresh, version=version, fetched_at=now))
         return fresh
-    return cached if refresh else None
+    _write_agy_cache(path, replace(cache, failed_at=now, failed_version=version))
+    return cache.catalog
 
 
 def clear_agy_models_cache(*, disk: bool = True) -> None:
@@ -417,8 +477,8 @@ def agy_catalog(*, refresh: bool = False) -> AgyCatalog | None:
 
 
 def refresh_agy_models() -> AgyCatalog | None:
-    """Re-query `agy models` and update the disk cache, keeping a still-valid
-    cache if `agy models` fails (DEC-21)."""
+    """Re-query `agy models` and update the disk cache, keeping any saved list
+    if `agy` can't answer (DEC-21)."""
     return agy_catalog(refresh=True)
 
 
@@ -2340,8 +2400,9 @@ favorite_commands = ["/corral:orchestrator"]
 # effort levels: Claude Code's aliases (opus, sonnet, fable, haiku and any
 # other its --help names), the models `codex debug models` lists, and
 # Antigravity CLI's adjustable Gemini models from `agy models` (cached on
-# disk per `agy` version for 24 hours; `corral models` refreshes it), or
-# corral's packaged list when one can't say. `corral models` lists them.
+# disk per `agy` version for 24 hours and kept in use while `agy` can't
+# answer; `corral models` refreshes it), or corral's packaged list when one
+# can't say and nothing was saved. `corral models` lists them.
 # Hide the ones you don't want:
 # hide_models = ["5.6-sol", "terra"]
 
