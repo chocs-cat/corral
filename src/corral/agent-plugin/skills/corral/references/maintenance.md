@@ -68,37 +68,43 @@ until the user restarts it.
 `corral plugin --json` reports corral's agent plugin (these skills) per harness:
 `{version, folder, harnesses: [{name, title, installed, plugin_installed,
 plugin_version, enabled, source, local, current, error}]}`. corral ships the
-plugin and installs it from `folder`, its own copy of the files, which Claude
-Code and Codex have as the `corral` marketplace. `installed` is the harness;
-`source` is where its corral marketplace comes from (null when it isn't added),
-and `local` whether that is a path: `folder`, or a checkout. `current` says the
-harness has the plugin from `folder` with the files of the corral you ran.
-`error` says why a harness's plugins couldn't be read. The command changes
-nothing, not even a missing `folder`, which `corral plugin install` writes
-again.
+plugin and installs it from `folder`, its own copy of the files: Claude Code
+and Codex add `folder` as the `corral` marketplace, while Antigravity CLI
+(`agy`) copies `folder` directly into `~/.gemini/config/plugins/corral`.
+`installed` is the harness. For Claude Code and Codex, `source` is where the
+`corral` marketplace comes from (null when it isn't added) and `local` whether
+that is a path (`folder` or a checkout). For Antigravity CLI, `source` is
+`folder` for corral's own copy, the link's target for a symlink (live or
+dangling), the marketplace for a marketplace install, and null for any other
+copy or none; `local` is true for the first two. `current` says the harness has
+the plugin from `folder` with the files of the corral you ran. `error` says why
+a harness's plugins couldn't be read. The command changes nothing, not even a
+missing `folder`, which `corral plugin install` writes again.
 
-`corral plugin install [claude|codex]` installs the plugin at user level, or
-updates it, from this corral's own files; nothing is downloaded. A `corral`
-marketplace from anywhere else, a local checkout too, is replaced, even one
-Codex can't load because its folder is gone (`corral plugin` gives that as
-`error`). One already `current` is left alone. With no name it does both,
-skipping (`action: "skipped"`) a harness that isn't installed; a named one that
-isn't is `not-installed` and exits 1. `--json` gives one
-`{name, action, commands, before, after, error, note}` per harness, `action`
-one of `installed`,
-`updated`, `current`, `planned` (`--dry-run`), `skipped`, `not-installed`,
-`failed`; a failure in one harness exits 1 with the other still done. `commands`
-can be empty when only `folder` changes, which Claude Code reads in place. A
-plugin the user disabled stays disabled in Claude Code, but Codex turns it on to
-update it: `note` says which. It changes the harnesses' settings: run it with
+`corral plugin install [claude|codex|agy]` installs the plugin at user level,
+or updates it, from this corral's own files; nothing is downloaded. A `corral`
+marketplace or Antigravity CLI install from anywhere else is replaced — a local
+checkout, a symlink (without touching its target), a marketplace install, an
+untracked copy, or a marketplace Codex can't load because its folder is gone
+(`corral plugin` gives that as `error`). One already `current` is left alone.
+With no name it does all installed harnesses, skipping (`action: "skipped"`)
+any that isn't installed; a named one that isn't is `not-installed` and exits
+1. `--json` gives one `{name, action, commands, before, after, error, note}`
+per harness, `action` one of `installed`, `updated`, `current`, `planned`
+(`--dry-run`), `skipped`, `not-installed`, `failed`; a failure in one harness
+exits 1 with the others still done. `commands` can be empty when only `folder`
+changes, which Claude Code reads in place. A plugin the user disabled stays
+disabled in Claude Code and Antigravity CLI, but Codex turns it on to update
+it: `note` says which. It changes the harnesses' settings: run it with
 `--dry-run` first and ask before installing. A running session picks the plugin
 up when restarted.
 
 On its own, corral offers the plugin when the TUI starts and when a command
 runs at a terminal (at most daily), updates a stale one and moves one installed
 from GitHub to its own `folder` without asking. It leaves alone a checkout's
-marketplace, a plugin disabled in Codex, and everything while the corral that
-last installed the plugin is another one and still there. A `--json` or
-non-terminal run never does any of that, so your commands change no harness
-setup. The config's `[plugin] install = false` turns it off; `corral plugin
-install` works either way.
+marketplace, a plugin disabled in Codex, any Antigravity CLI symlink (live or
+dangling), marketplace install or copy corral didn't install, and everything
+while the corral that last installed the plugin is another one and still there.
+A `--json` or non-terminal run never does any of that, so your commands change
+no harness setup. The config's `[plugin] install = false` turns it off;
+`corral plugin install` works either way.

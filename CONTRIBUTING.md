@@ -24,7 +24,7 @@ The code is laid out in layers, each depending only on the ones above it:
 | `tools.py` | the program a pane's command runs and whether it's installed; installing yazi and lazygit |
 | `harnesses.py` | the agent CLIs (Claude Code, Codex, Antigravity CLI): versions, install method, upgrading them |
 | `releases.py` | corral's own releases (DEC-43): what catkit-py, which looks for them and installs them, has to know of corral; it goes by `crew.py`'s state folder |
-| `plugin.py` | corral's agent plugin in each harness, read and changed through the harness's own plugin commands; the folder it is installed from (DEC-33), and the record of which corral keeps it and what Codex last took; what the TUI's and CLI's automatic offer does, and the cache of the CLI's last look, at it and at herdr |
+| `plugin.py` | corral's agent plugin in each harness (Claude Code, Codex, Antigravity CLI), read and changed through the harness's own plugin commands; the folder it is installed from (DEC-33), and the record of which corral keeps it and what Codex and Antigravity CLI last took; what the TUI's and CLI's automatic offer does, and the cache of the CLI's last look, at it and at herdr |
 | `closing.py` | reading the `DONE:` or `BLOCKED:` line that ends an agent's last message off its screen (DEC-58), as Claude Code and Codex draw it |
 | `crew.py` | the records of each orchestrator's crew (DEC-40): the locked state file, and following herdr's panes through moves and restarts |
 | `goals.py` | an orchestrator's long goal, handed over in a file (DEC-50): writing it, the text that points to it, and clearing out old ones |
@@ -40,15 +40,20 @@ The code is laid out in layers, each depending only on the ones above it:
 | `tui/upgrades.py` | the upgrades screen (`U`): corral's and the harnesses' versions, and upgrading them; herdr's integrations for the harnesses (DEC-55); after its own upgrade the app exits and `cli.py` starts the new corral in its place (DEC-43) |
 
 The agent plugin ships in the package, in `src/corral/agent-plugin/`:
-`.claude-plugin/` holds the marketplace and the one `corral` plugin's manifest,
-which Claude Code and Codex both read, and `skills/` its skills (`corral`,
-`orchestrator`), which both discover there. A skill only the user may invoke
+`.claude-plugin/` holds the marketplace and plugin manifest for Claude Code and
+Codex, `.antigravity-plugin/plugin.json` holds the manifest for Antigravity
+CLI, and `skills/` holds its skills (`corral`, `orchestrator`), which all three
+discover there. Each skill keeps its `SKILL.md` body (without frontmatter)
+under Antigravity CLI's 24,000-byte limit by moving reference detail into
+`references/*.md` beside it, linked from `SKILL.md` (DEC-14); `tests/test_plugin.py`
+checks both the size limit and every link. A skill only the user may invoke
 says so to each harness: `disable-model-invocation: true` in its `SKILL.md` for
-Claude Code, `agents/openai.yaml` with `allow_implicit_invocation: false` for
-Codex. corral copies these files to a folder under its XDG data directory, and
-the harnesses install the plugin from there; the repo itself is no marketplace
-(DEC-14, DEC-33). To try a changed skill, run `uv run corral plugin install`:
-your own agents then have the checkout's, until another corral installs its own.
+Claude Code and Antigravity CLI, `agents/openai.yaml` with
+`allow_implicit_invocation: false` for Codex. corral copies these files to a
+folder under its XDG data directory, and the harnesses install the plugin from
+there; the repo itself is no marketplace (DEC-14, DEC-33). To try a changed
+skill, run `uv run corral plugin install`: your own agents then have the
+checkout's, until another corral installs its own.
 
 The CLI and the TUI both go through `ops`, so put behaviour changes there.
 Tests use `tests/fake_herdr.py`, an in-memory herdr with the same methods as
@@ -102,11 +107,13 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 
 1. Merge conventional commits to `master`.
 2. release-please opens or updates a **release PR** that bumps the version
-   (in `pyproject.toml`, `uv.lock`, `src/corral/__init__.py` and
-   `src/corral/agent-plugin/.claude-plugin/plugin.json`, the plugin's version
-   in both harnesses) and adds a section to `CHANGELOG.md`. A plugin or marketplace manifest that
-   carries a version must be in `release-please-config.json`'s `extra-files`;
-   `tests/test_plugin.py` fails otherwise.
+   (in `pyproject.toml`, `uv.lock`, `src/corral/__init__.py`,
+   `src/corral/agent-plugin/.claude-plugin/plugin.json` and
+   `src/corral/agent-plugin/.antigravity-plugin/plugin.json`, the plugin's
+   version in all three harnesses) and adds a section to `CHANGELOG.md`. A
+   plugin or marketplace manifest that carries a version must be in
+   `release-please-config.json`'s `extra-files`; `tests/test_plugin.py` fails
+   otherwise.
 3. Merging that PR tags `vX.Y.Z` and creates the GitHub release. The
    `publish` job then builds the package and uploads it to PyPI, and the
    `formula` workflow writes the Homebrew formula, installs, audits and tests

@@ -41,7 +41,7 @@ corral ls --favorites --json  # only the user's favorite projects
 corral models --json        # model keys, tools, effort levels
 corral tools --json         # the utility tab's programs: installed?, how to install
 corral harnesses --json     # Claude Code, Codex and Antigravity CLI: installed and latest version, upgrade command, herdr's integration
-corral plugin --json        # corral's agent plugin in Claude Code and Codex: installed?, version, marketplace
+corral plugin --json        # corral's agent plugin in Claude Code, Codex and Antigravity CLI: installed?, version, source
 ```
 
 In `ls` output each project has `favorite` (true for the user's favorite

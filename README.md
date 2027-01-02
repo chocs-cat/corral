@@ -193,7 +193,7 @@ corral favorite shop/api                # mark a favorite; `corral ls --favorite
 corral models                           # the models and their effort levels
 corral harnesses upgrade                # upgrade Claude Code, Codex and Antigravity CLI
 corral harnesses integrate              # herdr's integration in them, to resume conversations
-corral plugin install                   # corral's agent plugin in Claude Code and Codex
+corral plugin install                   # corral's agent plugin in Claude Code, Codex and Antigravity CLI
 corral upgrade                          # upgrade corral itself
 corral config set scan_depth 4          # change one setting; `config get` reads one
 ```
@@ -918,7 +918,8 @@ The `corral` plugin gives coding agents two skills:
   `""` turns it off.
 
 corral installs the plugin for you. When the TUI starts, or a command runs at a
-terminal, corral offers it to each of Claude Code and Codex that lacks it:
+terminal, corral offers it to each of Claude Code, Codex and Antigravity CLI
+that lacks it:
 install, not now (asked again next time), or don't ask again. A command drops
 what you typed before its question showed. The plugin is
 installed at user level with the harness's own plugin commands. The plugin
@@ -932,8 +933,10 @@ corral's own copy; corral says so in one line. It leaves alone:
 
 - a `corral` marketplace added from a local checkout, even one that is gone (corral
   then says that it couldn't read Codex's plugins);
+- in Antigravity CLI, a symlink (live or dangling), a marketplace install, or a
+  copy corral didn't install (such as one reinstalled from a checkout since);
 - a plugin you disabled in Codex, whose commands can't update it without turning
-  it on (in Claude Code it is updated and stays disabled);
+  it on (in Claude Code and Antigravity CLI it is updated and stays disabled);
 - the plugin another corral installed, such as when you try a checkout, as long
   as that corral is still there. `corral plugin install` hands it to the corral
   you run it from.
@@ -948,9 +951,11 @@ file; the settings screen's Harnesses tab turns it back on. With it off,
 corral neither offers, installs nor updates the plugin.
 
 `corral plugin install` installs or updates it now, whatever the setting, in
-both (or only the one you name), and replaces a `corral` marketplace from
-anywhere else, including one Codex can no longer load. `corral plugin` shows, for each, whether the plugin is
-installed, at which version and where from.
+all installed harnesses (or only the ones you name), and replaces a `corral`
+marketplace or Antigravity CLI install from anywhere else, including a symlink
+(without touching its target) or a marketplace Codex can no longer load.
+`corral plugin` shows, for each, whether the plugin is installed, at which
+version and where from.
 
 ## Develop
 
