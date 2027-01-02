@@ -30,10 +30,16 @@ from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from corral import __version__, config
+from corral import __version__, config, harnesses
 from corral.crew import CrewError, lock, state_home
-from corral.harnesses import HARNESSES, known
 from corral.sidebar import command_gone, is_this_corral, own_command
+
+HARNESSES = tuple(h for h in harnesses.HARNESSES if h.name in ("claude", "codex"))
+
+
+def known(name: str) -> harnesses.Harness | None:
+    return next((h for h in HARNESSES if h.name == name), None)
+
 
 MARKETPLACE = "corral"  # its name, from .claude-plugin/marketplace.json
 PLUGIN = "corral"

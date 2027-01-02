@@ -87,6 +87,25 @@ def test_config_show_and_the_default_file_carry_it(tmp_path, capsys):
     assert "plugin" not in tomllib.loads(config.DEFAULT_TOML)
 
 
+def test_plugin_stays_with_claude_and_codex_and_never_runs_agy(stubs, tmp_path, capsys):
+    marker = tmp_path / "agy-ran"
+    agy = stubs.dir / "agy"
+    agy.write_text(f'#!/bin/sh\necho "$@" > "{marker}"\nexit 1\n', encoding="utf-8")
+    agy.chmod(0o755)
+    assert shutil.which("agy") == str(agy)
+
+    assert cli.main(["plugin", "--json"]) == cli.EXIT_OK
+    rows = json.loads(capsys.readouterr().out)["harnesses"]
+    assert [r["name"] for r in rows] == ["claude", "codex"]
+
+    assert cli.main(["plugin", "install", "agy", "--json"]) == cli.EXIT_USAGE
+    res = json.loads(capsys.readouterr().out)
+    assert [(r["name"], r["action"]) for r in res] == [("agy", "unknown")]
+
+    assert [d.name for d in plugin.decide()] == ["claude", "codex"]
+    assert not marker.exists()
+
+
 # --- the decision ---------------------------------------------------------------
 
 

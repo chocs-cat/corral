@@ -564,8 +564,8 @@ CREW_FINISHED = ("close", "keep")
 # What [tui] theme may be, the default first (DEC-62).
 THEMES = ("dark", "light")
 
-# The agent CLIs corral can upgrade: Claude Code and Codex.
-HARNESS_NAMES = ("claude", "codex")
+# The agent CLIs corral can upgrade: Claude Code, Codex and Antigravity CLI (DEC-22).
+HARNESS_NAMES = ("claude", "codex", "agy")
 
 
 @dataclass(frozen=True)

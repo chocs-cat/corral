@@ -96,7 +96,7 @@ def test_json_reports_and_never_asks(run, herdr, terminal, capsys):
     assert run("harnesses", "--json") == 0
     out = capsys.readouterr()
     rows = json.loads(out.out)["harnesses"]
-    assert [r["integration"] for r in rows] == ["missing", "current"]
+    assert [r["integration"] for r in rows] == ["missing", "current", None]
     assert out.err == ""
     assert run("harnesses", "integrate", "--json") == cli.EXIT_FAILED
     rows = json.loads(capsys.readouterr().out)
@@ -158,7 +158,7 @@ def test_quiet_when_herdr_doesnt_resume_agents(run, herdr, home, terminal, capsy
     assert "integration" not in capsys.readouterr().out
     assert run("harnesses", "--json") == 0
     rows = json.loads(capsys.readouterr().out)["harnesses"]
-    assert [r["integration"] for r in rows] == [None, None]
+    assert [r["integration"] for r in rows] == [None, None, None]
     assert installs(herdr) == []
 
 

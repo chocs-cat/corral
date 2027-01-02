@@ -718,8 +718,8 @@ def cmd_plugin(ctx: Ctx) -> int:
 
 def cmd_plugin_install(ctx: Ctx) -> int:
     a = ctx.args
-    for name in a.name or [h.name for h in harnesses.HARNESSES]:
-        if harnesses.known(name):
+    for name in a.name or [h.name for h in plugin.HARNESSES]:
+        if plugin.known(name):
             ctx.report(f"{name}: corral plugin {__version__}")
     results = plugin.install_all(a.name, dry_run=a.dry_run)
     for r in results:

@@ -1110,7 +1110,7 @@ class SettingsScreen(Screen[Config | None]):
                         yield Static("checking…", id=f"h-{h.name}-status")
                     with Horizontal(classes="row"):
                         yield Label("Upgrade command", classes="field")
-                        yield Input(hs.command, id=f"h-{h.name}-command")
+                        yield Input(hs.command, id=f"h-{h.name}-command", classes="harness-command")
                     yield Static(id=f"h-{h.name}-hint", classes="hint")
                 yield Static("corral's plugin", classes="section")
                 with Horizontal(classes="row"):
@@ -1793,8 +1793,7 @@ class SettingsScreen(Screen[Config | None]):
                 )
                 self.update_harness_hint(h.name)
 
-    @on(Input.Changed, "#h-claude-command")
-    @on(Input.Changed, "#h-codex-command")
+    @on(Input.Changed, ".harness-command")
     def harness_command_changed(self, event: Input.Changed) -> None:
         self.update_harness_hint((event.input.id or "").split("-")[1])
 

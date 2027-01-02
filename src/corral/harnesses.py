@@ -31,19 +31,21 @@ VERSION_TIMEOUT_S = 10
 LATEST_TIMEOUT_S = 5
 BREW_API = "https://formulae.brew.sh/api"
 NPM_REGISTRY = "https://registry.npmjs.org"
+AGY_RELEASES = "https://antigravity.google/api/releases.json"
 
 
 @dataclass(frozen=True)
 class Harness:
     name: str  # its command and herdr agent kind: "claude"
     title: str  # "Claude Code"
-    npm: str  # its npm package
+    npm: str  # its npm package, or "" if it has none
     homepage: str
 
 
 HARNESSES = (
     Harness("claude", "Claude Code", "@anthropic-ai/claude-code", "https://code.claude.com/docs"),
     Harness("codex", "Codex", "@openai/codex", "https://github.com/openai/codex"),
+    Harness("agy", "Antigravity CLI", "", "https://antigravity.google"),
 )
 assert tuple(h.name for h in HARNESSES) == config.HARNESS_NAMES
 
@@ -73,7 +75,7 @@ def detect(harness: Harness, target: str) -> Install:
         f = m.group(1)
         return Install("formula", f, f"Homebrew formula {f}", ("brew", "upgrade", f))
     npm = harness.npm
-    if f"/node_modules/{npm}/" in target:
+    if npm and f"/node_modules/{npm}/" in target:
         return Install("npm", npm, f"npm package {npm}", ("npm", "install", "-g", f"{npm}@latest"))
     return Install("native", npm, "its own installer", (harness.name, "update"))
 
@@ -133,6 +135,14 @@ def latest(harness: Harness, install: Install) -> str | None:
         if install.kind == "formula":
             data = _fetch_json(f"{BREW_API}/formula/{install.package}.json")
             return str(data["versions"]["stable"]) if data else None
+        if harness.name == "agy":
+            data = _fetch_json(AGY_RELEASES)
+            if not isinstance(data, dict):
+                return None
+            latest_entry = data.get("latest")
+            cli_entry = latest_entry.get("cli") if isinstance(latest_entry, dict) else None
+            ver = cli_entry.get("version") if isinstance(cli_entry, dict) else None
+            return ver if isinstance(ver, str) and ver else None
         tag = (
             claude_channel() if install.kind == "native" and harness.name == "claude" else "latest"
         )
@@ -287,8 +297,11 @@ def upgrade(
         why = f"{shlex.join(argv)} exited with status {proc.returncode}"
         error = "\n".join([why, *tail])
         return UpgradeResult(name, "failed", argv, before, after, st.latest, error)
-    # A new version may offer other models: ask it again next time.
-    for cached in (config.claude_help, config.codex_catalog):
-        getattr(cached, "cache_clear", lambda: None)()
+    # A new version may offer other models: ask it again next time (DEC-21).
+    if name == "agy":
+        config.refresh_agy_models()
+    else:
+        for cached in (config.claude_help, config.codex_catalog):
+            getattr(cached, "cache_clear", lambda: None)()
     same = after is not None and after == before
     return UpgradeResult(name, "current" if same else "upgraded", argv, before, after, st.latest)
