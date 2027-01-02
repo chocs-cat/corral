@@ -52,6 +52,7 @@ NEW = {
     "control_center.name": ("", ""),
     "harnesses.claude.command": ("claude update", "claude update"),
     "harnesses.codex.command": ("codex update", "codex update"),
+    "harnesses.agy.command": ("agy update", "agy update"),
     "plugin.install": ("false", False),
     "herdr.offer": ("false", False),
     "upgrade.check": ("false", False),

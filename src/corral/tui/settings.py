@@ -1110,15 +1110,15 @@ class SettingsScreen(Screen[Config | None]):
                         yield Static("checking…", id=f"h-{h.name}-status")
                     with Horizontal(classes="row"):
                         yield Label("Upgrade command", classes="field")
-                        yield Input(hs.command, id=f"h-{h.name}-command")
+                        yield Input(hs.command, id=f"h-{h.name}-command", classes="harness-command")
                     yield Static(id=f"h-{h.name}-hint", classes="hint")
                 yield Static("corral's plugin", classes="section")
                 with Horizontal(classes="row"):
                     yield SwitchLabel("Offer and update", classes="field")
                     yield Switch(c.plugin_install, id="plugin-install")
                 yield Static(
-                    "when corral starts, offer its agent plugin to each harness that lacks "
-                    "it, and keep an installed one up to date with corral; "
+                    "when corral starts, offer its agent plugin to Claude Code and Codex when "
+                    "lacking it, and keep an installed one up to date with corral; "
                     "`corral plugin install` works either way",
                     classes="hint",
                     markup=False,
@@ -1793,8 +1793,7 @@ class SettingsScreen(Screen[Config | None]):
                 )
                 self.update_harness_hint(h.name)
 
-    @on(Input.Changed, "#h-claude-command")
-    @on(Input.Changed, "#h-codex-command")
+    @on(Input.Changed, ".harness-command")
     def harness_command_changed(self, event: Input.Changed) -> None:
         self.update_harness_hint((event.input.id or "").split("-")[1])
 

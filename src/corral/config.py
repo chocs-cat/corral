@@ -19,8 +19,8 @@ CLI can't say — and, for Antigravity, no list was saved — its packaged list
 file's [[models]]; one with a built-in's key replaces it, and `hide_models`
 drops built-ins. Each model has its own effort levels.
 
-[harnesses.<name>] can set the command that upgrades Claude Code (`claude`)
-or Codex (`codex`); corral.harnesses does the upgrading.
+[harnesses.<name>] can set the command that upgrades Claude Code (`claude`),
+Codex (`codex`) or Antigravity CLI (`agy`); corral.harnesses does the upgrading.
 
 [control_center] `prefix` and `name` label the workspace `corral --fresh` opens
 (DEC-61), and [[control_center.tabs]] lists the tabs it gets after its Corral
@@ -451,6 +451,13 @@ def _read_agy_catalog(*, refresh: bool = False) -> AgyCatalog | None:
     if fresh:
         _write_agy_cache(path, _AgyCache(catalog=fresh, version=version, fetched_at=now))
         return fresh
+    latest = _read_agy_cache(path)
+    if latest.catalog is not None and (
+        latest.catalog,
+        latest.version,
+        latest.fetched_at,
+    ) != (cache.catalog, cache.version, cache.fetched_at):
+        return latest.catalog
     _write_agy_cache(path, replace(cache, failed_at=now, failed_version=version))
     return cache.catalog
 
@@ -557,8 +564,8 @@ CREW_FINISHED = ("close", "keep")
 # What [tui] theme may be, the default first (DEC-62).
 THEMES = ("dark", "light")
 
-# The agent CLIs corral can upgrade: Claude Code and Codex.
-HARNESS_NAMES = ("claude", "codex")
+# The agent CLIs corral can upgrade: Claude Code, Codex and Antigravity CLI (DEC-22).
+HARNESS_NAMES = ("claude", "codex", "agy")
 
 
 @dataclass(frozen=True)
@@ -2482,9 +2489,9 @@ git_only = true
 # folder = "~/Code"
 
 # Upgrading the agent CLIs: `corral harnesses upgrade`, or the settings
-# screen's Harnesses tab. corral upgrades Claude Code and Codex the way each
-# was installed (Homebrew, npm, or its own `update` command); `command`
-# replaces the upgrade command corral works out.
+# screen's Harnesses tab. corral upgrades Claude Code, Codex and Antigravity
+# CLI the way each was installed (Homebrew, npm, or its own `update` command);
+# `command` replaces the upgrade command corral works out.
 # [harnesses.claude]
 # command = "claude update"
 

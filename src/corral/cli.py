@@ -17,7 +17,7 @@
     corral favorite [--remove] TARGET...   mark or unmark favorite projects
     corral models               the models and their effort levels
     corral tools [install]      the utility tab's programs; install yazi/lazygit
-    corral harnesses [upgrade|integrate]  Claude Code and Codex: versions; upgrade
+    corral harnesses [upgrade|integrate]  Claude Code, Codex and Antigravity CLI: versions; upgrade
                                 them; install herdr's integration for them
     corral plugin [install]     corral's agent plugin in Claude Code and Codex
     corral upgrade              upgrade corral itself, the way it was installed
@@ -646,7 +646,7 @@ def cmd_harnesses_integrate(ctx: Ctx) -> int:
         report=ctx.report,
     )
     if not results:
-        ctx.report("nothing to do: neither claude nor codex is installed")
+        ctx.report("nothing to do: none of claude, codex or agy is installed")
     ctx.emit(results)
     if any(r.action == "unknown" for r in results):
         return EXIT_USAGE
@@ -657,7 +657,7 @@ def cmd_harnesses_upgrade(ctx: Ctx) -> int:
     a = ctx.args
     names = a.name or harnesses.installed(ctx.cfg)
     if not names:
-        ctx.report("nothing to upgrade: neither claude nor codex is installed")
+        ctx.report("nothing to upgrade: none of claude, codex or agy is installed")
     results = []
     for name in names:
         settings = ctx.cfg.harnesses.get(name)
@@ -718,8 +718,8 @@ def cmd_plugin(ctx: Ctx) -> int:
 
 def cmd_plugin_install(ctx: Ctx) -> int:
     a = ctx.args
-    for name in a.name or [h.name for h in harnesses.HARNESSES]:
-        if harnesses.known(name):
+    for name in a.name or [h.name for h in plugin.HARNESSES]:
+        if plugin.known(name):
             ctx.report(f"{name}: corral plugin {__version__}")
     results = plugin.install_all(a.name, dry_run=a.dry_run)
     for r in results:
@@ -1594,40 +1594,41 @@ def build_parser() -> argparse.ArgumentParser:
     hs = sub.add_parser(
         "harnesses",
         parents=[common],
-        help="Claude Code and Codex: installed versions, and upgrading them",
-        description="List the agent CLIs corral starts -- Claude Code (claude) and Codex "
-        "(codex) -- with their versions, how each was installed and the command that "
-        "upgrades it, and the latest version out (from Homebrew's API or the npm "
-        "registry). `corral harnesses upgrade` upgrades them. It also says when herdr's "
-        "integration for one is missing or out of date, without which herdr can't resume its "
-        "conversations after a restart, and at a terminal offers to install it. Not when "
-        "herdr's config has `resume_agents_on_restore = false`.",
+        help="Claude Code, Codex and Antigravity CLI: installed versions, and upgrading them",
+        description="List the agent CLIs corral starts -- Claude Code (claude), Codex "
+        "(codex) and Antigravity CLI (agy) -- with their versions, how each was installed "
+        "and the command that upgrades it, and the latest version out (from Homebrew's "
+        "API, the npm registry, or Antigravity's release feed). `corral harnesses upgrade` "
+        "upgrades them. It also says when herdr's integration for one is missing or out of "
+        "date, without which herdr can't resume its conversations after a restart, and at "
+        "a terminal offers to install it. Not when herdr's config has "
+        "`resume_agents_on_restore = false`.",
     )
     hs.set_defaults(func=cmd_harnesses)
     hs_sub = hs.add_subparsers(dest="harnesses_command", metavar="COMMAND")
     hu = hs_sub.add_parser(
         "upgrade",
         parents=[common],
-        help="upgrade claude and/or codex",
+        help="upgrade claude, codex and/or agy",
         description="Upgrade each harness the way it was installed (Homebrew, npm, or "
         "its own `update` command), or with the config's [harnesses.<name>] command. "
         "With no names, upgrades every installed one. One already on the latest "
         "version is left alone.",
     )
-    hu.add_argument("name", nargs="*", help="claude, codex (default: the installed ones)")
+    hu.add_argument("name", nargs="*", help="claude, codex, agy (default: the installed ones)")
     hu.add_argument("-n", "--dry-run", action="store_true", help="print the commands only")
     hu.set_defaults(func=cmd_harnesses_upgrade)
     hg = hs_sub.add_parser(
         "integrate",
         parents=[common, changes],
-        help="install herdr's integration for claude and/or codex",
+        help="install herdr's integration for claude, codex and/or agy",
         description="Install or update herdr's integration for each harness, with `herdr "
         "integration install`: a hook that reports the agent's session to herdr, which can then "
         "resume its conversation after a restart. It changes the harness's settings, so it shows "
         "what it does and asks first; without a terminal, or with --json, it needs --yes. One "
         "that is up to date is left alone. It works whatever herdr's resume_agents_on_restore.",
     )
-    hg.add_argument("name", nargs="*", help="claude, codex (default: the installed ones)")
+    hg.add_argument("name", nargs="*", help="claude, codex, agy (default: the installed ones)")
     hg.set_defaults(func=cmd_harnesses_integrate)
 
     pg = sub.add_parser(

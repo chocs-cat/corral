@@ -114,6 +114,7 @@ def test_settings_in_one_table_are_separate(cfg_file, root):
     assert {n: h.command for n, h in got.harnesses.items()} == {
         "claude": "claude update",
         "codex": "codex update",
+        "agy": "",
     }
 
 

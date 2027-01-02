@@ -144,7 +144,7 @@ DOING = {
     "herdr-change": "changing herdr's config",
     "favorites": "saving your favorites",
     "theme": "saving the theme",
-    "upgrades-check": "checking Claude Code's and Codex's versions",
+    "upgrades-check": "checking Claude Code's, Codex's and Antigravity CLI's versions",
     "upgrades-check-corral": "checking corral's version",
     "upgrades-check-herdr": "checking herdr's integrations",
 }
@@ -322,8 +322,8 @@ class CorralApp(LookApp):
             "U",
             "upgrades",
             "Upgrades",
-            tooltip="corral's, Claude Code's and Codex's versions, and upgrading them; "
-            "↑ in the header names a newer corral",
+            tooltip="corral's, Claude Code's, Codex's and Antigravity CLI's versions, and "
+            "upgrading them; ↑ in the header names a newer corral",
         ),
         Binding("question_mark", "keys", "Keys", tooltip="Show this list"),
         Binding("comma", "settings", "Settings", tooltip="Change corral's settings"),

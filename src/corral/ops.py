@@ -1345,12 +1345,17 @@ def integrations(h: Herdr) -> dict[str, Integration]:
         found = h.integrations()
     except HerdrError:
         return {}
-    names = [x.name for x in harnesses.HARNESSES if shutil.which(x.name)]
-    return {name: found[name] for name in names if name in found}
+    return {
+        x.name: found[x.integration]
+        for x in harnesses.HARNESSES
+        if shutil.which(x.name) and x.integration in found
+    }
 
 
 def integration_command(h: Herdr, name: str) -> list[str]:
-    return [h.binary, "integration", "install", name]
+    harness = harnesses.known(name)
+    target = harness.integration if harness else name
+    return [h.binary, "integration", "install", target]
 
 
 def integration_change(h: Herdr, name: str, found: Integration) -> str:
@@ -1381,21 +1386,23 @@ def install_integrations(
     for name in dict.fromkeys(names):
         r = IntegrationResult(name, "planned")
         results.append(r)
-        if not harnesses.known(name):
+        harness = harnesses.known(name)
+        if not harness:
             r.action = "unknown"
             r.error = f"corral doesn't start {name} (only {', '.join(config.HARNESS_NAMES)})"
         elif not shutil.which(name):
             r.action, r.error = "not-installed", f"{name} is not installed"
-        elif name not in found:
+        elif harness.integration not in found:
             r.action, r.error = "failed", f"this herdr lists no integration for {name}"
         else:
-            r.before = found[name].state
+            item = found[harness.integration]
+            r.before = item.state
             if r.before == "current":
                 r.action = "current"
                 report(f"{name}: herdr's integration is up to date")
             else:
                 r.command = integration_command(h, name)
-                report(f"{name}: {integration_change(h, name, found[name])}")
+                report(f"{name}: {integration_change(h, name, item)}")
         if r.error:
             report(f"FAILED {name}: {r.error}", error=True)
     planned = [r for r in results if r.action == "planned"]
@@ -1423,9 +1430,11 @@ def install_integrations(
 
 
 def _install_integration(h: Herdr, r: IntegrationResult) -> None:
+    harness = harnesses.known(r.name)
+    target = harness.integration if harness else r.name
     try:
-        h.install_integration(r.name)
-        now = h.integrations().get(r.name)
+        h.install_integration(target)
+        now = h.integrations().get(target)
     except HerdrError as e:
         r.action, r.error = "failed", e.message
         return

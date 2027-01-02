@@ -19,12 +19,16 @@ STATUS = """\
 pi: not installed (/h/.pi/agent/extensions/herdr-agent-state.ts)
 claude: outdated (v9 < v11) (/h/my (old) files/.claude/hooks/herdr-agent-state.sh)
 codex: current (v10) (/h/.codex/herdr-agent-state.sh)
+antigravity-cli: not installed (/h/.gemini/hooks/herdr-agent-state.sh)
 cursor: outdated (legacy < v2) (/h/.cursor/herdr-agent-state.sh)
 letta (experimental): not installed (/h/.letta/hooks/herdr-agent-session.sh)
 """
 MISSING = Integration("missing", "", "/h/.claude/hooks/herdr-agent-state.sh")
 OUTDATED = Integration("outdated", "v9 < v10", "/h/.codex/herdr-agent-state.sh")
 CURRENT = Integration("current", "v10", "/h/.codex/herdr-agent-state.sh")
+AGY_MISSING = Integration("missing", "", "/h/.gemini/hooks/herdr-agent-state.sh")
+AGY_OUTDATED = Integration("outdated", "v1 < v2", "/h/.gemini/hooks/herdr-agent-state.sh")
+AGY_CURRENT = Integration("current", "v2", "/h/.gemini/hooks/herdr-agent-state.sh")
 
 
 @pytest.fixture(autouse=True)
@@ -71,7 +75,7 @@ def test_the_real_wrapper(harness_bin):
     exe = harness_bin / "herdr"
     exe.write_text(
         f"#!/bin/sh\ncase \"$*\" in\n'integration status') printf %s '{STATUS}' ;;\n"
-        "'integration install codex') echo done ;;\n"
+        "'integration install codex'|'integration install antigravity-cli') echo done ;;\n"
         "*) echo 'claude directory not found' >&2; exit 1 ;;\nesac\n"
     )
     exe.chmod(0o755)
@@ -80,8 +84,10 @@ def test_the_real_wrapper(harness_bin):
         "outdated", "v9 < v11", "/h/my (old) files/.claude/hooks/herdr-agent-state.sh"
     )
     assert (found["codex"].state, found["pi"].state) == ("current", "missing")
+    assert found["antigravity-cli"] == AGY_MISSING
     assert (found["cursor"].versions, found["letta"].state) == ("legacy < v2", "missing")
     Herdr().install_integration("codex")
+    Herdr().install_integration("antigravity-cli")
     with pytest.raises(HerdrError, match="claude directory not found"):
         Herdr().install_integration("claude")
     exe.unlink()
@@ -96,7 +102,7 @@ def test_json_reports_and_never_asks(run, herdr, terminal, capsys):
     assert run("harnesses", "--json") == 0
     out = capsys.readouterr()
     rows = json.loads(out.out)["harnesses"]
-    assert [r["integration"] for r in rows] == ["missing", "current"]
+    assert [r["integration"] for r in rows] == ["missing", "current", None]
     assert out.err == ""
     assert run("harnesses", "integrate", "--json") == cli.EXIT_FAILED
     rows = json.loads(capsys.readouterr().out)
@@ -158,7 +164,7 @@ def test_quiet_when_herdr_doesnt_resume_agents(run, herdr, home, terminal, capsy
     assert "integration" not in capsys.readouterr().out
     assert run("harnesses", "--json") == 0
     rows = json.loads(capsys.readouterr().out)["harnesses"]
-    assert [r["integration"] for r in rows] == [None, None]
+    assert [r["integration"] for r in rows] == [None, None, None]
     assert installs(herdr) == []
 
 
@@ -217,3 +223,87 @@ async def test_the_upgrades_screen_is_quiet(herdr, cfg, tmp_path, home):
         await settle(pilot, app)
         assert app.screen.query_one("#u-claude-herdr").has_class("hidden")
         assert app.screen.query_one("#u-claude-integrate").has_class("hidden")
+
+
+def test_agy_integration_maps_to_antigravity_cli(run, herdr, harness_bin, terminal, capsys):
+    (harness_bin / "agy").write_text("#!/bin/sh\nexit 9\n")
+    (harness_bin / "agy").chmod(0o755)
+
+    # Reject herdr's own target name; corral accepts `agy` only (DEC-55).
+    assert run("harnesses", "integrate", "antigravity-cli", "--json", "--yes") == cli.EXIT_USAGE
+    assert json.loads(capsys.readouterr().out)[0]["action"] == "unknown"
+
+    # Missing: reported under `agy`, dry-run shows `antigravity-cli`, no install without yes.
+    herdr.integrations_ = {"antigravity-cli": AGY_MISSING}
+    assert run("harnesses", "--json") == 0
+    rows = {r["name"]: r for r in json.loads(capsys.readouterr().out)["harnesses"]}
+    assert rows["agy"]["integration"] == "missing"
+
+    assert run("harnesses", "integrate", "agy", "--dry-run", "--json") == 0
+    out = capsys.readouterr()
+    res = json.loads(out.out)[0]
+    assert (res["name"], res["action"], res["command"]) == (
+        "agy",
+        "planned",
+        ["herdr", "integration", "install", "antigravity-cli"],
+    )
+    assert "herdr integration install antigravity-cli" in out.err
+    assert installs(herdr) == []
+
+    # Interactive offer: no -> installs nothing; yes -> installs `antigravity-cli`, now current.
+    terminal("\n")
+    assert run("harnesses") == 0
+    assert "herdr integration install antigravity-cli" in capsys.readouterr().out
+    assert installs(herdr) == []
+
+    herdr.integrations_ = {"antigravity-cli": AGY_OUTDATED}
+    assert run("harnesses", "--json") == 0
+    rows = {r["name"]: r for r in json.loads(capsys.readouterr().out)["harnesses"]}
+    assert rows["agy"]["integration"] == "outdated"
+
+    assert run("harnesses", "integrate", "agy", "--yes", "--json") == 0
+    res = json.loads(capsys.readouterr().out)[0]
+    assert (res["name"], res["action"], res["before"], res["after"]) == (
+        "agy",
+        "installed",
+        "outdated",
+        "current",
+    )
+    assert installs(herdr) == ["antigravity-cli"]
+
+    # Current: nothing to do.
+    assert run("harnesses", "--json") == 0
+    rows = {r["name"]: r for r in json.loads(capsys.readouterr().out)["harnesses"]}
+    assert rows["agy"]["integration"] == "current"
+    assert run("harnesses", "integrate", "agy", "--yes", "--json") == 0
+    assert json.loads(capsys.readouterr().out)[0]["action"] == "current"
+    assert installs(herdr) == ["antigravity-cli"]
+
+
+async def test_agy_integration_in_upgrades_screen(herdr, cfg, harness_bin, tmp_path):
+    (harness_bin / "agy").write_text("#!/bin/sh\nexit 9\n")
+    (harness_bin / "agy").chmod(0o755)
+    herdr.integrations_ = {"antigravity-cli": AGY_OUTDATED}
+    app = CorralApp(cfg, herdr=herdr, config_path=tmp_path / "config.toml")
+    async with app.run_test(size=(160, 60)) as pilot:
+        await settle(pilot, app)
+        await pilot.press("U")
+        await settle(pilot, app)
+        u = app.screen
+        assert isinstance(u, UpgradeScreen)
+        assert "integration outdated (v1 < v2)" in str(u.query_one("#u-agy-integration").render())
+        button = u.query_one("#u-agy-integrate", Button)
+        assert not button.has_class("hidden")
+
+        button.press()
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        assert "herdr integration install antigravity-cli" in app.screen.body
+        await pilot.press("n")
+        await settle(pilot, app)
+        assert installs(herdr) == []
+
+        button.press()
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        await pilot.press("y")
+        await wait_for(pilot, lambda: button.has_class("hidden"))
+        assert installs(herdr) == ["antigravity-cli"]

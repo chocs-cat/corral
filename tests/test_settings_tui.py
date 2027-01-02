@@ -811,9 +811,10 @@ def harness_calls(monkeypatch):
     calls = []
 
     def status_of(name, settings=None, *, check_latest=False, **kw):
-        if name == "claude":
+        if name != "codex":
+            h = harnesses.known(name)
             return harnesses.HarnessStatus(
-                "claude", "Claude Code", "https://x", None, None, None, "", None, None, False
+                name, h.title if h else name, "https://x", None, None, None, "", None, None, False
             )
         argv = ["brew", "upgrade", "--cask", "codex"]
         return harnesses.HarnessStatus(
@@ -944,6 +945,80 @@ async def test_upgrades_screen(app, harness_calls):
 
         await pilot.press("escape")
         await wait_for(pilot, lambda: not isinstance(app.screen, UpgradeScreen))
+
+
+async def test_agy_in_settings_and_upgrades_screens(app, cfg_path, monkeypatch):
+    calls = []
+
+    def status_of(name, settings=None, *, check_latest=False, **kw):
+        if name == "agy":
+            argv = ["brew", "upgrade", "--cask", "antigravity-cli"]
+            return harnesses.HarnessStatus(
+                "agy",
+                "Antigravity CLI",
+                "https://antigravity.google",
+                "/bin/agy",
+                "1.6.4",
+                "1.6.7" if check_latest else None,
+                "Homebrew cask antigravity-cli",
+                argv,
+                shlex.split(settings.command) if settings and settings.command else argv,
+                bool(settings and settings.command),
+            )
+        h = harnesses.known(name)
+        return harnesses.HarnessStatus(
+            name, h.title if h else name, "https://x", None, None, None, "", None, None, False
+        )
+
+    def upgrade(name, settings=None, *, dry_run=False, **kw):
+        argv = (
+            shlex.split(settings.command)
+            if settings and settings.command
+            else ["brew", "upgrade", "--cask", "antigravity-cli"]
+        )
+        if not dry_run:
+            calls.append((name, argv))
+        return harnesses.UpgradeResult(
+            name,
+            "planned" if dry_run else "upgraded",
+            argv,
+            "1.6.4",
+            None if dry_run else "1.6.7",
+            latest="1.6.7",
+        )
+
+    monkeypatch.setattr(harnesses, "status_of", status_of)
+    monkeypatch.setattr(harnesses, "upgrade", upgrade)
+    async with app.run_test(size=(160, 60)) as pilot:
+        s = await open_settings(pilot, app)
+        await show_tab(pilot, s, "tab-harnesses")
+        await settle(pilot, app)
+        assert "1.6.4 → 1.6.7 available" in str(s.query_one("#h-agy-status").render())
+        assert (
+            s.query_one("#h-agy-command", Input).placeholder
+            == "brew upgrade --cask antigravity-cli"
+        )
+        s.query_one("#h-agy-command", Input).value = "agy update"
+        hint = s.query_one("#h-agy-hint")
+        await wait_for(pilot, lambda: "yours, instead of" in str(hint.render()))
+        await pilot.press("ctrl+s")
+        await settle(pilot, app)
+        assert saved(cfg_path)["harnesses"] == {"agy": {"command": "agy update"}}
+
+        await pilot.press("U")
+        await settle(pilot, app)
+        u = app.screen
+        assert isinstance(u, UpgradeScreen)
+        assert "1.6.4 → 1.6.7 available" in str(u.query_one("#u-agy-status").render())
+        assert "Homebrew cask antigravity-cli" in str(u.query_one("#u-agy-from").render())
+        assert "agy update" in str(u.query_one("#u-agy-command").render())
+        assert str(u.query_one("#u-agy-upgrade", Button).label) == "Upgrade Antigravity CLI"
+        await pilot.press("a")
+        await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+        assert "Antigravity CLI 1.6.4 → 1.6.7" in app.screen.body
+        await pilot.press("y")
+        await settle(pilot, app)
+        assert calls == [("agy", ["agy", "update"])]
 
 
 GRID_50 = """\
