@@ -135,10 +135,10 @@ package with `npm install -g` (Claude Code and Codex), otherwise its own
 `update` command.
 
 It checks for a newer version where the upgrade would come from: Homebrew's
-API for a cask or formula, the npm registry for Claude Code (on the update
-channel in its settings) and Codex, and Antigravity's release feed
+API for a cask or formula, Antigravity's release feed
 (`https://antigravity.google/api/releases.json`) for a native Antigravity CLI
-install.
+install, and the npm registry otherwise (for a native Claude Code install, on
+the update channel in its settings).
 
 ```sh
 corral harnesses             # installed and latest versions, how each was installed
