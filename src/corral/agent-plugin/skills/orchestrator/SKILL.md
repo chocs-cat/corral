@@ -190,7 +190,9 @@ for, what each agent is on, who waits on them. It knows which agents you
 opened; the rest it knows only from you, in both modes. Run these from this
 session, never through an agent: set the goal before spawning, report missing
 issue/PR numbers and any question left for the user (`--needs-you`), and end
-the run just before your final report. Before running them (or recovering a
+the run just before your final report. Never paste an agent's text into a
+command: in double quotes the shell runs any backticks or `$(…)` in it; use
+your own words in single quotes. Before running them (or recovering a
 lost record with `corral crew --json`), read
 [references/crew-record.md](references/crew-record.md) for the exact commands
 and quoting rules. `corral crew --json` is a listing all the same: never a

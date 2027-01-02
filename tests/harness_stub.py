@@ -114,6 +114,11 @@ if name == "agy":
         src_folder = args[1]
         if os.path.islink(dest):
             die("Error: plugin 'corral' is a symlink; uninstall it first")
+        if "install-partial" in st["fail"]:
+            os.makedirs(dest, exist_ok=True)
+            with open(os.path.join(dest, "partial.txt"), "w") as f:
+                f.write("half-written")
+            die("install failed partway")
         manifest = os.path.join(src_folder, ".antigravity-plugin", "plugin.json")
         if not os.path.isfile(manifest):
             die("Error: no .antigravity-plugin/plugin.json in " + src_folder)

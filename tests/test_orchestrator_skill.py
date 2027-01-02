@@ -172,6 +172,10 @@ def test_safety_rules_stay_in_skill_md_itself():
         "It never grants more than the user did.",
         "Never stop an agent that waits on the user",
         "A workspace your `up` **created** (not `focused`) can be closed once",
+        (
+            "Never paste an agent's text into a command: "
+            "in double quotes the shell runs any backticks or `$(…)` in it"
+        ),
     ):
         assert rule in folded, rule
 

@@ -184,7 +184,8 @@ class Record:
     # its listing doesn't show that the copy is old.
     taken: dict[str, str] = field(default_factory=dict)
     # Where an update stopped between removing the marketplace and installing
-    # from corral's: the harness then lists no plugin, as if it never had it.
+    # from corral's (or, for agy, while an install was in progress or
+    # unconfirmed): the harness then lists no plugin or an unrecorded copy.
     unfinished: list[str] = field(default_factory=list)
 
 
@@ -267,9 +268,10 @@ class PluginStatus:
     registered: str | None = None  # the version the harness has noted at its last update
     broken: bool = False  # the error is that it can't load its corral marketplace
     is_symlink: bool = False  # agy: installed path is a symlink (live or dangling)
+    link_path: Path | None = None  # agy: symlink path to unlink when replacing
 
     def as_json(self) -> dict:
-        hidden = ("ours", "in_place", "registered", "broken", "is_symlink")
+        hidden = ("ours", "in_place", "registered", "broken", "is_symlink", "link_path")
         return {k: v for k, v in asdict(self).items() if k not in hidden}
 
 
@@ -373,7 +375,8 @@ def _agy(exe: str, st: PluginStatus) -> None:
     """Fill in the plugin of Antigravity CLI (DEC-33). `agy` has no local
     marketplace: `agy plugin install <folder>` copies the files verbatim and
     lists `source: "antigravity"`. Ownership is determined from the copy's
-    files and `Record.taken`."""
+    files and `Record.taken` (or `Record.unfinished` while an install is in
+    progress)."""
     plugins = _json([exe, "plugin", "list", "--json"])
     if not isinstance(plugins, list):
         raise PluginError("agy plugin list printed something unexpected")
@@ -383,6 +386,7 @@ def _agy(exe: str, st: PluginStatus) -> None:
         if candidate.is_symlink():
             # A dangling (or unlisted) symlink: not "missing", and install refuses it.
             st.is_symlink = True
+            st.link_path = candidate
             st.source = _link_target(candidate)
             st.local = True
         return
@@ -391,6 +395,7 @@ def _agy(exe: str, st: PluginStatus) -> None:
     installed_path = Path(path_str) if isinstance(path_str, str) and path_str else _agy_plugin_dir()
     if installed_path.is_symlink():
         st.is_symlink = True
+        st.link_path = installed_path
         st.source = _link_target(installed_path)
         st.local = True
         return
@@ -399,13 +404,20 @@ def _agy(exe: str, st: PluginStatus) -> None:
         st.source = source_name(raw_source)
         st.local = False
         return
+    rec = _load()
+    key = _key(st.name)
+    if key in rec.unfinished:
+        st.ours = True
+        st.source = str(folder())
+        st.local = True
+        return
     try:
         copy_files = _files(installed_path)
     except OSError as e:
         raise PluginError(f"can't read {installed_path}: {e}") from e
     if all(data is not None for data in copy_files.values()):
         clean = {k: v for k, v in copy_files.items() if v is not None}
-        recorded = _load().taken.get(_key(st.name))
+        recorded = rec.taken.get(key)
         if recorded is not None and _digest(clean) == recorded:
             st.ours = True
             st.source = str(folder())
@@ -451,8 +463,12 @@ def status_of(name: str) -> PluginStatus:
 def _is_current(st: PluginStatus) -> bool:
     if not (st.ours and st.plugin_installed and st.registered == __version__):
         return False
+    rec = _load()
+    key = _key(st.name)
+    if key in rec.unfinished:
+        return False
     want = shipped()
-    has_them = st.in_place or _load().taken.get(_key(st.name)) == _digest(want)
+    has_them = st.in_place or rec.taken.get(key) == _digest(want)
     return has_them and _written() == want
 
 
@@ -500,9 +516,10 @@ def steps(st: PluginStatus) -> list[list[str]]:
     is removed. Its `add` takes the files again, even at the same version, and
     turns the plugin on: it has no command that doesn't.
     Antigravity CLI installs a local folder directly and replaces an existing
-    copy while keeping a disabled state, but refuses to replace a symlink:
-    `uninstall` removes only the link and forgets disabled, so `disable`
-    restores it afterwards."""
+    copy while keeping a disabled state, but refuses to replace a symlink.
+    Removing the symlink itself (instead of `agy plugin uninstall`, which
+    forgets disabled state) lets `install` succeed and keeps a disabled plugin
+    disabled (DEC-33)."""
     exe, where = st.name, str(folder())
     if exe == "claude":
         user = ["--scope", "user"]
@@ -513,15 +530,8 @@ def steps(st: PluginStatus) -> list[list[str]]:
             todo.append([exe, "plugin", "update", PLUGIN_ID, *user])
         return todo
     if exe == "agy":
-        if st.is_symlink:
-            todo = [
-                [exe, "plugin", "uninstall", PLUGIN],
-                [exe, "plugin", "install", where],
-            ]
-            if st.enabled is False:
-                todo.append([exe, "plugin", "disable", PLUGIN])
-            return todo
-        return [[exe, "plugin", "install", where]]
+        todo = [["rm", str(st.link_path or _agy_plugin_dir())]] if st.is_symlink else []
+        return [*todo, [exe, "plugin", "install", where]]
     todo = []
     if not st.ours:
         if st.source:
@@ -575,6 +585,31 @@ def _planned(name: str) -> InstallResult:
     return InstallResult(name, "planned", steps(st), st.registered)
 
 
+def _agy_snapshot(path: Path | None = None) -> tuple[str, object]:
+    """A snapshot of the agy plugin path, to tell if a failed step changed it."""
+    p = path or _agy_plugin_dir()
+    if p.is_symlink():
+        return ("symlink", _link_target(p))
+    if not p.exists():
+        return ("missing", None)
+    if p.is_dir():
+        try:
+            return ("dir", _files(p))
+        except OSError:
+            return ("unreadable", None)
+    return ("other", None)
+
+
+def _unlink(path: Path) -> str:
+    """Remove a symlink directly without touching its target."""
+    try:
+        if path.is_symlink():
+            path.unlink()
+        return ""
+    except OSError as e:
+        return f"rm {path}: {e}"
+
+
 def _bring(st: PluginStatus, wrote: bool) -> InstallResult:
     """Make a harness take the plugin from corral's folder, which `_take_over`
     just gave this corral's files; `wrote` when that changed it. Only while
@@ -588,19 +623,34 @@ def _bring(st: PluginStatus, wrote: bool) -> InstallResult:
         return InstallResult(name, action, [], before, st.plugin_version, note=_note(st, st))
     todo, key, rec = steps(st), _key(name), _load()
     old_taken = rec.taken.get(key)
-    # For agy, `taken[key]` is the only sign of ownership: keep it until the
-    # commands succeed so a failed or interrupted refresh is retried (DEC-33).
-    if name != "agy":
+    was_unfinished = key in rec.unfinished
+    agy_before = _agy_snapshot(st.link_path) if name == "agy" else None
+    # For agy, `taken[key]` is the only sign of ownership on a confirmed copy,
+    # and `unfinished` marks an install in progress so an interrupted or
+    # unconfirmed run is retried at the next look (DEC-33).
+    if name == "agy":
+        if not was_unfinished:
+            rec.unfinished.append(key)
+            _save(rec)
+    else:
         rec.taken.pop(key, None)
-    replaces = any("remove" in argv for argv in todo)
-    if replaces and (st.plugin_installed or st.broken) and key not in rec.unfinished:
-        rec.unfinished.append(key)
-    if name != "agy" or replaces:
+        replaces = any("remove" in argv for argv in todo)
+        if replaces and (st.plugin_installed or st.broken) and not was_unfinished:
+            rec.unfinished.append(key)
         _save(rec)
     for i, argv in enumerate(todo):
-        why = _failure(argv)
+        why = _unlink(Path(argv[1])) if argv[:1] == ["rm"] else _failure(argv)
         if why:
-            if "remove" in argv and key in rec.unfinished:  # nothing was taken away
+            if name == "agy":
+                if (
+                    not was_unfinished
+                    and _agy_snapshot(st.link_path) == agy_before
+                    and key in rec.unfinished
+                ):
+                    rec.unfinished.remove(key)
+                    _save(rec)
+            elif "remove" in argv and not was_unfinished and key in rec.unfinished:
+                # nothing was taken away
                 rec.unfinished.remove(key)
                 _save(rec)
             after = status_of(name).plugin_version
@@ -611,8 +661,13 @@ def _bring(st: PluginStatus, wrote: bool) -> InstallResult:
     _save(rec)
     now = status_of(name)
     if not now.current:
-        if name == "agy" and old_taken is not None:
-            rec.taken[key] = old_taken
+        if name == "agy":
+            if old_taken is not None:
+                rec.taken[key] = old_taken
+            else:
+                rec.taken.pop(key, None)
+            if key not in rec.unfinished:
+                rec.unfinished.append(key)
         else:
             rec.taken.pop(key, None)
         _save(rec)

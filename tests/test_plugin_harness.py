@@ -472,9 +472,8 @@ def test_agy_install_replaces_live_symlink_without_touching_target(
         False,
     )
     expected_cmds = [
-        ["agy", "plugin", "uninstall", "corral"],
+        ["rm", str(stubs.agy_dir)],
         ["agy", "plugin", "install", str(folder)],
-        *([] if enabled else [["agy", "plugin", "disable", "corral"]]),
     ]
     args = ("agy",) if explicit_name else ()
     code, res = install_json(capsys, *args, "--dry-run")
@@ -495,11 +494,14 @@ def test_agy_install_replaces_live_symlink_without_touching_target(
     )
 
 
-def test_agy_install_replaces_dangling_symlink(stubs, capsys, tmp_path, folder):
+@pytest.mark.parametrize("enabled", [True, False], ids=["enabled", "disabled"])
+def test_agy_install_replaces_dangling_symlink(stubs, capsys, tmp_path, folder, enabled):
     gone = tmp_path / "gone-checkout"
     stubs.install("agy")
     stubs.agy_dir.parent.mkdir(parents=True, exist_ok=True)
     stubs.agy_dir.symlink_to(gone)
+    if not enabled:
+        stubs.set("agy", plugin={"version": __version__, "enabled": False, "source": None})
 
     row = plugin_json(capsys)["agy"]
     assert (row["plugin_installed"], row["source"], row["local"], row["current"]) == (
@@ -514,12 +516,38 @@ def test_agy_install_replaces_dangling_symlink(stubs, capsys, tmp_path, folder):
     code, res = install_json(capsys, "agy", "--dry-run")
     assert (code, res["agy"]["commands"]) == (
         0,
-        [["agy", "plugin", "uninstall", "corral"], ["agy", "plugin", "install", str(folder)]],
+        [["rm", str(stubs.agy_dir)], ["agy", "plugin", "install", str(folder)]],
     )
     code, res = install_json(capsys, "agy")
     assert (code, res["agy"]["action"]) == (0, "installed")
     assert not stubs.agy_dir.is_symlink()
-    assert plugin_json(capsys)["agy"]["current"]
+    row = plugin_json(capsys)["agy"]
+    assert (row["current"], row["enabled"]) == (True, enabled)
+
+
+@pytest.mark.parametrize("kind", ["live", "dangling"])
+def test_agy_disabled_symlink_stays_disabled_when_install_fails_first(
+    stubs, capsys, tmp_path, kind
+):
+    target = checkout(tmp_path) if kind == "live" else tmp_path / "gone-checkout"
+    before_target = text(target) if kind == "live" else None
+    stubs.install("agy")
+    stubs.agy_dir.parent.mkdir(parents=True, exist_ok=True)
+    stubs.agy_dir.symlink_to(target)
+    stubs.set("agy", plugin={"version": __version__, "enabled": False, "source": None})
+    stubs.set("agy", fail=["install"])
+
+    code, res = install_json(capsys, "agy")
+    assert (code, res["agy"]["action"]) == (1, "failed")
+    assert not stubs.agy_dir.is_symlink()
+
+    stubs.set("agy", fail=[])
+    code, res = install_json(capsys, "agy")
+    assert code == 0
+    row = plugin_json(capsys)["agy"]
+    assert (row["current"], row["enabled"]) == (True, False)
+    if before_target is not None:
+        assert text(target) == before_target
 
 
 @pytest.mark.parametrize(

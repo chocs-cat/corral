@@ -657,6 +657,64 @@ def test_agy_failed_refresh_keeps_ownership_and_succeeds_next_look(
     assert plugin.status_of("agy").current
 
 
+@pytest.mark.parametrize("mode", ["first-install", "refresh"])
+@pytest.mark.parametrize("fault", ["killed-after-install", "list-fails-after-install", "partial"])
+def test_agy_interrupted_or_unconfirmed_install_recovers_on_next_look(
+    stubs, look, tmp_path, monkeypatch, mode, fault
+):
+    mine = own_files(tmp_path, monkeypatch)
+    stubs.install("agy")
+    if mode == "refresh":
+        assert plugin.install("agy").action == "installed"
+    (mine / SKILL).write_text(f"{mode}-{fault}")
+
+    real_failure = plugin._failure
+    if fault == "killed-after-install":
+
+        def kill_after_install(argv):
+            why = real_failure(argv)
+            if not why and argv[:3] == ["agy", "plugin", "install"]:
+                raise SystemExit(1)
+            return why
+
+        monkeypatch.setattr(plugin, "_failure", kill_after_install)
+        with pytest.raises(SystemExit):
+            plugin.install("agy")
+        monkeypatch.setattr(plugin, "_failure", real_failure)
+    elif fault == "list-fails-after-install":
+
+        def break_list_after_install(argv):
+            why = real_failure(argv)
+            if not why and argv[:3] == ["agy", "plugin", "install"]:
+                stubs.set("agy", fail=["list"])
+            return why
+
+        monkeypatch.setattr(plugin, "_failure", break_list_after_install)
+        assert plugin.install("agy").action == "failed"
+        monkeypatch.setattr(plugin, "_failure", real_failure)
+        stubs.set("agy", fail=[])
+    else:
+        stubs.set("agy", fail=["install-partial"])
+        assert plugin.install("agy").action == "failed"
+        stubs.set("agy", fail=[])
+
+    # Next look brings the copy up to date; the look after finds it current.
+    (line,) = look()
+    assert "Antigravity CLI" in line
+    assert stubs.reads("agy") == text(mine)
+    assert plugin.status_of("agy").current
+    assert look() == []
+
+
+def test_agy_failed_explicit_install_over_hand_copy_leaves_it_alone(stubs, look):
+    stubs.install("agy", source=None, plugin=__version__)
+    stubs.set("agy", fail=["install"])
+    assert plugin.install("agy").action == "failed"
+    stubs.set("agy", fail=[])
+    assert decisions()["agy"] == plugin.LOCAL
+    assert look() == []
+
+
 @pytest.mark.parametrize(
     "case", ["live-symlink", "dangling-symlink", "marketplace", "checkout-copy", "hand-copy"]
 )
