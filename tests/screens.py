@@ -1,10 +1,12 @@
 """What `herdr agent read --source recent-unwrapped` prints of Claude Code
-2.1.358 and Codex 0.180.0, recorded from agents started for it and shortened;
-only `recap`, `queued` and `side_by_side` are put together by hand."""
+2.1.358, Codex 0.180.0 and Antigravity CLI 1.6.4, recorded from agents started
+for it and shortened; only `recap`, `queued` and `side_by_side` are put
+together by hand."""
 
 # ruff: noqa: E501, RUF001
 
 RULE = "─" * 119
+AGY_PROMPT_RULE = "─" * 60
 
 CLAUDE_TOP = """
  ▐▛███▛█   Claude Code v2.1.358
@@ -40,6 +42,25 @@ CODEX_DONE = """• Checked the tests.
 
 """
 
+AGY_TOP = f"""
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       Gemini Carbon (Low)
+    ▀▀▀▀▀▀▀▀      /home/me/code/shop
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+{AGY_PROMPT_RULE}
+> Reply with exactly these two paragraphs, no tools: "Checked the tests." and then, as the last line, "DONE: all tests
+  pass".
+
+"""
+
+AGY_DONE = """  Checked the tests.
+
+  DONE: all tests pass
+
+"""
+
 
 def claude(text: str, *, took: str = "✻ Worked for 9s · done 9:42 AM", typed: str = "") -> str:
     """A settled Claude Code whose last turn, or what follows it, is `text`."""
@@ -52,6 +73,14 @@ def codex(text: str, *, took: str = "  Worked for 13s • 09:42", typed: str = "
     box = f"{RULE}\n› {typed or 'Ask Codex to do anything'}\n{RULE}\n"
     status = "  GPT-6 Luna low · /home/me/code/shop · Ready · Context 2% used\n  ? for shortcuts\n"
     return f"{CODEX_TOP}{text}\n{took}\n\n\n\n{box}{status}"
+
+
+def agy(text: str, *, footer: str = "", typed: str = "") -> str:
+    """Antigravity CLI, likewise."""
+    tail = f"{footer}\n" if footer else ""
+    box = f"{RULE}\n> {typed}\n{RULE}\n"
+    status = "? for shortcuts                                                                              auto · Gemini Carbon · low\n"
+    return f"{AGY_TOP}{text}{tail}{box}{status}"
 
 
 def recap(text: str) -> str:

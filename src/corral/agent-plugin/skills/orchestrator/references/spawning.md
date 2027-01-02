@@ -37,3 +37,10 @@ Never give the command to a Codex agent (`tool` is `codex` in `corral models
 --json`): its sandbox keeps it from herdr, so it would fail, or stop to ask for
 approval. Ask it to name the issue and the pull request in its closing message
 instead, and report them yourself when you read it (*Keep corral's record*).
+
+An Antigravity CLI agent (`tool` is `agy`) gets the command like a Claude Code
+one, with the same "if that fails, carry on without it" line. Its terminal
+sandbox can still keep a command from herdr's socket: in `accept-edits` mode it
+asks for permission to run outside the sandbox, and when the sandbox can't be
+bypassed (such as `--sandbox`) the command fails. When an `agy` worker couldn't
+report its numbers, report them yourself from its closing message.

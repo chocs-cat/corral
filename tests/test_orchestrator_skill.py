@@ -232,3 +232,17 @@ def test_unattended_can_be_part_of_the_goal():
     assert "`unattended upgrades fail on Debian` is all goal" in mode
     assert "When it isn't clear, you are attended." in mode
     assert "`unattended upgrades fail on Debian`, the word is part" in section("A goal in a file")
+
+
+def test_agy_sandbox_fallback_and_idle_note():
+    # DEC-51: agy workers report their own numbers when they can, with the
+    # orchestrator falling back when the terminal sandbox blocks herdr's socket;
+    # and agy can show idle while background tasks or subagents still run.
+    combined = " ".join(all_text().split())
+    assert "Never give the command to a Codex agent" in combined
+    assert "An Antigravity CLI agent (`tool` is `agy`) gets the command" in combined
+    assert "report them yourself from its closing message" in combined
+    assert (
+        "Antigravity CLI can also show `idle` while its background tasks or subagents"
+        in section("Watching")
+    )

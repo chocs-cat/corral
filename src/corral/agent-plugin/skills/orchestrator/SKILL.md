@@ -265,7 +265,8 @@ prompt once its agent is ready; corral submits it and returns without
 waiting for the agent to finish. Before building prompts, read
 [references/spawning.md](references/spawning.md) for quoting, slash-command
 delivery, and having non-Codex agents report their own issue/PR numbers (never
-give `corral crew report` to a Codex agent).
+give `corral crew report` to a Codex agent; an `agy` worker's terminal sandbox
+can also keep it from herdr, in which case report its numbers yourself).
 
 ## When an agent wasn't prompted
 
@@ -302,7 +303,7 @@ It returns as soon as the agent has stopped, and `action` says why:
 | `done` | its last message ended with the `DONE:` line in `line` | read its result (*Reading results*) and check the claim before you finish it |
 | `blocked` | its last message ended with the `BLOCKED:` line in `line` | it is a question: read the pane, then answer it or leave it for the user, as your mode says |
 | `dialog` | a dialog waits on a question or approval | read the pane. If it only asks to read the rules file, approve that yourself (*The rules file*); treat anything else as a question, as above |
-| `idle` | it stayed settled for the idle time without a new closing line; `tail` has the last lines on its screen | read the pane: it is **not done** until you see that it is. It may ask something in its text, wait for a job it left running, or have stopped without its closing line |
+| `idle` | it stayed settled for the idle time without a new closing line; `tail` has the last lines on its screen | read the pane: it is **not done** until you see that it is. It may ask something in its text, wait for a job it left running (Antigravity CLI can also show `idle` while its background tasks or subagents still run), or have stopped without its closing line |
 | `gone` | its pane or its agent no longer exists | don't wait for it again. See what it left in the project, then finish it (*Finishing an agent*) and spawn another if you still need it |
 | `timeout` | none of these yet: it is still busy, or hasn't been settled for long enough | look at the pane, and wait again unless it is stuck |
 

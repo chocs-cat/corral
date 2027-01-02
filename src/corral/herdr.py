@@ -272,8 +272,8 @@ class Herdr:
             return HerdrError(
                 "herdr_unavailable",
                 f"this process isn't allowed to connect to herdr's socket ({path}), so corral "
-                "can't tell whether herdr is running -- an agent's sandbox, such as Codex's, does "
-                "this: the command has to come from outside it",
+                "can't tell whether herdr is running -- an agent's sandbox, such as Codex's "
+                "or Antigravity CLI's, does this: the command has to come from outside it",
             )
         if self._status_failure:
             return HerdrError(

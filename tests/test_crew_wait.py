@@ -8,7 +8,7 @@ import pytest
 from corral import cli, crew, ops
 from tests.crew_helpers import hire, reports, session, sit_in
 from tests.fake_herdr import fail
-from tests.screens import CLAUDE_DONE, claude
+from tests.screens import AGY_DONE, CLAUDE_DONE, agy, claude
 
 IDLE = "60000"
 DONE = claude(CLAUDE_DONE)
@@ -278,3 +278,23 @@ def test_records_go_both_ways_between_versions(herdr, pane, wait):
     del data["crews"][0]["reported"]  # as it wrote them
     file.write_text(json.dumps(data))
     assert wait(pane)[1]["action"] == "done"
+
+
+def test_agy_worker_wait_flow(herdr, cfg, root, boss, wait, later):
+    pane = ops.up(herdr, cfg, root / "shop", agents=["neon/high"], new=True).tabs[-1].pane
+    herdr.turn(pane, "working")
+    herdr.screens[pane] = agy(AGY_DONE)
+    later(10, lambda: herdr.turn(pane, "done"))
+    assert wait(pane)[:2] == (0, result("done", pane, line="DONE: all tests pass"))
+    # A follow-up without a closing line ends as idle with its tail, not the old DONE:.
+    herdr.turn(pane, "working", "done")
+    herdr.screens[pane] = agy("  noted.\n\n")
+    code, res, _ = wait(pane)
+    assert (code, res["action"], res["line"]) == (0, "idle", "")
+    assert "noted." in res["tail"]
+    # A BLOCKED: line and a dialog both come back with their own outcome.
+    herdr.turn(pane, "working", "done")
+    herdr.screens[pane] = agy("  BLOCKED: waiting on review\n\n")
+    assert wait(pane)[:2] == (0, result("blocked", pane, line="BLOCKED: waiting on review"))
+    herdr.turn(pane, "working", "blocked")
+    assert wait(pane) == (0, result("dialog", pane), 0)
