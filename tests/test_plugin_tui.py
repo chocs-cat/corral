@@ -171,3 +171,22 @@ async def test_a_missing_roots_settings_screen_stays_on_top_until_closed(herdr, 
         assert offer.titles == ["Claude Code", "Codex"]
         await pilot.press("n")
         await done(pilot, app)
+
+
+async def test_install_offers_all_three_harnesses_including_agy(
+    herdr, tmp_path, root, stubs, notes
+):
+    for name in ("claude", "codex", "agy"):
+        stubs.install(name)
+    app, _ = app_for(herdr, tmp_path, root)
+    async with app.run_test(size=(160, 50)) as pilot:
+        offer = await asking(pilot, app)
+        assert offer.titles == ["Claude Code", "Codex", "Antigravity CLI"]
+        title = str(offer.query_one(".title").render())
+        assert title == "Install corral's plugin in Claude Code, Codex and Antigravity CLI?"
+        await pilot.press("i")
+        await done(pilot, app)
+        assert not isinstance(app.screen, PluginOffer)
+    for name in ("claude", "codex", "agy"):
+        assert plugin.status_of(name).current
+    assert f"Installed corral's plugin in Antigravity CLI ({__version__})" in notes

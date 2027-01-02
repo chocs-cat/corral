@@ -87,23 +87,21 @@ def test_config_show_and_the_default_file_carry_it(tmp_path, capsys):
     assert "plugin" not in tomllib.loads(config.DEFAULT_TOML)
 
 
-def test_plugin_stays_with_claude_and_codex_and_never_runs_agy(stubs, tmp_path, capsys):
-    marker = tmp_path / "agy-ran"
-    agy = stubs.dir / "agy"
-    agy.write_text(f'#!/bin/sh\necho "$@" > "{marker}"\nexit 1\n', encoding="utf-8")
-    agy.chmod(0o755)
-    assert shutil.which("agy") == str(agy)
+def test_plugin_includes_agy_and_formats_three_harnesses_as_a_list(stubs, term, capsys):
+    for name in ("claude", "codex", "agy"):
+        stubs.install(name)
 
     assert cli.main(["plugin", "--json"]) == cli.EXIT_OK
     rows = json.loads(capsys.readouterr().out)["harnesses"]
-    assert [r["name"] for r in rows] == ["claude", "codex"]
+    assert [r["name"] for r in rows] == ["claude", "codex", "agy"]
+    assert [d.name for d in plugin.decide()] == ["claude", "codex", "agy"]
 
-    assert cli.main(["plugin", "install", "agy", "--json"]) == cli.EXIT_USAGE
-    res = json.loads(capsys.readouterr().out)
-    assert [(r["name"], r["action"]) for r in res] == [("agy", "unknown")]
-
-    assert [d.name for d in plugin.decide()] == ["claude", "codex"]
-    assert not marker.exists()
+    code, reads, _ = term("config", "path", answer="y\n")
+    assert (code, reads) == (0, 1)
+    err = capsys.readouterr().err
+    assert "Claude Code, Codex and Antigravity CLI" in err
+    for name in ("claude", "codex", "agy"):
+        assert plugin.status_of(name).current
 
 
 # --- the decision ---------------------------------------------------------------
@@ -115,27 +113,43 @@ def decisions() -> dict[str, str]:
 
 def test_a_missing_harness_has_nothing_to_do_and_a_missing_plugin_is_offered(stubs):
     stubs.install("codex")
-    assert decisions() == {"claude": plugin.MISSING, "codex": plugin.OFFER}
+    assert decisions() == {
+        "claude": plugin.MISSING,
+        "codex": plugin.OFFER,
+        "agy": plugin.MISSING,
+    }
 
 
 def test_a_plugin_removed_by_hand_is_offered_again(stubs):
     installed(stubs)
     for name in ("claude", "codex"):
         stubs.set(name, plugin=None)
-    assert decisions() == {"claude": plugin.OFFER, "codex": plugin.OFFER}
+    assert decisions() == {
+        "claude": plugin.OFFER,
+        "codex": plugin.OFFER,
+        "agy": plugin.MISSING,
+    }
     stubs.set("codex", market=None)
     assert decisions()["codex"] == plugin.OFFER
 
 
 def test_current_is_left_alone(stubs):
     installed(stubs)
-    assert decisions() == {"claude": plugin.CURRENT, "codex": plugin.CURRENT}
+    assert decisions() == {
+        "claude": plugin.CURRENT,
+        "codex": plugin.CURRENT,
+        "agy": plugin.MISSING,
+    }
 
 
 @pytest.mark.parametrize("version", ["0.1.0", __version__])
 def test_a_github_install_moves(stubs, version):
     from_github(stubs, plugin=version)
-    assert decisions() == {"claude": plugin.MOVE, "codex": plugin.MOVE}
+    assert decisions() == {
+        "claude": plugin.MOVE,
+        "codex": plugin.MOVE,
+        "agy": plugin.MISSING,
+    }
 
 
 @pytest.mark.parametrize("version", [None, "0.1.0"], ids=["no-plugin", "plugin"])
@@ -143,7 +157,11 @@ def test_a_local_path_marketplace_is_left_alone(stubs, tmp_path, version):
     source = str(checkout(tmp_path))
     stubs.install("claude", source=source, plugin=version)
     stubs.install("codex", source=source, plugin=version)
-    assert decisions() == {"claude": plugin.LOCAL, "codex": plugin.LOCAL}
+    assert decisions() == {
+        "claude": plugin.LOCAL,
+        "codex": plugin.LOCAL,
+        "agy": plugin.MISSING,
+    }
     st = plugin.status_of("claude")
     assert (st.local, st.source) == (True, source)
     assert stubs.changes("claude") == stubs.changes("codex") == []
@@ -260,7 +278,7 @@ def missing_both(stubs) -> None:
 
 def installed(stubs) -> None:
     missing_both(stubs)
-    assert all(r.action == "installed" for r in plugin.install_all())
+    assert all(r.action == "installed" for r in plugin.install_all(["claude", "codex"]))
 
 
 def from_github(stubs, **state) -> None:
@@ -513,7 +531,7 @@ def test_a_record_by_the_interpreter_still_counts(stubs, term, look, tmp_path, m
 def test_what_another_corral_did_meanwhile_isnt_done_again(stubs, term, tmp_path, monkeypatch):
     run_as(tmp_path, monkeypatch, "second")
     from_github(stubs)
-    stale = plugin.decide()
+    stale = [d for d in plugin.decide() if d.action == plugin.MOVE]
     second = sys.argv
     run_as(tmp_path, monkeypatch, "first")
     assert all(r.ok for r in plugin.install_all())
@@ -525,7 +543,7 @@ def test_what_another_corral_did_meanwhile_isnt_done_again(stubs, term, tmp_path
 
 def test_a_late_yes_doesnt_replace_what_came_meanwhile(stubs, term, tmp_path):
     missing_both(stubs)
-    offered = plugin.decide()
+    offered = [d for d in plugin.decide() if d.action == plugin.OFFER]
     source = str(checkout(tmp_path))
     stubs.install("claude", source=source, plugin="0.1.0")
     claude, codex = plugin.install_offered(offered)
@@ -596,3 +614,91 @@ def test_a_bare_corral_leaves_the_look_to_the_tui(stubs, term, monkeypatch):
     assert term(answer="y\n")[:2] == (0, 0)
     assert len(opened) == 1
     assert stubs.calls("claude") == []
+
+
+# --- Antigravity CLI (agy) automatic path ----------------------------------------
+
+
+@pytest.mark.parametrize("enabled", [True, False], ids=["enabled", "disabled"])
+def test_agy_refresh_on_changed_files_in_automatic_path(
+    stubs, look, tmp_path, monkeypatch, enabled
+):
+    mine = own_files(tmp_path, monkeypatch)
+    stubs.install("agy")
+    assert plugin.install("agy").action == "installed"
+    if not enabled:
+        stubs.disable("agy")
+    (mine / SKILL).write_text("new text")
+    (line,) = look()
+    assert "updated its plugin in Antigravity CLI" in line
+    assert stubs.reads("agy")[SKILL] == "new text"
+    st = plugin.status_of("agy")
+    assert (st.current, st.enabled) == (True, enabled)
+    assert look() == []
+
+
+def test_agy_failed_refresh_keeps_ownership_and_succeeds_next_look(
+    stubs, look, tmp_path, monkeypatch
+):
+    mine = own_files(tmp_path, monkeypatch)
+    stubs.install("agy")
+    assert plugin.install("agy").action == "installed"
+    (mine / SKILL).write_text("new text")
+    stubs.set("agy", fail=["install"])
+    (line,) = look()
+    assert "couldn't update its plugin in Antigravity CLI" in line
+    # Ownership is still known despite the failed refresh.
+    st = plugin.status_of("agy")
+    assert (st.ours, st.current) == (True, False)
+    stubs.set("agy", fail=[])
+    (line,) = look()
+    assert "updated its plugin in Antigravity CLI" in line
+    assert stubs.reads("agy")[SKILL] == "new text"
+    assert plugin.status_of("agy").current
+
+
+@pytest.mark.parametrize(
+    "case", ["live-symlink", "dangling-symlink", "marketplace", "checkout-copy", "hand-copy"]
+)
+def test_agy_left_alone_cases_in_automatic_path(stubs, term, tmp_path, case):
+    stubs.install("agy")
+    if case == "live-symlink":
+        target = checkout(tmp_path)
+        stubs.agy_dir.parent.mkdir(parents=True, exist_ok=True)
+        stubs.agy_dir.symlink_to(target)
+    elif case == "dangling-symlink":
+        stubs.agy_dir.parent.mkdir(parents=True, exist_ok=True)
+        stubs.agy_dir.symlink_to(tmp_path / "gone")
+    elif case == "marketplace":
+        stubs.install("agy", source="some-market", plugin="0.1.0")
+    elif case == "checkout-copy":
+        # Installed via corral once, then reinstalled from a checkout with different files.
+        assert plugin.install("agy").action == "installed"
+        (stubs.agy_dir / SKILL).write_text("from checkout")
+    elif case == "hand-copy":
+        stubs.install("agy", source=None, plugin=__version__)
+
+    before = stubs.changes("agy")
+    assert decisions()["agy"] == plugin.LOCAL
+    code, reads, _ = term("config", "path", answer="y\n")
+    assert (code, reads) == (0, 0)  # neither offered nor refreshed
+    assert stubs.changes("agy") == before
+
+
+def test_agy_left_alone_when_another_corral_is_keeper(stubs, look, tmp_path, monkeypatch):
+    first = run_as(tmp_path, monkeypatch, "first")
+    stubs.install("agy")
+    assert plugin.install("agy").action == "installed"
+    mine = own_files(tmp_path, monkeypatch)
+    (mine / SKILL).write_text("the second's")
+    run_as(tmp_path, monkeypatch, "second")
+
+    before = stubs.calls("agy")
+    assert look() == []
+    assert stubs.calls("agy") == before  # not even read
+
+    # Once the first corral is gone, the second takes over and refreshes agy.
+    first.unlink()
+    (line,) = look()
+    assert "updated its plugin in Antigravity CLI" in line
+    assert stubs.reads("agy")[SKILL] == "the second's"

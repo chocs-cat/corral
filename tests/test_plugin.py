@@ -11,7 +11,7 @@ import corral
 from corral import plugin
 
 REPO = Path(__file__).resolve().parent.parent
-MANIFEST_DIRS = (".claude-plugin", ".codex-plugin")
+MANIFEST_DIRS = (".claude-plugin", ".codex-plugin", ".antigravity-plugin")
 MAX_SKILL_BODY_BYTES = 24_000  # Antigravity CLI truncates SKILL.md bodies above this (DEC-14)
 MD_LINK = re.compile(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]+)?\)")
 
@@ -47,6 +47,7 @@ def test_every_manifest_version_is_the_packages_and_release_please_bumps_it():
         for jsonpath, v in versions(p).items()
     }
     assert ("src/corral/agent-plugin/.claude-plugin/plugin.json", "$.version") in found
+    assert ("src/corral/agent-plugin/.antigravity-plugin/plugin.json", "$.version") in found
     for (path, jsonpath), v in found.items():
         assert v == corral.__version__, f"{path} {jsonpath} is {v}"
         assert (path, jsonpath) in bumped(), f"{path} {jsonpath} is not in extra-files"

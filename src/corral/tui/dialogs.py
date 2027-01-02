@@ -33,7 +33,7 @@ from textual.screen import ModalScreen, ScreenResultType
 from textual.widgets import Button, Label, OptionList, SelectionList, Static
 from textual.widgets.option_list import Option
 
-from corral import labels, ops
+from corral import labels, ops, plugin
 from corral.config import Config, ModelSpec
 from corral.projects import AgentTab
 
@@ -373,7 +373,7 @@ class PluginOffer(Offer):
         self.version = version
 
     def compose(self) -> ComposeResult:
-        names = " and ".join(self.titles)
+        names = plugin.join_titles(self.titles)
         with Vertical(classes="dialog"):
             yield Label(Content(f"Install corral's plugin in {names}?"), classes="title")
             with VerticalScroll(classes="body"):

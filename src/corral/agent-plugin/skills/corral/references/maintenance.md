@@ -83,8 +83,9 @@ marketplace from anywhere else, a local checkout too, is replaced, even one
 Codex can't load because its folder is gone (`corral plugin` gives that as
 `error`). One already `current` is left alone. With no name it does both,
 skipping (`action: "skipped"`) a harness that isn't installed; a named one that
-isn't is `not-installed` and exits 1. `--json` gives one `{name, action,
-commands, before, after, error, note}` per harness, `action` one of `installed`,
+isn't is `not-installed` and exits 1. `--json` gives one
+`{name, action, commands, before, after, error, note}` per harness, `action`
+one of `installed`,
 `updated`, `current`, `planned` (`--dry-run`), `skipped`, `not-installed`,
 `failed`; a failure in one harness exits 1 with the other still done. `commands`
 can be empty when only `folder` changes, which Claude Code reads in place. A

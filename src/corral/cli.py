@@ -689,7 +689,12 @@ def _plugin_line(p: plugin.PluginStatus) -> str:
     if p.error:
         return f"couldn't read its plugins: {p.error}"
     if not p.plugin_installed:
-        where = f" (marketplace added from {p.source})" if p.source else ""
+        if p.is_symlink and p.source:
+            where = f" (dangling symlink to {p.source})"
+        elif p.source:
+            where = f" (marketplace added from {p.source})"
+        else:
+            where = ""
         return f"plugin not installed{where}"
     line = f"plugin {p.plugin_version or '?'}"
     if p.source:
@@ -971,7 +976,7 @@ def _plugin_look(ctx: Ctx) -> bool:
     offered = [d for d in decisions if d.action == plugin.OFFER]
     if not offered:
         return False
-    names = " and ".join(d.title for d in offered)
+    names = plugin.join_titles([d.title for d in offered])
     answer = _answer_unprompted(PLUGIN_QUESTION.format(names=names, version=__version__))
     if answer in ("y", "yes"):
         for d, r in zip(offered, plugin.install_offered(offered), strict=True):
