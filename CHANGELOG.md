@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.28.0](https://github.com/chocs-cat/corral/compare/v0.27.1...v0.28.0) (2027-01-02)
+
+
+### Features
+
+* discover and cache Antigravity CLI built-in models ([#334](https://github.com/chocs-cat/corral/issues/334)) ([76fa992](https://github.com/chocs-cat/corral/commit/76fa9925466a42dc235bb6e99335f21f4ef9ceac))
+* support Antigravity CLI in harnesses, settings, and upgrades ([#337](https://github.com/chocs-cat/corral/issues/337)) ([f40e7d5](https://github.com/chocs-cat/corral/commit/f40e7d5fc6bcef4bd083d2615fbfd6f06f9a8b2e))
+
 ## [0.27.1](https://github.com/chocs-cat/corral/compare/v0.27.0...v0.27.1) (2026-12-28)
 
 
