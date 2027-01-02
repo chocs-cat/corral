@@ -392,6 +392,8 @@ def test_no_test_reaches_the_network(tmp_path):
 
 
 def test_the_skill_describes_the_json():
-    skill = Path(corral.__file__).parent / "agent-plugin/skills/corral/SKILL.md"
+    skill_dir = Path(corral.__file__).parent / "agent-plugin/skills/corral"
+    files = [skill_dir / "SKILL.md", *sorted((skill_dir / "references").glob("*.md"))]
+    combined = "\n\n".join(p.read_text(encoding="utf-8") for p in files)
     fields = ", ".join(f.name for f in dataclasses.fields(selfupgrade.UpgradeResult))
-    assert f"`{{{fields}}}`" in skill.read_text()
+    assert f"`{{{fields}}}`" in combined

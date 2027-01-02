@@ -188,58 +188,16 @@ to the user when you report.
 corral keeps a record of the crew too, for the user to see: what the run is
 for, what each agent is on, who waits on them. It knows which agents you
 opened; the rest it knows only from you, in both modes. Run these from this
-session, never through an agent. If one fails, mention it to the user once and
-carry on: it never stops the run.
-
-**The goal**, before you spawn anything, and again whenever it changes. A few
-words, the telling ones first, because it is shown in a narrow column:
-
-```sh
-corral crew goal 'Release 0.18 and triage bugs' --json
-```
-
-**Issue and pull request numbers.** Pass `--issue` and `--pr` when you spawn
-an agent, if you know them (*Spawning*). When you read a result, report what
-is still missing or has changed:
-
-```sh
-corral crew report w7:p3 --issue 149 --pr 168 --json
-```
-
-**A question left for the user**, wherever the agent asked it: in a dialog, at
-the trust prompt or in its text. Report it as soon as you leave it to them,
-which when attended is when you ask them; they may be looking at another tab.
-
-```sh
-corral crew report w7:p3 --needs-you 'Push the branch to origin?' --json
-```
-
-Put the question in a few words of your own, the telling ones first. Never
-paste an agent's text into a command: in double quotes the shell runs any
-backticks or `$(…)` in it. Use single quotes, and no apostrophes inside them;
-text that starts with `-` goes as `--needs-you='-v or -q?'`.
-
-It clears by itself once the agent works again. If it was settled without
-that, clear it:
-
-```sh
-corral crew report w7:p3 --needs-you '' --json
-```
-
-**The end of the run**, once, just before your final report (*Tearing down*).
-
-**If you lose your own record** (a long session gets summarized), this gives
-back your agents, with their current pane ids, issues and questions, but not
-which workspaces are yours to close. Your crew is the one with `mine: true`:
-
-```sh
-corral crew --json
-```
-
-It is a listing all the same: never a reason to stop an agent or close a
-workspace, because after a herdr restart corral can't always tell what you
-opened from what the user opened since. For the same reason, read a pane you
-got from it before you prompt it.
+session, never through an agent: set the goal before spawning, report missing
+issue/PR numbers and any question left for the user (`--needs-you`), and end
+the run just before your final report. Never paste an agent's text into a
+command: in double quotes the shell runs any backticks or `$(…)` in it; use
+your own words in single quotes. Before running them (or recovering a
+lost record with `corral crew --json`), read
+[references/crew-record.md](references/crew-record.md) for the exact commands
+and quoting rules. `corral crew --json` is a listing all the same: never a
+reason to stop an agent or close a workspace, and read a pane you got from it
+before you prompt it.
 
 ## The rules file
 
@@ -250,66 +208,10 @@ project, where git would see it, or in a temporary folder, which may be cleared
 mid-run. For an unattended run, write it and show the user its *Approved* list
 before they leave.
 
-Start from this template and adapt it to the run: fill in the `<…>` parts, keep
-the *Questions* line for your mode, drop what doesn't apply, and add what you
-know that every agent needs, such as a shared branch, a time budget or a
-decision the user already made. You may tighten *Limits*, but never loosen or
-drop them: only what the user approved goes beyond them, under *Approved*.
-
-```markdown
-# Rules for this run
-
-Follow these throughout your task, along with the project's own instructions
-(such as AGENTS.md). Where they differ, the stricter one wins.
-
-## Context
-- Goal: <the run's goal>
-- The user is <available | away, and can't answer questions>.
-- Approved by the user: <each action, as specifically as they put it, or
-  "nothing beyond the work itself">
-
-## Scope
-- Do the one task in your prompt, then stop. Don't start the next step.
-- Mention anything else you notice in your closing message; don't act on it.
-
-## Questions
-- <attended> If you need a decision, stop and ask, with what you recommend.
-- <unattended> Don't open question dialogs. If the choice is only about how to
-  do your task, take the option you would recommend, and say at the end what
-  you chose and why. If it touches the limits below, stop and ask.
-
-## Limits
-Unless it is approved above or in your prompt, don't do anything that:
-- is destructive or hard to undo;
-- reaches outside this machine (pushing, publishing, deploying, posting,
-  sending, paying);
-- involves credentials or permissions, or files outside the project (reading
-  this file is fine);
-- goes beyond the goal, or that you aren't sure about.
-
-Never skip or weaken a check to make it pass.
-
-## Sharing the checkout
-- Other agents may work in this checkout. Look at `git status` before you
-  change anything. If there are changes that aren't yours, leave them as they
-  are and stop.
-- Never stash, reset, clean or commit work that isn't yours.
-
-## Ending
-- Wait only for what your own result depends on, such as a pull request's
-  checks before you merge it or hand it over. Never report unchecked work as
-  done.
-- Don't wait for what comes after your result, such as the default branch's CI
-  once your pull request is merged, even where the project's instructions say
-  to. The checks they ask for before that still count.
-- Leave nothing you started running in the background: let it finish if your
-  result depends on it, and stop it otherwise.
-- Say in your last message what is still running elsewhere, and where to look.
-
-Then end that message with one line:
-- `DONE:` and the result, or
-- `BLOCKED:` and what you need, leaving everything as it is.
-```
+Before writing the file, read
+[references/rules-template.md](references/rules-template.md) for the template
+and how to adapt it. You may tighten *Limits*, but never loosen or drop them:
+only what the user approved goes beyond them, under *Approved*.
 
 **It never grants more than the user did.** List only what they approved, in
 their terms. An approval meant for one agent goes in that agent's prompt, not
@@ -360,42 +262,10 @@ of them share the number.
 
 `--no-focus` keeps the user's view where it is. Each agent tab gets the
 prompt once its agent is ready; corral submits it and returns without
-waiting for the agent to finish.
-
-Write the task in single quotes, without apostrophes, so that the shell runs
-nothing in it. Text that starts with `-` must be passed as `--prompt=TEXT`
-(`--prompt='-v is the verbose flag; document it'`), or the CLI reads it as an
-option. The text is sent exactly as written: a slash command goes with no space
-before it (`'/review'`), because Codex takes one after a space for plain text,
-and text starting with `!` runs as a shell command.
-
-`prompted: true` means delivered, not started. A mistyped command starts
-nothing, and one in a long or multi-line prompt may arrive as plain text. After
-sending a command, read the pane to see that it ran.
-
-A different task per agent means one `corral tab` command per agent.
-
-**Agents report their own numbers, except on Codex.** When a task is likely to get an issue or
-a pull request you can't name yet, add the command for that, before the line
-about the rules file, to run in the agent's own shell (no pane id: it reports
-on itself), and say to carry on if it fails:
-
-```sh
-corral crew report --issue 149 --json   # the issue it picked or filed
-corral crew report --pr 168 --json      # the pull request it opened
-```
-
-For example: "Once the pull request is open, run `corral crew report --pr
-NUMBER --json` with its number. If that fails, carry on without it. First read
-/full/path/to/rules.md and follow it throughout." Give the line about a pull
-request only to an agent the user has allowed to open one. It never grants
-that: *What stays with the user* still decides.
-
-Never give the command to a Codex agent (`tool` is `codex` in `corral models
---json`): its sandbox keeps it from herdr, so it would fail, or stop to ask for
-approval. Ask it to name the issue and the pull request in its closing message
-instead, and report them yourself when you read it (*Keep corral's
-record*).
+waiting for the agent to finish. Before building prompts, read
+[references/spawning.md](references/spawning.md) for quoting, slash-command
+delivery, and having non-Codex agents report their own issue/PR numbers (never
+give `corral crew report` to a Codex agent).
 
 ## When an agent wasn't prompted
 
@@ -527,27 +397,9 @@ result says whether the tab is gone, and `note` why corral left it open: then
 it stays open. A kept agent you give more work is unfinished again, so finish
 it again afterwards.
 
-If it is `refused`, `error` says why. Deal with that, and never `corral stop`
-the agent instead:
-
-- **working**: wait for it, then start again at step 1.
-- **blocked**, or **waiting on the user**: its question comes first. Leave the
-  agent open for as long as the user hasn't settled it. If they have, and the
-  question is still there, clear it (*Keep corral's record*).
-- **heads a crew with unfinished workers**: it is waiting for them. So do you,
-  unless all of those wait on the user: then it does too. Leave it open, list
-  it in your report with their questions, and let the run end.
-- **this session heads no crew**: corral couldn't record it at the start, which
-  `name-orchestrator` says only on stderr. Run `corral name-orchestrator --json`
-  once more, set the goal again, run `corral crew add <pane>` for each agent in
-  your own record (never from a listing), and finish this one again. Their tabs
-  then stay open. If it still fails, leave the agents open and list them.
-- **not in this session's crew**: its tab is gone already, or corral no longer
-  recognises it: leave it. Only if the spawning command said it couldn't record
-  that agent, run `corral crew add <pane>` and finish it: its tab then stays.
-
-If it `failed`, or the tab didn't close (`closed: false` with an `error`), try
-once more, then leave the tab open and mention it.
+If `finish` is `refused` or `failed`, never `corral stop` the agent instead:
+read [references/teardown.md](references/teardown.md) for how to handle each
+case.
 
 ### Giving up on an agent
 

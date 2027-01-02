@@ -1,16 +1,21 @@
-"""Stub `claude` and `codex` executables for the plugin tests (DEC-33).
+"""Stub `claude`, `codex` and `agy` executables for the plugin tests (DEC-33).
 
-Each keeps its plugin state in a JSON file and answers the plugin commands
-corral runs the way the real one does (seen with Claude Code 2.1.357 and Codex
-0.180.0), logging its argv. PATH holds only the stubs, so a harness left out is
-missing however the machine is set up.
+Each keeps its plugin state in a JSON file (and, for `agy`, its installed
+files under `~/.gemini/config/plugins/corral`) and answers the plugin commands
+corral runs the way the real one does (seen with Claude Code 2.1.357, Codex
+0.180.0 and agy 1.6.4), logging its argv. PATH holds only the stubs, so a
+harness left out is missing however the machine is set up.
 
-What differs between the two, and corral relies on: Claude Code reads a folder
+What differs between them, and corral relies on: Claude Code reads a folder
 marketplace in place, and Codex keeps a copy; Claude Code re-points a
 marketplace added from elsewhere, and Codex refuses; Codex lists nothing at all
 while its marketplace's folder is missing, and no plugin while the marketplace
-is removed; and both turn a disabled plugin on when told to install it. Codex
-can take minutes to list every marketplace's plugins (#134): the stub refuses."""
+is removed; both turn a disabled plugin on when told to install it; and Codex
+can take minutes to list every marketplace's plugins (#134): the stub refuses.
+Antigravity CLI (`agy`) has no local marketplace: `install <folder>` makes a
+verbatim copy (dropping removed files) and preserves a disabled state, refuses
+to replace a symlink (live or dangling), and `uninstall` removes only the link
+but forgets that the plugin was disabled."""
 
 from __future__ import annotations
 
@@ -24,7 +29,7 @@ from pathlib import Path
 from corral import plugin as corral_plugin
 
 STUB = f"""#!{sys.executable}
-import json, os, sys
+import json, os, shutil, sys
 name = os.path.basename(sys.argv[0])
 path = os.path.join(os.environ["STUB_HARNESS_DIR"], name + ".json")
 with open(path) as f:
@@ -71,9 +76,94 @@ def version():
     with open(os.path.join(m["source"], ".claude-plugin", "plugin.json")) as f:
         return json.load(f)["version"]
 
+def agy_dest():
+    return os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "corral")
+
+def agy_manifest_version(folder):
+    for rel in ((".antigravity-plugin", "plugin.json"), (".claude-plugin", "plugin.json")):
+        mp = os.path.join(folder, *rel)
+        if os.path.isfile(mp):
+            with open(mp) as f:
+                return json.load(f).get("version")
+    return None
+
 if args[:1] != ["plugin"]:
     done(2)
 args = args[1:]
+if name == "agy":
+    dest = agy_dest()
+    plugin = st["plugin"]
+    if args[:1] == ["list"]:
+        fail("list")
+        if not os.path.exists(dest):
+            done(0, "[]")
+        ver = agy_manifest_version(dest) or (plugin["version"] if plugin else None)
+        row = {{
+            "name": "corral",
+            "enabled": bool(plugin["enabled"]) if plugin else True,
+            "version": ver,
+            "path": dest,
+            "skills": ["corral", "orchestrator"],
+        }}
+        src = plugin.get("source") if plugin else None
+        if src is not None and not os.path.islink(dest):
+            row["source"] = src
+        done(0, json.dumps([row]))
+    if args[:1] == ["install"]:
+        fail("install")
+        src_folder = args[1]
+        if os.path.islink(dest):
+            die("Error: plugin 'corral' is a symlink; uninstall it first")
+        if "install-partial" in st["fail"]:
+            os.makedirs(dest, exist_ok=True)
+            with open(os.path.join(dest, "partial.txt"), "w") as f:
+                f.write("half-written")
+            die("install failed partway")
+        manifest = os.path.join(src_folder, ".antigravity-plugin", "plugin.json")
+        if not os.path.isfile(manifest):
+            die("Error: no .antigravity-plugin/plugin.json in " + src_folder)
+        if os.path.isdir(dest):
+            shutil.rmtree(dest)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copytree(src_folder, dest)
+        was_enabled = bool(plugin["enabled"]) if plugin else True
+        st["plugin"] = {{
+            "version": agy_manifest_version(dest),
+            "enabled": was_enabled,
+            "source": "antigravity",
+        }}
+        done(0)
+    if args[:1] == ["uninstall"]:
+        fail("uninstall")
+        if os.path.islink(dest):
+            os.unlink(dest)
+        elif os.path.isdir(dest):
+            shutil.rmtree(dest)
+        else:
+            die("Error: plugin 'corral' is not installed")
+        st["plugin"] = None  # uninstall forgets disabled state
+        done(0)
+    if args[:1] == ["disable"]:
+        fail("disable")
+        if not os.path.exists(dest):
+            die("Error: plugin 'corral' is not installed")
+        if not plugin:
+            ver = agy_manifest_version(dest)
+            st["plugin"] = {{"version": ver, "enabled": False, "source": None}}
+        else:
+            plugin["enabled"] = False
+        done(0)
+    if args[:1] == ["enable"]:
+        fail("enable")
+        if not os.path.exists(dest):
+            die("Error: plugin 'corral' is not installed")
+        if not plugin:
+            ver = agy_manifest_version(dest)
+            st["plugin"] = {{"version": ver, "enabled": True, "source": None}}
+        else:
+            plugin["enabled"] = True
+        done(0)
+    done(2)
 m, plugin = st["market"], st["plugin"]
 if "list" in args:
     fail("list")
@@ -174,6 +264,24 @@ class Stubs:
         exe = self.dir / name
         exe.write_text(STUB)
         exe.chmod(0o755)
+        if name == "agy":
+            plugin_state = (
+                {"version": plugin, "enabled": enabled, "source": source} if plugin else None
+            )
+            self._put(name, {"market": None, "plugin": plugin_state, "fail": list(fail), "log": []})
+            if plugin:
+                dest = self.agy_dir
+                if dest.is_symlink():
+                    dest.unlink()
+                elif dest.is_dir():
+                    shutil.rmtree(dest)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(corral_plugin.SHIPPED, dest)
+                manifest = dest / ".antigravity-plugin" / "plugin.json"
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+                data["version"] = plugin
+                manifest.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            return
         self._put(
             name,
             {
@@ -185,6 +293,10 @@ class Stubs:
                 "log": [],
             },
         )
+
+    @property
+    def agy_dir(self) -> Path:
+        return Path.home() / ".gemini" / "config" / "plugins" / "corral"
 
     def _put(self, name: str, state: dict) -> None:
         (self.dir / f"{name}.json").write_text(json.dumps(state))
@@ -208,6 +320,8 @@ class Stubs:
 
     def reads(self, name: str) -> dict[str, str]:
         """The plugin's files as the harness's sessions get them."""
+        if name == "agy":
+            return text(self.agy_dir)
         st = self.state(name)
         source = Path(st["market"]["source"])
         if name == "claude" and source.is_absolute():

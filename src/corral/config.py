@@ -2495,7 +2495,7 @@ git_only = true
 # [harnesses.claude]
 # command = "claude update"
 
-# corral's agent plugin for Claude Code and Codex (`corral plugin`). When the
+# corral's agent plugin for Claude Code, Codex and Antigravity CLI (`corral plugin`). When the
 # TUI starts, or a command runs at a terminal, corral offers to install it
 # into each that lacks it, and keeps an installed one up to date with corral.
 # `install = false` turns that off (the TUI's "don't ask again" sets it);

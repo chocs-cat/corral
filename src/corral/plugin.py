@@ -34,18 +34,25 @@ from corral import __version__, config, harnesses
 from corral.crew import CrewError, lock, state_home
 from corral.sidebar import command_gone, is_this_corral, own_command
 
-HARNESSES = tuple(h for h in harnesses.HARNESSES if h.name in ("claude", "codex"))
+HARNESSES = harnesses.HARNESSES
 
 
 def known(name: str) -> harnesses.Harness | None:
     return next((h for h in HARNESSES if h.name == name), None)
 
 
+def join_titles(titles: list[str]) -> str:
+    """Join harness titles for a question: 'A', 'A and B', or 'A, B and C'."""
+    if len(titles) <= 1:
+        return "".join(titles)
+    return f"{', '.join(titles[:-1])} and {titles[-1]}"
+
+
 MARKETPLACE = "corral"  # its name, from .claude-plugin/marketplace.json
 PLUGIN = "corral"
 PLUGIN_ID = f"{PLUGIN}@{MARKETPLACE}"
 SHIPPED = Path(__file__).parent / "agent-plugin"  # its files, in the package
-MANIFESTS = ".claude-plugin"  # without these a harness can't read the folder
+MANIFESTS = (".claude-plugin", ".antigravity-plugin")  # written after the skills they list
 LIST_TIMEOUT_S = 30
 TURN_WAIT_S = 30.0  # another corral's turn has a few harness commands in it
 
@@ -86,7 +93,7 @@ def shipped() -> dict[str, bytes]:
         files = {name: data for name, data in _files(SHIPPED).items() if data is not None}
     except OSError as e:
         raise PluginError(f"can't read the plugin's files in {SHIPPED}: {e}") from e
-    if not any(name.startswith(MANIFESTS) for name in files):
+    if not all(any(name.startswith(m) for name in files) for m in MANIFESTS):
         # As when an upgrade deleted this version while it still runs.
         raise PluginError(f"the plugin's files aren't in {SHIPPED} any more")
     return files
@@ -109,9 +116,16 @@ def _written() -> dict[str, bytes | None]:
 
 
 def folder_missing() -> bool:
-    """Whether a harness finds no marketplace in corral's folder."""
-    here = folder() / MANIFESTS
-    return not all((here / name).is_file() for name in ("marketplace.json", "plugin.json"))
+    """Whether a harness finds no manifests in corral's folder."""
+    base = folder()
+    return not all(
+        (base / rel).is_file()
+        for rel in (
+            ".claude-plugin/marketplace.json",
+            ".claude-plugin/plugin.json",
+            ".antigravity-plugin/plugin.json",
+        )
+    )
 
 
 def _write_folder() -> bool:
@@ -170,7 +184,8 @@ class Record:
     # its listing doesn't show that the copy is old.
     taken: dict[str, str] = field(default_factory=dict)
     # Where an update stopped between removing the marketplace and installing
-    # from corral's: the harness then lists no plugin, as if it never had it.
+    # from corral's (or, for agy, while an install was in progress or
+    # unconfirmed): the harness then lists no plugin or an unrecorded copy.
     unfinished: list[str] = field(default_factory=list)
 
 
@@ -248,13 +263,15 @@ class PluginStatus:
     current: bool = False  # from corral's folder, with this corral's files in both
     error: str = ""  # why the plugin state couldn't be read
     # Not in `corral plugin --json`:
-    ours: bool = False  # the marketplace is corral's folder
+    ours: bool = False  # from corral's folder (or, for agy, corral's own copy)
     in_place: bool = False  # the harness reads the folder instead of a copy
     registered: str | None = None  # the version the harness has noted at its last update
     broken: bool = False  # the error is that it can't load its corral marketplace
+    is_symlink: bool = False  # agy: installed path is a symlink (live or dangling)
+    link_path: Path | None = None  # agy: symlink path to unlink when replacing
 
     def as_json(self) -> dict:
-        hidden = ("ours", "in_place", "registered", "broken")
+        hidden = ("ours", "in_place", "registered", "broken", "is_symlink", "link_path")
         return {k: v for k, v in asdict(self).items() if k not in hidden}
 
 
@@ -345,6 +362,68 @@ def _codex(exe: str, st: PluginStatus) -> None:
         _found(st, plugin)
 
 
+def _agy_plugin_dir() -> Path:
+    return Path.home() / ".gemini" / "config" / "plugins" / PLUGIN
+
+
+def _link_target(path: Path) -> str:
+    raw = path.readlink()
+    return str(raw) if raw.is_absolute() else os.path.normpath(str(path.parent / raw))
+
+
+def _agy(exe: str, st: PluginStatus) -> None:
+    """Fill in the plugin of Antigravity CLI (DEC-33). `agy` has no local
+    marketplace: `agy plugin install <folder>` copies the files verbatim and
+    lists `source: "antigravity"`. Ownership is determined from the copy's
+    files and `Record.taken` (or `Record.unfinished` while an install is in
+    progress)."""
+    plugins = _json([exe, "plugin", "list", "--json"])
+    if not isinstance(plugins, list):
+        raise PluginError("agy plugin list printed something unexpected")
+    plugin = next((p for p in plugins if isinstance(p, dict) and p.get("name") == PLUGIN), None)
+    if plugin is None:
+        candidate = _agy_plugin_dir()
+        if candidate.is_symlink():
+            # A dangling (or unlisted) symlink: not "missing", and install refuses it.
+            st.is_symlink = True
+            st.link_path = candidate
+            st.source = _link_target(candidate)
+            st.local = True
+        return
+    _found(st, plugin)
+    path_str = plugin.get("path")
+    installed_path = Path(path_str) if isinstance(path_str, str) and path_str else _agy_plugin_dir()
+    if installed_path.is_symlink():
+        st.is_symlink = True
+        st.link_path = installed_path
+        st.source = _link_target(installed_path)
+        st.local = True
+        return
+    raw_source = plugin.get("source")
+    if isinstance(raw_source, str) and raw_source and raw_source != "antigravity":
+        st.source = source_name(raw_source)
+        st.local = False
+        return
+    rec = _load()
+    key = _key(st.name)
+    if key in rec.unfinished:
+        st.ours = True
+        st.source = str(folder())
+        st.local = True
+        return
+    try:
+        copy_files = _files(installed_path)
+    except OSError as e:
+        raise PluginError(f"can't read {installed_path}: {e}") from e
+    if all(data is not None for data in copy_files.values()):
+        clean = {k: v for k, v in copy_files.items() if v is not None}
+        recorded = rec.taken.get(key)
+        if recorded is not None and _digest(clean) == recorded:
+            st.ours = True
+            st.source = str(folder())
+            st.local = True
+
+
 def _found(st: PluginStatus, plugin: dict) -> None:
     st.plugin_installed = True
     st.plugin_version = st.registered = str(plugin.get("version") or "") or None
@@ -356,7 +435,7 @@ def _which(name: str) -> str | None:
 
 
 def status_of(name: str) -> PluginStatus:
-    """The plugin's state in one harness (DEC-22's `claude` or `codex`)."""
+    """The plugin's state in one harness (DEC-22's `claude`, `codex` or `agy`)."""
     h = known(name)
     if not h:
         raise ValueError(f"unknown harness {name}")
@@ -365,8 +444,11 @@ def status_of(name: str) -> PluginStatus:
     if not exe:
         return st
     try:
-        (_claude if name == "claude" else _codex)(exe, st)
-        st.ours = st.local and st.source is not None and _same_path(st.source, folder())
+        if name == "agy":
+            _agy(exe, st)
+        else:
+            (_claude if name == "claude" else _codex)(exe, st)
+            st.ours = st.local and st.source is not None and _same_path(st.source, folder())
         st.current = _is_current(st)
     except PluginError as e:
         st = PluginStatus(name, h.title, True, error=str(e))
@@ -381,8 +463,12 @@ def status_of(name: str) -> PluginStatus:
 def _is_current(st: PluginStatus) -> bool:
     if not (st.ours and st.plugin_installed and st.registered == __version__):
         return False
+    rec = _load()
+    key = _key(st.name)
+    if key in rec.unfinished:
+        return False
     want = shipped()
-    has_them = st.in_place or _load().taken.get(_key(st.name)) == _digest(want)
+    has_them = st.in_place or rec.taken.get(key) == _digest(want)
     return has_them and _written() == want
 
 
@@ -428,7 +514,12 @@ def steps(st: PluginStatus) -> list[list[str]]:
     (#142), and so would `install`, for one that is there: `update` keeps it.
     Codex refuses to re-point one, and keeps the plugin while its marketplace
     is removed. Its `add` takes the files again, even at the same version, and
-    turns the plugin on: it has no command that doesn't."""
+    turns the plugin on: it has no command that doesn't.
+    Antigravity CLI installs a local folder directly and replaces an existing
+    copy while keeping a disabled state, but refuses to replace a symlink.
+    Removing the symlink itself (instead of `agy plugin uninstall`, which
+    forgets disabled state) lets `install` succeed and keeps a disabled plugin
+    disabled (DEC-33)."""
     exe, where = st.name, str(folder())
     if exe == "claude":
         user = ["--scope", "user"]
@@ -438,6 +529,9 @@ def steps(st: PluginStatus) -> list[list[str]]:
         elif todo or st.registered != __version__ or not st.in_place:
             todo.append([exe, "plugin", "update", PLUGIN_ID, *user])
         return todo
+    if exe == "agy":
+        todo = [["rm", str(st.link_path or _agy_plugin_dir())]] if st.is_symlink else []
+        return [*todo, [exe, "plugin", "install", where]]
     todo = []
     if not st.ours:
         if st.source:
@@ -491,6 +585,31 @@ def _planned(name: str) -> InstallResult:
     return InstallResult(name, "planned", steps(st), st.registered)
 
 
+def _agy_snapshot(path: Path | None = None) -> tuple[str, object]:
+    """A snapshot of the agy plugin path, to tell if a failed step changed it."""
+    p = path or _agy_plugin_dir()
+    if p.is_symlink():
+        return ("symlink", _link_target(p))
+    if not p.exists():
+        return ("missing", None)
+    if p.is_dir():
+        try:
+            return ("dir", _files(p))
+        except OSError:
+            return ("unreadable", None)
+    return ("other", None)
+
+
+def _unlink(path: Path) -> str:
+    """Remove a symlink directly without touching its target."""
+    try:
+        if path.is_symlink():
+            path.unlink()
+        return ""
+    except OSError as e:
+        return f"rm {path}: {e}"
+
+
 def _bring(st: PluginStatus, wrote: bool) -> InstallResult:
     """Make a harness take the plugin from corral's folder, which `_take_over`
     just gave this corral's files; `wrote` when that changed it. Only while
@@ -503,15 +622,35 @@ def _bring(st: PluginStatus, wrote: bool) -> InstallResult:
         action = "updated" if wrote and st.in_place else "current"
         return InstallResult(name, action, [], before, st.plugin_version, note=_note(st, st))
     todo, key, rec = steps(st), _key(name), _load()
-    rec.taken.pop(key, None)
-    replaces = any("remove" in argv for argv in todo)
-    if replaces and (st.plugin_installed or st.broken) and key not in rec.unfinished:
-        rec.unfinished.append(key)
-    _save(rec)
+    old_taken = rec.taken.get(key)
+    was_unfinished = key in rec.unfinished
+    agy_before = _agy_snapshot(st.link_path) if name == "agy" else None
+    # For agy, `taken[key]` is the only sign of ownership on a confirmed copy,
+    # and `unfinished` marks an install in progress so an interrupted or
+    # unconfirmed run is retried at the next look (DEC-33).
+    if name == "agy":
+        if not was_unfinished:
+            rec.unfinished.append(key)
+            _save(rec)
+    else:
+        rec.taken.pop(key, None)
+        replaces = any("remove" in argv for argv in todo)
+        if replaces and (st.plugin_installed or st.broken) and not was_unfinished:
+            rec.unfinished.append(key)
+        _save(rec)
     for i, argv in enumerate(todo):
-        why = _failure(argv)
+        why = _unlink(Path(argv[1])) if argv[:1] == ["rm"] else _failure(argv)
         if why:
-            if "remove" in argv and key in rec.unfinished:  # nothing was taken away
+            if name == "agy":
+                if (
+                    not was_unfinished
+                    and _agy_snapshot(st.link_path) == agy_before
+                    and key in rec.unfinished
+                ):
+                    rec.unfinished.remove(key)
+                    _save(rec)
+            elif "remove" in argv and not was_unfinished and key in rec.unfinished:
+                # nothing was taken away
                 rec.unfinished.remove(key)
                 _save(rec)
             after = status_of(name).plugin_version
@@ -522,7 +661,15 @@ def _bring(st: PluginStatus, wrote: bool) -> InstallResult:
     _save(rec)
     now = status_of(name)
     if not now.current:
-        rec.taken.pop(key)
+        if name == "agy":
+            if old_taken is not None:
+                rec.taken[key] = old_taken
+            else:
+                rec.taken.pop(key, None)
+            if key not in rec.unfinished:
+                rec.unfinished.append(key)
+        else:
+            rec.taken.pop(key, None)
         _save(rec)
         why = now.error or (
             f"{st.title} didn't take corral's plugin: it is at {now.plugin_version or 'nothing'}, "
@@ -588,8 +735,9 @@ class Decision:
 
 def decide_one(st: PluginStatus) -> Decision:
     """What the automatic path does with one harness, by DEC-33's list. A
-    local-path marketplace wins over a missing plugin: only `corral plugin
-    install` replaces a contributor's checkout."""
+    local-path marketplace (or, for agy, a symlink, marketplace install or
+    copy corral doesn't own) wins over offering or refreshing: only
+    `corral plugin install` replaces it."""
     if not st.installed:
         return Decision(st, MISSING)
     if st.error:
@@ -599,6 +747,8 @@ def decide_one(st: PluginStatus) -> Decision:
     if not st.plugin_installed:
         halfway = not st.source and _key(st.name) in _load().unfinished
         return Decision(st, MOVE if halfway else OFFER)
+    if st.name == "agy" and not st.ours:
+        return Decision(st, LOCAL)
     if st.name == "codex" and st.enabled is False:
         return Decision(st, DISABLED)
     if st.current:

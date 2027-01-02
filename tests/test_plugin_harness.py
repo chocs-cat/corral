@@ -75,9 +75,13 @@ def test_a_missing_harness_and_a_missing_plugin(stubs, capsys):
 
 
 def test_the_json_is_what_the_skill_says(both, capsys):
-    skill = (plugin.SHIPPED / SKILL).read_text()
+    skill_dir = plugin.SHIPPED / "skills" / "corral"
+    skill = "\n\n".join(
+        p.read_text(encoding="utf-8")
+        for p in [skill_dir / "SKILL.md", *sorted((skill_dir / "references").glob("*.md"))]
+    )
     shown = re.search(r"`(\{version, folder, harnesses: \[\{.*?\}\]\})`", skill, re.S)
-    result = re.search(r"one `(\{name, action, commands.*?\})`\s+per\s+harness", skill, re.S)
+    result = re.search(r"one\s+`(\{name, action, commands.*?\})`\s+per\s+harness", skill, re.S)
     assert shown
     assert result
     assert cli.main(["plugin", "--json"]) == 0
@@ -91,7 +95,9 @@ def test_the_json_is_what_the_skill_says(both, capsys):
 def test_a_github_install_is_found_and_not_current(stubs, capsys):
     for name in ("claude", "codex"):
         stubs.install(name, source=REPO, ref=f"v{__version__}", plugin=__version__)
-    for row in plugin_json(capsys).values():
+    rows = plugin_json(capsys)
+    for name in ("claude", "codex"):
+        row = rows[name]
         assert (row["source"], row["local"]) == (REPO, False)
         assert (row["plugin_version"], row["current"]) == (__version__, False)
 
@@ -128,7 +134,8 @@ def test_a_missing_folder_is_said_and_only_install_mends_it(both, capsys, folder
     assert (folder.exists(), record.read_text()) == (False, before)
 
     installed(capsys)
-    assert all(r["current"] for r in plugin_json(capsys).values())
+    rows = plugin_json(capsys)
+    assert all(rows[n]["current"] for n in ("claude", "codex"))
 
 
 # --- corral plugin install ----------------------------------------------------------
@@ -145,9 +152,13 @@ def test_a_fresh_install_comes_from_corrals_folder(both, capsys, folder):
         ["plugin", "marketplace", "add", str(folder)],
         ["plugin", "add", "corral@corral"],
     ]
-    for r in res.values():
+    for name in ("claude", "codex"):
+        r = res[name]
         assert (r["action"], r["before"], r["after"]) == ("installed", None, __version__)
-    for name, row in plugin_json(capsys).items():
+    assert res["agy"]["action"] == "skipped"
+    rows = plugin_json(capsys)
+    for name in ("claude", "codex"):
+        row = rows[name]
         assert (row["source"], row["local"], row["current"]) == (str(folder), True, True)
         assert both.reads(name) == text(plugin.SHIPPED)
 
@@ -193,7 +204,7 @@ def test_a_current_plugin_is_left_alone(both, capsys):
     before = both.changes("claude"), both.changes("codex")
     code, res = install_json(capsys)
     assert code == 0
-    assert {r["action"] for r in res.values()} == {"current"}
+    assert {res[n]["action"] for n in ("claude", "codex")} == {"current"}
     assert (both.changes("claude"), both.changes("codex")) == before
 
 
@@ -218,7 +229,8 @@ def test_another_source_is_replaced(stubs, capsys, tmp_path, folder, where, vers
         ["marketplace", "add"],
         ["add", "corral@corral"],
     ]
-    for name, r in res.items():
+    for name in ("claude", "codex"):
+        r = res[name]
         assert (r["action"], r["before"], r["after"]) == ("updated", version, __version__)
         assert stubs.state(name)["market"]["source"] == str(folder)
         assert stubs.reads(name) == text(plugin.SHIPPED)
@@ -270,12 +282,13 @@ def test_changed_files_at_the_same_version_reach_both(both, capsys, tmp_path, mo
     assert not any(r["current"] for r in plugin_json(capsys).values())
     code, res = install_json(capsys)
     assert code == 0
-    assert {r["action"] for r in res.values()} == {"updated"}
+    assert {res[n]["action"] for n in ("claude", "codex")} == {"updated"}
     for name in ("claude", "codex"):
         assert both.reads(name) == text(mine)
         assert both.reads(name)[SKILL] == "new text"
     assert not (plugin.folder() / "skills/orchestrator/agents").exists()
-    assert all(r["current"] for r in plugin_json(capsys).values())
+    rows = plugin_json(capsys)
+    assert all(rows[n]["current"] for n in ("claude", "codex"))
 
 
 @pytest.mark.parametrize("step", ["remove", "add", "install"])
@@ -336,8 +349,8 @@ def test_dry_run_changes_nothing(stubs, capsys, home, source):
         stubs.install(name, source=source, plugin=source and "0.1.0")
     code, res = install_json(capsys, "-n")
     assert code == 0
-    assert {r["action"] for r in res.values()} == {"planned"}
-    assert [len(r["commands"]) for r in res.values()] == [2, 3 if source else 2]
+    assert {res[n]["action"] for n in ("claude", "codex")} == {"planned"}
+    assert [len(res[n]["commands"]) for n in ("claude", "codex")] == [2, 3 if source else 2]
     assert stubs.changes("claude") == stubs.changes("codex") == []
     assert list(home.iterdir()) == []
 
@@ -376,3 +389,196 @@ def test_a_corral_whose_files_are_gone_changes_nothing(both, capsys, monkeypatch
     code, res = install_json(capsys)
     assert (code, res["codex"]["action"]) == (1, "failed")
     assert (text(folder), both.changes("codex")) == before
+
+
+# --- Antigravity CLI (agy) -------------------------------------------------------
+
+
+def test_agy_fresh_install_and_json_shape(stubs, capsys, folder):
+    stubs.install("agy")
+    row = plugin_json(capsys)["agy"]
+    assert (row["installed"], row["plugin_installed"], row["source"], row["local"]) == (
+        True,
+        False,
+        None,
+        False,
+    )
+    code, res = install_json(capsys, "agy", "--dry-run")
+    assert (code, res["agy"]["action"]) == (0, "planned")
+    assert res["agy"]["commands"] == [["agy", "plugin", "install", str(folder)]]
+    assert stubs.changes("agy") == []
+
+    code, res = install_json(capsys, "agy")
+    assert code == 0
+    assert (res["agy"]["action"], res["agy"]["before"], res["agy"]["after"]) == (
+        "installed",
+        None,
+        __version__,
+    )
+    assert stubs.changes("agy") == [["plugin", "install", str(folder)]]
+    row = plugin_json(capsys)["agy"]
+    assert (row["plugin_installed"], row["plugin_version"], row["enabled"]) == (
+        True,
+        __version__,
+        True,
+    )
+    assert (row["source"], row["local"], row["current"]) == (str(folder), True, True)
+    assert stubs.reads("agy") == text(plugin.SHIPPED)
+
+
+@pytest.mark.parametrize("enabled", [True, False], ids=["enabled", "disabled"])
+def test_agy_refresh_on_changed_files_at_same_version(
+    stubs, capsys, tmp_path, monkeypatch, enabled
+):
+    mine = own_files(tmp_path, monkeypatch)
+    stubs.install("agy")
+    assert install_json(capsys, "agy")[0] == 0
+    if not enabled:
+        stubs.disable("agy")
+    (mine / SKILL).write_text("new text")
+    (mine / "skills/orchestrator/agents/openai.yaml").unlink()
+    row = plugin_json(capsys)["agy"]
+    assert (row["current"], row["enabled"], row["local"]) == (False, enabled, True)
+
+    code, res = install_json(capsys, "agy")
+    assert code == 0
+    assert res["agy"]["action"] == "updated"
+    assert ("still disabled" in res["agy"]["note"]) is (not enabled)
+    assert stubs.reads("agy") == text(mine)
+    assert "skills/orchestrator/agents/openai.yaml" not in stubs.reads("agy")
+    row = plugin_json(capsys)["agy"]
+    assert (row["current"], row["enabled"]) == (True, enabled)
+
+
+@pytest.mark.parametrize("enabled", [True, False], ids=["enabled", "disabled"])
+@pytest.mark.parametrize("explicit_name", [True, False], ids=["named", "all"])
+def test_agy_install_replaces_live_symlink_without_touching_target(
+    stubs, capsys, tmp_path, folder, enabled, explicit_name
+):
+    target = checkout(tmp_path)
+    (target / SKILL).write_text("from checkout")
+    before_target = text(target)
+    stubs.install("agy")
+    stubs.agy_dir.parent.mkdir(parents=True, exist_ok=True)
+    stubs.agy_dir.symlink_to(target)
+    if not enabled:
+        stubs.set("agy", plugin={"version": __version__, "enabled": False, "source": None})
+
+    row = plugin_json(capsys)["agy"]
+    assert (row["plugin_installed"], row["source"], row["local"], row["current"]) == (
+        True,
+        str(target),
+        True,
+        False,
+    )
+    expected_cmds = [
+        ["rm", str(stubs.agy_dir)],
+        ["agy", "plugin", "install", str(folder)],
+    ]
+    args = ("agy",) if explicit_name else ()
+    code, res = install_json(capsys, *args, "--dry-run")
+    assert (code, res["agy"]["action"], res["agy"]["commands"]) == (0, "planned", expected_cmds)
+
+    code, res = install_json(capsys, *args)
+    assert code == 0
+    assert res["agy"]["action"] == "updated"
+    assert not stubs.agy_dir.is_symlink()
+    assert text(target) == before_target  # target untouched
+    assert stubs.reads("agy") == text(plugin.SHIPPED)
+    row = plugin_json(capsys)["agy"]
+    assert (row["current"], row["enabled"], row["source"], row["local"]) == (
+        True,
+        enabled,
+        str(folder),
+        True,
+    )
+
+
+@pytest.mark.parametrize("enabled", [True, False], ids=["enabled", "disabled"])
+def test_agy_install_replaces_dangling_symlink(stubs, capsys, tmp_path, folder, enabled):
+    gone = tmp_path / "gone-checkout"
+    stubs.install("agy")
+    stubs.agy_dir.parent.mkdir(parents=True, exist_ok=True)
+    stubs.agy_dir.symlink_to(gone)
+    if not enabled:
+        stubs.set("agy", plugin={"version": __version__, "enabled": False, "source": None})
+
+    row = plugin_json(capsys)["agy"]
+    assert (row["plugin_installed"], row["source"], row["local"], row["current"]) == (
+        False,
+        str(gone),
+        True,
+        False,
+    )
+    assert cli.main(["plugin"]) == 0
+    assert f"dangling symlink to {gone}" in capsys.readouterr().out
+
+    code, res = install_json(capsys, "agy", "--dry-run")
+    assert (code, res["agy"]["commands"]) == (
+        0,
+        [["rm", str(stubs.agy_dir)], ["agy", "plugin", "install", str(folder)]],
+    )
+    code, res = install_json(capsys, "agy")
+    assert (code, res["agy"]["action"]) == (0, "installed")
+    assert not stubs.agy_dir.is_symlink()
+    row = plugin_json(capsys)["agy"]
+    assert (row["current"], row["enabled"]) == (True, enabled)
+
+
+@pytest.mark.parametrize("kind", ["live", "dangling"])
+def test_agy_disabled_symlink_stays_disabled_when_install_fails_first(
+    stubs, capsys, tmp_path, kind
+):
+    target = checkout(tmp_path) if kind == "live" else tmp_path / "gone-checkout"
+    before_target = text(target) if kind == "live" else None
+    stubs.install("agy")
+    stubs.agy_dir.parent.mkdir(parents=True, exist_ok=True)
+    stubs.agy_dir.symlink_to(target)
+    stubs.set("agy", plugin={"version": __version__, "enabled": False, "source": None})
+    stubs.set("agy", fail=["install"])
+
+    code, res = install_json(capsys, "agy")
+    assert (code, res["agy"]["action"]) == (1, "failed")
+    assert not stubs.agy_dir.is_symlink()
+
+    stubs.set("agy", fail=[])
+    code, res = install_json(capsys, "agy")
+    assert code == 0
+    row = plugin_json(capsys)["agy"]
+    assert (row["current"], row["enabled"]) == (True, False)
+    if before_target is not None:
+        assert text(target) == before_target
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_source"),
+    [("third-party-market", "third-party-market"), ("antigravity", None), (None, None)],
+    ids=["marketplace", "checkout-copy", "hand-copy"],
+)
+def test_agy_install_replaces_non_corral_copy_and_marketplace(
+    stubs, capsys, folder, source, expected_source
+):
+    stubs.install("agy", source=source, plugin="0.1.0", enabled=False)
+    row = plugin_json(capsys)["agy"]
+    assert (row["source"], row["local"], row["current"], row["enabled"]) == (
+        expected_source,
+        False,
+        False,
+        False,
+    )
+    code, res = install_json(capsys, "agy")
+    assert code == 0
+    assert (res["agy"]["action"], res["agy"]["before"], res["agy"]["after"]) == (
+        "updated",
+        "0.1.0",
+        __version__,
+    )
+    assert "still disabled" in res["agy"]["note"]
+    row = plugin_json(capsys)["agy"]
+    assert (row["source"], row["local"], row["current"], row["enabled"]) == (
+        str(folder),
+        True,
+        True,
+        False,
+    )
+    assert stubs.reads("agy") == text(plugin.SHIPPED)
