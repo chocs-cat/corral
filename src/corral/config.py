@@ -451,6 +451,13 @@ def _read_agy_catalog(*, refresh: bool = False) -> AgyCatalog | None:
     if fresh:
         _write_agy_cache(path, _AgyCache(catalog=fresh, version=version, fetched_at=now))
         return fresh
+    latest = _read_agy_cache(path)
+    if latest.catalog is not None and (
+        latest.catalog,
+        latest.version,
+        latest.fetched_at,
+    ) != (cache.catalog, cache.version, cache.fetched_at):
+        return latest.catalog
     _write_agy_cache(path, replace(cache, failed_at=now, failed_version=version))
     return cache.catalog
 

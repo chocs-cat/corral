@@ -602,6 +602,72 @@ def test_agy_failed_query_backed_off_for_one_hour(tmp_path, monkeypatch, capsys)
         config.clear_agy_models_cache(disk=False)
 
 
+def test_agy_failed_query_keeps_list_saved_meanwhile(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(config, "agy_catalog", ask_agy)
+    clock = [1_700_000_000.0]
+    monkeypatch.setattr(config.time, "time", lambda: clock[0])
+    cfg_file = tmp_path / "config.toml"
+    cache_file = tmp_path / "corral" / "agy-models.json"
+    saved_payload: dict[str, object] = {}
+
+    monkeypatch.setattr(config.shutil, "which", lambda cmd: "/bin/agy" if cmd == "agy" else None)
+
+    def fake_run(argv, **kwargs):
+        args = argv[1:]
+        if args == ["--version"]:
+            return subprocess.CompletedProcess(argv, 0, "1.6.4\n", "")
+        if args == ["models"]:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(json.dumps(saved_payload) + "\n", encoding="utf-8")
+            raise subprocess.CalledProcessError(1, argv, "", "not signed in")
+        raise AssertionError(f"unexpected argv: {argv}")
+
+    monkeypatch.setattr(config.subprocess, "run", fake_run)
+    try:
+        # 1. Without an older list: a concurrent save during a failing `config.load()` survives.
+        saved_payload = {
+            "version": "1.6.4",
+            "fetched_at": clock[0] + 1.0,
+            "models": [{"model": "gemini-4-argon", "efforts": ["low", "high"]}],
+        }
+        config.clear_agy_models_cache(disk=False)
+        cfg = config.load(cfg_file)
+        assert cfg.model("argon").source == "antigravity-cli"
+        on_disk = json.loads(cache_file.read_text(encoding="utf-8"))
+        assert on_disk == saved_payload
+
+        # 2. With an older list: a concurrent save during a failing `corral models` survives.
+        clock[0] += config.AGY_CACHE_TTL_S + 60
+        saved_payload = {
+            "version": "1.6.4",
+            "fetched_at": clock[0] + 1.0,
+            "models": [{"model": "gemini-4-xenon", "efforts": ["low", "xhigh"]}],
+        }
+        config.clear_agy_models_cache(disk=False)
+        assert cli.main(["models", "--json", "--config", str(cfg_file)]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert [(m["key"], m["source"]) for m in payload["models"] if m["tool"] == "agy"] == [
+            ("xenon", "antigravity-cli")
+        ]
+        on_disk = json.loads(cache_file.read_text(encoding="utf-8"))
+        assert on_disk == saved_payload
+
+        # 3. With an older list during `config.load()` too.
+        clock[0] += config.AGY_CACHE_TTL_S + 60
+        saved_payload = {
+            "version": "1.6.4",
+            "fetched_at": clock[0] + 1.0,
+            "models": [{"model": "gemini-4-krypton", "efforts": ["low", "high"]}],
+        }
+        config.clear_agy_models_cache(disk=False)
+        cfg = config.load(cfg_file)
+        assert cfg.model("krypton").source == "antigravity-cli"
+        assert json.loads(cache_file.read_text(encoding="utf-8")) == saved_payload
+    finally:
+        config.clear_agy_models_cache(disk=False)
+
+
 def test_agy_blank_version_and_overflow_fetched_at_do_not_crash(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setattr(config, "agy_catalog", ask_agy)
