@@ -1,5 +1,5 @@
 """The upgrades screen (`U` in the project list): the installed and latest
-versions of corral (corral.releases), Claude Code and Codex
+versions of corral (corral.releases), Claude Code, Codex and Antigravity CLI
 (corral.harnesses), and upgrading them. The harnesses' commands can be set in
 the settings screen's Harnesses tab. When herdr's integration for a harness is
 missing or out of date it says so, and installs it on a yes (DEC-55).
@@ -171,7 +171,7 @@ def run_unseen(install: releases.Install, planned: UpgradeResult) -> UpgradeResu
 
 
 class UpgradeScreen(Screen[None]):
-    """Check for and install new versions of corral, Claude Code and Codex."""
+    """Check for and install new versions of corral, Claude Code, Codex and Antigravity CLI."""
 
     BINDINGS = [
         Binding("escape", "close", "Back"),
@@ -384,7 +384,7 @@ class UpgradeScreen(Screen[None]):
         names = [name for name, st in self.info.items() if st.installed]
         if not names and not self.install.via:
             self.notify(
-                "nothing to upgrade: neither Claude Code nor Codex is installed, "
+                "nothing to upgrade: none of Claude Code, Codex or Antigravity CLI is installed, "
                 "and corral can't upgrade itself here"
             )
             return

@@ -1117,8 +1117,8 @@ class SettingsScreen(Screen[Config | None]):
                     yield SwitchLabel("Offer and update", classes="field")
                     yield Switch(c.plugin_install, id="plugin-install")
                 yield Static(
-                    "when corral starts, offer its agent plugin to each harness that lacks "
-                    "it, and keep an installed one up to date with corral; "
+                    "when corral starts, offer its agent plugin to Claude Code and Codex when "
+                    "lacking it, and keep an installed one up to date with corral; "
                     "`corral plugin install` works either way",
                     classes="hint",
                     markup=False,

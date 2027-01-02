@@ -1,6 +1,6 @@
 ---
 name: corral
-description: Drive herdr project workspaces with the `corral` CLI — build a workspace for a project (a utility tab plus model/effort agent tabs), open more agent tabs ("give me an Opus high tab", "another Sonnet in courses"), stop agents, close whole workspaces, open a project's folder in Finder or the Linux file manager, and list which projects have workspaces and what their agents are doing. Use this whenever the user wants to open, set up, launch or get started on a project in herdr, says "open X in herdr" or "set me up for Y", asks for a new agent tab or pane with a given model/effort, wants to stop an agent or close a workspace, asks what is running where, or wants a herdr agent prompted at a later time. Also covers upgrading corral itself, or Claude Code and Codex through corral, corral's config (~/.config/corral/config.toml) and the herdr workspace-trust prompt.
+description: Drive herdr project workspaces with the `corral` CLI — build a workspace for a project (a utility tab plus model/effort agent tabs), open more agent tabs ("give me an Opus high tab", "another Sonnet in courses"), stop agents, close whole workspaces, open a project's folder in Finder or the Linux file manager, and list which projects have workspaces and what their agents are doing. Use this whenever the user wants to open, set up, launch or get started on a project in herdr, says "open X in herdr" or "set me up for Y", asks for a new agent tab or pane with a given model/effort, wants to stop an agent or close a workspace, asks what is running where, or wants a herdr agent prompted at a later time. Also covers upgrading corral itself, or Claude Code, Codex and Antigravity CLI through corral, corral's config (~/.config/corral/config.toml) and the herdr workspace-trust prompt.
 ---
 
 # corral
@@ -40,7 +40,7 @@ corral ls --open --json     # only projects that have a workspace
 corral ls --favorites --json  # only the user's favorite projects
 corral models --json        # model keys, tools, effort levels
 corral tools --json         # the utility tab's programs: installed?, how to install
-corral harnesses --json     # Claude Code and Codex: installed and latest version, upgrade command, herdr's integration
+corral harnesses --json     # Claude Code, Codex and Antigravity CLI: installed and latest version, upgrade command, herdr's integration
 corral plugin --json        # corral's agent plugin in each: installed?, version, marketplace
 ```
 
@@ -484,7 +484,7 @@ single value, checked and saved as the settings screen does it, and
 `nested_folders`, `orchestrator_tab`, `refresh_seconds`, `agent_timeout_ms`,
 `shell_timeout_ms`, `utility.enabled`, `control_center.prefix`,
 `control_center.name`, `harnesses.claude.command`,
-`harnesses.codex.command`, `plugin.install`, `herdr.offer`, `upgrade.check`,
+`harnesses.codex.command`, `harnesses.agy.command`, `plugin.install`, `herdr.offer`, `upgrade.check`,
 `tui.theme` (`dark` or `light`), `crew.finished`, `crew.group` and
 `crew.pr_toasts`. A switch is `true` or
 `false`; `""` empties a text setting. Lists are left out, and asking for one
@@ -560,11 +560,14 @@ that relabels it and opens the configured tabs that aren't open, and closes
 nothing. A tab that can't be opened is reported and doesn't stop the rest, and a
 program that isn't installed leaves a plain shell.
 
-`corral harnesses upgrade [claude|codex]` upgrades Claude Code and Codex, each
-the way it was installed (`brew upgrade`, `npm install -g`, or its own
-`update`), or with the config's `[harnesses.<name>] command`. With no name it
-upgrades both, skipping one already on the latest version (`outdated: false`
-in `corral harnesses --json`; `latest` is null when it couldn't check). Run it
+`corral harnesses upgrade [claude|codex|agy]` upgrades Claude Code, Codex and
+Antigravity CLI, each the way it was installed (`brew upgrade`, `npm install -g`
+for Claude Code and Codex, or its own `update`), or with the config's
+`[harnesses.<name>] command`. With no name it upgrades every installed one,
+skipping one already on the latest version (`outdated: false`
+in `corral harnesses --json`; `latest` is null when it couldn't check). After
+upgrading `agy`, corral refreshes its cached model list (keeping the saved list
+if `agy` can't answer). Run it
 with `--dry-run` first to show the commands and versions, and ask before
 upgrading: it changes software on the user's machine. Agents already running keep their
 version until restarted.
@@ -573,8 +576,9 @@ In `corral harnesses --json`, `integration` is herdr's integration for that
 harness, the hook that lets herdr resume its conversations after a restart:
 `current`, `outdated` or `missing`; null when the harness isn't installed, herdr
 can't say, or the user turned resuming off (`resume_agents_on_restore`), when
-you shouldn't bring it up. `corral harnesses integrate [claude|codex]` installs
-or updates it. It changes the harness's settings: show the user what `--dry-run`
+you shouldn't bring it up. `corral harnesses integrate [claude|codex|agy]`
+installs or updates it (for `agy`, running `herdr integration install
+antigravity-cli`). It changes the harness's settings: show the user what `--dry-run`
 prints, and pass `--yes` only once they agree. `--json` gives one
 `{name, action, command, before, after, error}` per harness, `action` one of
 `installed`, `current`, `planned`, `needs-yes` (without `--yes` it changes

@@ -126,36 +126,41 @@ corral tools install    # install the missing ones
 The TUI's settings screen (`,`, then the Utility tab) has an Install button for
 each, and the TUI mentions them at start-up when they're missing.
 
-### Upgrading Claude Code and Codex
+### Upgrading Claude Code, Codex and Antigravity CLI
 
-The agent CLIs corral starts, its harnesses, are Claude Code (`claude`) and
-Codex (`codex`). corral upgrades each the way it was installed: a Homebrew
-cask or formula with `brew upgrade`, an npm global package with
-`npm install -g`, otherwise its own `update` command.
+The agent CLIs corral starts, its harnesses, are Claude Code (`claude`),
+Codex (`codex`) and Antigravity CLI (`agy`). corral upgrades each the way it
+was installed: a Homebrew cask or formula with `brew upgrade`, an npm global
+package with `npm install -g` (Claude Code and Codex), otherwise its own
+`update` command.
 
 It checks for a newer version where the upgrade would come from: Homebrew's
-API for a cask or formula, the npm registry otherwise (for a native Claude
-Code install, on the update channel in its settings).
+API for a cask or formula, the npm registry for Claude Code (on the update
+channel in its settings) and Codex, and Antigravity's release feed
+(`https://antigravity.google/api/releases.json`) for a native Antigravity CLI
+install.
 
 ```sh
 corral harnesses             # installed and latest versions, how each was installed
 corral harnesses upgrade     # upgrade them (or name one: corral harnesses upgrade codex)
 ```
 
-A harness already on the latest version is left alone. The TUI's upgrades
-screen (`U`) lists both under corral itself, each with its installed and latest
-version, how it was installed, the upgrade command and an Upgrade button, and
-one button for all. The settings screen's Harnesses tab sets your own upgrade command
-for a harness (`[harnesses.<name>] command` in the config file). Agents
-already running keep their version until restarted.
+A harness already on the latest version is left alone. After upgrading
+Antigravity CLI, corral asks `agy models` again, keeping its saved model list
+if `agy` can't answer. The TUI's upgrades screen (`U`) lists all three under
+corral itself, each with its installed and latest version, how it was
+installed, the upgrade command and an Upgrade button, and one button for all.
+The settings screen's Harnesses tab sets your own upgrade command for a harness
+(`[harnesses.<name>] command` in the config file). Agents already running keep
+their version until restarted.
 
 After a restart, herdr can resume an agent's own conversation only when its
 integration for that agent is installed: a hook that reports the agent's session
-to herdr. When the one for Claude Code or Codex is missing or out of date,
-`corral harnesses` and the upgrades screen say so and offer to install it, which
-runs `herdr integration install` and changes that harness's settings. corral
-always asks first. It says nothing when herdr's config has
-`resume_agents_on_restore = false`.
+to herdr. When the one for Claude Code, Codex or Antigravity CLI is missing or
+out of date, `corral harnesses` and the upgrades screen say so and offer to
+install it, which runs `herdr integration install` (`antigravity-cli` for `agy`)
+and changes that harness's settings. corral always asks first. It says nothing
+when herdr's config has `resume_agents_on_restore = false`.
 
 ```sh
 corral harnesses integrate   # install or update herdr's integration (or name one)
@@ -186,9 +191,9 @@ corral reveal shop/api                  # open its folder in Finder (xdg-open on
 corral ls                               # projects, workspaces, agents
 corral favorite shop/api                # mark a favorite; `corral ls --favorites` lists them
 corral models                           # the models and their effort levels
-corral harnesses upgrade                # upgrade Claude Code and Codex
-corral harnesses integrate              # herdr's integration in both, to resume conversations
-corral plugin install                   # corral's agent plugin in both
+corral harnesses upgrade                # upgrade Claude Code, Codex and Antigravity CLI
+corral harnesses integrate              # herdr's integration in them, to resume conversations
+corral plugin install                   # corral's agent plugin in Claude Code and Codex
 corral upgrade                          # upgrade corral itself
 corral config set scan_depth 4          # change one setting; `config get` reads one
 ```
@@ -624,7 +629,7 @@ answered. If you open another dialog or screen before the question for `x`,
 | `g` | refresh |
 | `q` | quit; `ctrl+q` does so from any screen, and asks first when Settings has unsaved changes. Favorites and a theme you just chose are saved first. corral doesn't quit while it is installing or upgrading something |
 | `?` | list every key |
-| `U` | upgrades: corral's, Claude Code's and Codex's versions, and upgrading them; herdr's integrations when missing or out of date |
+| `U` | upgrades: corral's, Claude Code's, Codex's and Antigravity CLI's versions, and upgrading them; herdr's integrations when missing or out of date |
 | `,` | settings |
 | `ctrl+p` | command palette: the theme, screenshots and more |
 
@@ -656,7 +661,7 @@ Press `,` in the TUI for the settings screen. Its tabs cover the project root
 (with a folder browser), the agent tabs a new workspace gets, the name of
 an orchestrator's tab, whether its finished agents' tabs close, your favorite commands, the utility tab's layout, commands and sizes, Control
 Center's tabs, the model matrix and effort levels, the commands that upgrade
-Claude Code and Codex, whether corral offers its agent plugin and looks for its
+Claude Code, Codex and Antigravity CLI, whether corral offers its agent plugin and looks for its
 own new releases, and a few advanced options.
 Saving writes the config file and keeps its comments and layout, any keys
 corral doesn't know, its line endings and its permissions. It changes
@@ -860,7 +865,7 @@ they keep up with new releases without a corral update:
   keeping version prefixes on repeats or collisions). Because `agy models`
   takes about a second and requires being signed in, corral caches the parsed
   list in its XDG state directory (`agy-models.json`) per `agy` version for
-  24 hours; `corral models` refreshes it. When `agy` can't answer (not
+  24 hours; `corral models` and `corral harnesses upgrade agy` refresh it. When `agy` can't answer (not
   installed, signed out, offline), the last list it gave stays in use
   whatever its age or version until it answers again, and a failed query is
   remembered for an hour so commands don't each wait for it; `corral models`

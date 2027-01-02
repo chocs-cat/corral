@@ -19,8 +19,8 @@ CLI can't say — and, for Antigravity, no list was saved — its packaged list
 file's [[models]]; one with a built-in's key replaces it, and `hide_models`
 drops built-ins. Each model has its own effort levels.
 
-[harnesses.<name>] can set the command that upgrades Claude Code (`claude`)
-or Codex (`codex`); corral.harnesses does the upgrading.
+[harnesses.<name>] can set the command that upgrades Claude Code (`claude`),
+Codex (`codex`) or Antigravity CLI (`agy`); corral.harnesses does the upgrading.
 
 [control_center] `prefix` and `name` label the workspace `corral --fresh` opens
 (DEC-61), and [[control_center.tabs]] lists the tabs it gets after its Corral
@@ -2489,9 +2489,9 @@ git_only = true
 # folder = "~/Code"
 
 # Upgrading the agent CLIs: `corral harnesses upgrade`, or the settings
-# screen's Harnesses tab. corral upgrades Claude Code and Codex the way each
-# was installed (Homebrew, npm, or its own `update` command); `command`
-# replaces the upgrade command corral works out.
+# screen's Harnesses tab. corral upgrades Claude Code, Codex and Antigravity
+# CLI the way each was installed (Homebrew, npm, or its own `update` command);
+# `command` replaces the upgrade command corral works out.
 # [harnesses.claude]
 # command = "claude update"
 

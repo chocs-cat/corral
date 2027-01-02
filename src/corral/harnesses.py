@@ -1,16 +1,18 @@
 """The agent CLIs corral starts in agent tabs -- the harnesses: whether
 they're installed, which version, the latest one, and upgrading them. corral
-supports two, Claude Code (`claude`) and Codex (`codex`).
+supports three, Claude Code (`claude`), Codex (`codex`) and Antigravity CLI
+(`agy`).
 
 Each is upgraded the way it was installed, judged from where its executable
 really lives: a Homebrew cask or formula with `brew upgrade`, an npm global
-package with `npm install -g`, and anything else (the native installers)
-with its own `update` command. The latest version comes from the same place
-the upgrade does: Homebrew's API for a cask or formula, else the npm
+package with `npm install -g` (Claude Code and Codex), and anything else (the
+native installers) with its own `update` command. The latest version comes from
+the same place the upgrade does: Homebrew's API for a cask or formula,
+Antigravity's release feed for a native Antigravity CLI install, else the npm
 registry (for a native Claude Code install, on its update channel). The
 config's [harnesses.<name>] `command` can replace the upgrade command.
 
-The CLI (`corral harnesses`) and the TUI's settings screen both use this."""
+The CLI (`corral harnesses`) and the TUI's settings and upgrades screens use this."""
 
 from __future__ import annotations
 
