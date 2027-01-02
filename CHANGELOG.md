@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0](https://github.com/chocs-cat/corral/compare/v0.28.0...v0.29.0) (2027-01-02)
+
+
+### Features
+
+* install corral's agent plugin in Antigravity CLI and keep skills under 24 KB ([#338](https://github.com/chocs-cat/corral/issues/338)) ([a819b5d](https://github.com/chocs-cat/corral/commit/a819b5d454801231537852ab8ebc16ac952bfa2e))
+
 ## [0.28.0](https://github.com/chocs-cat/corral/compare/v0.27.1...v0.28.0) (2027-01-02)
 
 
