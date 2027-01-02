@@ -405,10 +405,11 @@ def prompt_tabs(
 
 # --- orchestrator tabs (DEC-36) -------------------------------------------------
 
-# What starts the orchestrator skill, by the agent kind that reads it so.
+# What starts the orchestrator skill, by the agent kind that reads it so (DEC-37).
 ORCHESTRATOR_COMMANDS = {
     "claude": "/corral:orchestrator",
     "codex": "$corral:orchestrator",
+    "agy": "/corral:orchestrator",
 }
 
 

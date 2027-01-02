@@ -1300,6 +1300,9 @@ def test_a_prompt_is_sent_exactly_as_written(herdr, cfg, root, clock, text):
         ("claude", "\n/corral:orchestrator\nship it", True),
         ("codex", "$corral:orchestrator ship it", True),
         ("codex", " $corral:orchestrator", True),
+        ("agy", "/corral:orchestrator", True),
+        ("agy", " /corral:orchestrator unattended ship it", True),
+        ("agy", "$corral:orchestrator", False),
         ("claude", "$corral:orchestrator", False),  # the other harness's form starts nothing
         ("codex", " /corral:orchestrator", False),
         ("gemini", " /corral:orchestrator", False),
@@ -1326,6 +1329,18 @@ def test_a_tab_opened_for_the_orchestrator_gets_its_name(herdr, cfg, root, clock
     assert labels_in(herdr, ws)[1:] == ["💎", f"Sonnet{B}medium"]
 
 
+def test_an_agy_tab_opened_for_the_orchestrator_gets_its_name(herdr, cfg, root, clock):
+    ws, _, _ = herdr.create_workspace(str(root / "courses"), "courses")
+    go = "/corral:orchestrator unattended ship it"
+    [orch] = ops.tab(herdr, cfg, ["neon/high"], ws=ws, prompt=go)
+    assert (orch.label, orch.agent, orch.prompted) == ("💎", "agy-orch-neon-high", True)
+    assert herdr.prompts == [(orch.pane, go)]
+    # Another command is sent as written and keeps the model's own tab name.
+    [other] = ops.tab(herdr, cfg, ["neon/high"], ws=ws, prompt="/review")
+    assert (other.label, other.agent, other.prompted) == (f"Neon{B}high", "agy-neon-high", True)
+    assert herdr.prompts[-1] == (other.pane, "/review")
+
+
 def test_up_names_only_the_tabs_whose_harness_reads_the_command(herdr, cfg, root, clock):
     agents, go = ["opus/high", "sol/high"], "$corral:orchestrator go"
     want = ["courses", f"Opus{B}high", "💎"]
@@ -1346,6 +1361,7 @@ LONG = "fix the login\n\nThen:\n" + "- look at every issue\n" * 100
     [
         ("opus/high", "/corral:orchestrator", f"unattended keep {LONG}", "unattended keep "),
         ("sol/high", "$corral:orchestrator", f"close unattended {LONG}", "close unattended "),
+        ("neon/high", "/corral:orchestrator", f"unattended keep {LONG}", "unattended keep "),
         ("opus/high", "/corral:orchestrator", "two\nlines", ""),
         ("opus/high", "/corral:orchestrator", "x" * 600, ""),
         ("opus/high", " /corral:orchestrator", "x" * 600, ""),  # a space stays (DEC-37)
@@ -1425,6 +1441,9 @@ def test_writing_a_goal_clears_out_old_ones(tmp_path, monkeypatch):
             "$corral:orchestrator unattended ship it",
         ),
         ("claude", "$corral:orchestrator go", "/corral:orchestrator go"),
+        ("agy", "/corral:orchestrator", "/corral:orchestrator"),
+        ("agy", "$corral:orchestrator go", "/corral:orchestrator go"),
+        ("agy", "/review", "/review"),
         ("gemini", "/corral:orchestrator", "/corral:orchestrator"),  # reads neither form
         ("codex", "/review", "/review"),
         ("claude", " /review  now", " /review  now"),
@@ -1436,13 +1455,18 @@ def test_a_favorite_command_as_each_agent_reads_it(kind, command, sent):
 
 
 @pytest.mark.parametrize(
-    ("spec", "sent"),
-    [("opus/high", "/corral:orchestrator"), ("sol/high", "$corral:orchestrator")],
+    ("spec", "command", "sent"),
+    [
+        ("opus/high", "/corral:orchestrator", "/corral:orchestrator"),
+        ("sol/high", "/corral:orchestrator", "$corral:orchestrator"),
+        ("neon/high", "/corral:orchestrator", "/corral:orchestrator"),
+        ("neon/high", "$corral:orchestrator", "/corral:orchestrator"),
+    ],
 )
-def test_the_orchestrator_command_works_on_either_harness(herdr, cfg, root, clock, spec, sent):
-    *_, res = ops.add_agent(
-        herdr, cfg, root / "courses", spec, label="courses", command="/corral:orchestrator"
-    )
+def test_the_orchestrator_command_works_on_either_harness(
+    herdr, cfg, root, clock, spec, command, sent
+):
+    *_, res = ops.add_agent(herdr, cfg, root / "courses", spec, label="courses", command=command)
     assert (res.label, res.prompted) == ("💎", True)
     assert herdr.prompts == [(res.pane, sent)]
     assert [w["label"] for w in herdr.ws.values()] == ["courses"]  # built for it
