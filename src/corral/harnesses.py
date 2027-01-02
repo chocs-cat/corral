@@ -40,12 +40,19 @@ class Harness:
     title: str  # "Claude Code"
     npm: str  # its npm package, or "" if it has none
     homepage: str
+    integration: str  # herdr's integration target name (DEC-55)
 
 
 HARNESSES = (
-    Harness("claude", "Claude Code", "@anthropic-ai/claude-code", "https://code.claude.com/docs"),
-    Harness("codex", "Codex", "@openai/codex", "https://github.com/openai/codex"),
-    Harness("agy", "Antigravity CLI", "", "https://antigravity.google"),
+    Harness(
+        "claude",
+        "Claude Code",
+        "@anthropic-ai/claude-code",
+        "https://code.claude.com/docs",
+        "claude",
+    ),
+    Harness("codex", "Codex", "@openai/codex", "https://github.com/openai/codex", "codex"),
+    Harness("agy", "Antigravity CLI", "", "https://antigravity.google", "antigravity-cli"),
 )
 assert tuple(h.name for h in HARNESSES) == config.HARNESS_NAMES
 
