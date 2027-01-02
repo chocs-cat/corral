@@ -347,8 +347,8 @@ def wait_ready(h: Herdr, target: str, deadline: float) -> str:
     else why not.
 
     Ready means idle, and still idle PROMPT_SETTLE_S later: `herdr agent
-    start` returns once the agent first looks ready, and a claude or codex
-    agent in a new folder turns blocked at the trust dialog right after.
+    start` returns once the agent first looks ready, and a claude, codex or
+    agy agent in a new folder turns blocked at the trust dialog right after.
     A blocked agent is waiting on the user, so it fails at once: text typed
     into that dialog could answer it. An agent idle at the deadline still gets
     to settle, however short the wait."""
@@ -423,7 +423,7 @@ def is_orchestrator_prompt(kind: str, prompt: str | None) -> bool:
 
 def command_prompt(kind: str, command: str) -> str:
     """What to send an agent of `kind` for a favorite command (DEC-37). The
-    orchestrator command, in either harness's form, takes the one this agent
+    orchestrator command, in any harness's form, takes the one this agent
     reads; anything else goes as written. No space is added before a "/":
     Codex reads the text after one as plain text."""
     words = command.split(maxsplit=1)

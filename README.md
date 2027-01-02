@@ -225,8 +225,9 @@ the agent reads it as if you had pasted it and pressed enter:
 - Text starting with `!` runs as a shell command.
 
 A new agent tab whose first prompt is the [orchestrator](#agent-skill)
-command (`"/corral:orchestrator …"` for Claude Code, `'$corral:orchestrator …'`
-for Codex) is named `💎` instead of `Model•effort`, or whatever
+command (`"/corral:orchestrator …"` for Claude Code and Antigravity CLI,
+`'$corral:orchestrator …'` for Codex) is named `💎` instead of `Model•effort`,
+or whatever
 `orchestrator_tab` says. It doesn't count as that model's tab: asking for the
 model opens a new one, and `corral stop --all` leaves the orchestrator
 running and says so. When two agent tabs share a name, `corral stop` refuses
@@ -276,7 +277,10 @@ A Codex agent usually can't: its sandbox keeps commands from herdr's socket, and
 corral then says that it isn't allowed to connect. The orchestrator reports for
 it instead. Codex can allow a single socket, but don't allow herdr's: whatever
 can connect to it can type into any pane, and so run commands outside the
-sandbox.
+sandbox. An Antigravity CLI agent is asked to report its own numbers like
+Claude Code, but its terminal sandbox can also block herdr's socket (asking for
+permission outside the sandbox in `accept-edits` mode, or failing when the
+sandbox can't be bypassed); then the orchestrator reports them instead.
 
 `wait` returns as soon as it knows why the agent stopped: `done` or `blocked`
 when its last message ends with a `DONE:` or `BLOCKED:` line, as the orchestrator
@@ -285,9 +289,9 @@ settled for the `--idle` time, in milliseconds, without such a line; `gone` when
 its pane or agent is; or `timeout`, after `--timeout` (ten minutes by default).
 Each of these exits `0`. `--idle` has no default, because only the caller knows
 how long a task can go quiet, such as while it waits on CI. corral reads the line
-off the agent's screen, in Claude Code and Codex, and gives each turn's back only
-once. When it can't tell, as after a herdr restart, the answer is `idle`, with
-the last lines of the screen.
+off the agent's screen, in Claude Code, Codex and Antigravity CLI, and gives
+each turn's back only once. When it can't tell, as after a herdr restart, the
+answer is `idle`, with the last lines of the screen.
 
 `finish` closes the agent's tab by default, but not a pane you split beside it.
 `finished = "keep"` under `[crew]` (settings screen: Agents) leaves it open, and
@@ -649,8 +653,9 @@ selects one, and enter or a double click edits it. Without the setting
 it holds `/corral:orchestrator`; an empty list means none, and `a` then skips
 the step. Write a slash command as you would type it. The orchestrator command
 is sent in the form the agent you pick reads, `/corral:orchestrator` or
-`$corral:orchestrator`, so one entry works for Claude Code and Codex, and its
-tab gets the orchestrator's name. Any other command goes as you wrote it.
+`$corral:orchestrator`, so one entry works for Claude Code, Codex and
+Antigravity CLI, and its tab gets the orchestrator's name. Any other command
+goes as you wrote it.
 
 When the command can't be delivered (the agent waits at the folder-trust
 prompt, or isn't ready in time), the TUI says so and the tab stays open.
@@ -895,8 +900,8 @@ The `corral` plugin gives coding agents two skills:
   watches them, reads what they produced and decides what comes next. It
   stops and closes only the workspaces and agents it created, which corral
   checks (`--only-mine`). It runs only
-  when you invoke it: `/corral:orchestrator` in Claude Code,
-  `$corral:orchestrator` in Codex. Before it spawns anything it writes one
+  when you invoke it: `/corral:orchestrator` in Claude Code and Antigravity
+  CLI, `$corral:orchestrator` in Codex. Before it spawns anything it writes one
   rules file for the run, which every agent reads first: the goal, what you
   approved, and the limits. It is in `~/.local/state/corral/rules`
   (`$XDG_STATE_HOME/corral/rules`), and the orchestrator deletes it at the end

@@ -28,7 +28,8 @@ address them by pane id.
 interactive TUI meant for the human. Every command takes `--json`: the result
 is JSON on stdout, progress lines go to stderr. Exit codes: `0` ok, `1` some
 target failed, `2` usage or config error, `3` herdr not running or out of reach.
-In a sandboxed agent, as Codex's are by default, `3` with "isn't allowed to
+In a sandboxed agent, as Codex's are by default (and Antigravity CLI's when its
+terminal sandbox blocks sockets), `3` with "isn't allowed to
 connect to herdr's socket" doesn't mean that herdr is down: don't start it.
 Whoever opened the agent runs the command instead.
 
@@ -155,9 +156,10 @@ The text is sent exactly as written; only an empty one is refused (exit `2`).
 - Text starting with `!` runs as a shell command.
 
 When the prompt is the orchestrator command in the agent's own form
-(`"/corral:orchestrator <goal>"` for claude, `'$corral:orchestrator <goal>'`
-for codex), the new tab's `label` is `orchestrator_tab` and its agent is named
-like `claude-orch-opus-high`. Start one only when the user asks. The words
+(`"/corral:orchestrator <goal>"` for claude and agy,
+`'$corral:orchestrator <goal>'` for codex), the new tab's `label` is
+`orchestrator_tab` and its agent is named like `claude-orch-opus-high` or
+`agy-orch-neon-high`. Start one only when the user asks. The words
 `unattended`, and `keep` or `close` (what happens to its finished agents' tabs),
 go before the goal, and only if the user said them.
 
@@ -387,18 +389,20 @@ prompt*).
 
 ## The workspace-trust prompt
 
-A claude or codex agent started in a directory it has never seen stops at
+A claude, codex or agy agent started in a directory it has never seen stops at
 the "do you trust this folder" dialog. herdr reports the agent as `blocked`,
-not `idle`, even though starting it succeeded, so check `status` in `corral
-ls --json` after building a workspace in a new place. Nothing pre-accepts the
-dialog: permission-mode flags don't, running `claude -p` there first doesn't,
-and editing `~/.claude.json` gets overwritten by running sessions. Tell the
-user to answer it once in that tab. It is remembered per directory.
-(Only an orchestrator the user started unattended may accept it, and only for
-folders the user named: the `orchestrator` skill.)
+not `idle`, even though starting it succeeded (for `agy`, `herdr agent start`
+can also fail right away with `agent_not_ready` while the trust dialog is up),
+so check `status` in `corral ls --json` after building a workspace in a new
+place. Nothing pre-accepts the dialog: permission-mode flags don't, running
+`claude -p` there first doesn't, and editing `~/.claude.json` gets overwritten
+by running sessions. Tell the user to answer it once in that tab. It is
+remembered per directory. (Only an orchestrator the user started unattended may
+accept it, and only for folders the user named: the `orchestrator` skill.)
 
 `--prompt` never answers it: an agent blocked there is reported as not
-prompted (`prompted: false`, exit `1`). Once the user has answered, send the
+prompted (`prompted: false`, exit `1`), or for `agy` fails to start with
+`agent_not_ready` before prompting. Once the user has answered, send the
 task with `herdr agent prompt <pane> "…"`, using the `pane` from the result.
 
 ## Beyond corral

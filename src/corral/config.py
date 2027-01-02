@@ -169,7 +169,7 @@ def agy_spec(
     return ModelSpec(key, "agy", display, args, tuple(efforts), source)
 
 
-# Used when Claude Code or Codex can't say which models it offers.
+# Used when Claude Code, Codex or Antigravity CLI can't say which models it offers.
 CLAUDE_MODELS = tuple(claude_spec(a) for a in CLAUDE_ALIASES)
 CODEX_MODELS = (
     codex_spec("sol", "Sol", "gpt-6.1-sol"),
@@ -2393,13 +2393,14 @@ nested_folders = false
 default_agents = ["sonnet/medium"]
 
 # The tab name of a session running the orchestrator skill
-# (/corral:orchestrator, or $corral:orchestrator in Codex), in place of
+# (/corral:orchestrator in Claude Code and Antigravity CLI, or
+# $corral:orchestrator in Codex), in place of
 # "Model•effort". "" leaves those tabs' names alone.
 orchestrator_tab = "💎"
 
 # Commands the TUI offers to send a new agent session as its first prompt,
 # in this order (`a`'s last step, or `c`). Write slash commands as you would
-# type them; the orchestrator's works for a Claude Code or a Codex agent.
+# type them; the orchestrator's works for a Claude Code, Codex or Antigravity CLI agent.
 # An empty list offers none.
 favorite_commands = ["/corral:orchestrator"]
 
