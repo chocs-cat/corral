@@ -10,15 +10,26 @@ import pytest
 
 from corral import cli, goals, plugin
 
-SKILL = plugin.SHIPPED / "skills" / "orchestrator" / "SKILL.md"
+SKILL_DIR = plugin.SHIPPED / "skills" / "orchestrator"
+SKILL = SKILL_DIR / "SKILL.md"
 FENCE = re.compile(r"^```sh\n(.*?)^```", re.M | re.S)
 
 
+def all_files() -> list[Path]:
+    """`SKILL.md` and every reference file beside it (DEC-14)."""
+    refs = sorted((SKILL_DIR / "references").glob("*.md"))
+    return [SKILL, *refs]
+
+
+def all_text() -> str:
+    return "\n\n".join(p.read_text(encoding="utf-8") for p in all_files())
+
+
 def shown() -> list[str]:
-    """Every corral command in the skill: those in its shell examples, and
-    those in its prose, where a bare name (`corral tab`) may leave out the
-    arguments."""
-    text = SKILL.read_text(encoding="utf-8")
+    """Every corral command in the skill and its references: those in its shell
+    examples, and those in its prose, where a bare name (`corral tab`) may
+    leave out the arguments."""
+    text = all_text()
     lines = "".join(FENCE.findall(text)).replace("\\\n", " ").splitlines()
     prose = re.findall(r"`([^`]+)`", re.sub(r"^```.*?^```", "", text, flags=re.M | re.S))
     named = [" ".join(span.split()) for span in prose]
@@ -82,17 +93,20 @@ def test_a_command_that_is_gone_would_fail(command):
 
 def test_every_stop_and_close_is_held_to_what_the_session_opened():
     # DEC-54. Shell examples only: prose names the bare commands.
-    text = SKILL.read_text(encoding="utf-8")
-    lines = "".join(FENCE.findall(text)).splitlines()
-    commands = [c for c in lines if c.startswith(("corral stop", "corral close"))]
-    assert commands
-    assert all("--only-mine" in c for c in commands)
+    # Checked across the whole skill (including references), and SKILL.md itself
+    # carries the `--only-mine` examples.
+    for text in (SKILL.read_text(encoding="utf-8"), all_text()):
+        lines = "".join(FENCE.findall(text)).splitlines()
+        commands = [c for c in lines if c.startswith(("corral stop", "corral close"))]
+        assert commands
+        assert all("--only-mine" in c for c in commands)
 
 
 def test_every_agent_gets_the_rules_file():
     # DEC-34. Whitespace is folded, so rewrapping the skill doesn't fail here.
-    text = SKILL.read_text(encoding="utf-8")
-    [template] = re.findall(r"^```markdown\n(.*?)^```", text, re.M | re.S)
+    combined = all_text()
+    skill_text = SKILL.read_text(encoding="utf-8")
+    [template] = re.findall(r"^```markdown\n(.*?)^```", combined, re.M | re.S)
     limits = template.partition("## Limits\n")[2].partition("\n## ")[0]
     for limit in ("hard to undo", "outside this machine", "credentials", "beyond the goal"):
         assert limit in limits, limit
@@ -101,23 +115,26 @@ def test_every_agent_gets_the_rules_file():
     assert "`BLOCKED:`" in ending
 
     line = "First read /full/path/to/rules.md and follow it throughout."
-    assert f"\n    {line}\n" in text  # as the section gives it
+    assert f"\n    {line}\n" in skill_text  # as the section gives it
     prompts = [c for c in shown() if " --prompt '" in c]
     assert prompts
     for command in prompts:
         args = shlex.split(command)
         assert args[args.index("--prompt") + 1].endswith(line), command
 
-    folded = " ".join(text.split())
+    # Safety exceptions stay in SKILL.md itself (a session that never opens a
+    # reference must still be safe).
+    folded = " ".join(skill_text.split())
     exception = folded.partition("One exception, though it is outside the project: ")[2]
     assert "this run's rules file, and an agent may read it." in exception[:120]
     assert "except to read the rules file" in folded  # attended
 
 
 def test_nobody_waits_for_what_comes_after_an_agents_result():
-    # DEC-34. The agent's rules are in the template, the orchestrator's outside it.
-    text = SKILL.read_text(encoding="utf-8")
-    [template] = re.findall(r"^```markdown\n(.*?)^```", text, re.M | re.S)
+    # DEC-34. The agent's rules are in the template, the orchestrator's in SKILL.md.
+    combined = all_text()
+    skill_text = SKILL.read_text(encoding="utf-8")
+    [template] = re.findall(r"^```markdown\n(.*?)^```", combined, re.M | re.S)
     ending = " ".join(template.partition("## Ending\n")[2].split())
     for rule in (
         "Wait only for what your own result depends on",
@@ -130,13 +147,33 @@ def test_nobody_waits_for_what_comes_after_an_agents_result():
         assert rule in ending, rule
     assert ending.index("still running elsewhere") < ending.index("`DONE:`")  # stays last
 
-    own = " ".join(text.replace(template, "").split())
+    own = " ".join(skill_text.split())
     for rule in (
         "is yours to check, not the agent's: never ask it to watch that",
         "when a later step depends on the outcome",
         "Looking is all this allows",
     ):
         assert rule in own, rule
+
+
+def test_safety_rules_stay_in_skill_md_itself():
+    # DEC-34, DEC-54: every rule on what the orchestrator may stop, close,
+    # answer or approve, and how the modes differ, lives in SKILL.md itself.
+    folded = " ".join(SKILL.read_text(encoding="utf-8").split())
+    for rule in (
+        (
+            "You may stop or close **only** the workspaces, tabs and agents "
+            "that your own corral commands created"
+        ),
+        "Always pass `--only-mine` to `corral stop` and `corral close`",
+        "What stays with the user, unattended.",
+        "Answering an agent, unattended.",
+        'Approve that one request, never "always allow"',
+        "It never grants more than the user did.",
+        "Never stop an agent that waits on the user",
+        "A workspace your `up` **created** (not `focused`) can be closed once",
+    ):
+        assert rule in folded, rule
 
 
 def test_the_skill_knows_a_goal_in_a_file():

@@ -1148,8 +1148,10 @@ def test_the_readme_example_loads():
 
 
 def test_the_skills_control_center_example_loads():
-    skill = plugin.SHIPPED / "skills" / "corral" / "SKILL.md"
-    text = skill.read_text(encoding="utf-8").split("```toml\n")[1].split("```")[0]
+    skill_dir = plugin.SHIPPED / "skills" / "corral"
+    files = [skill_dir / "SKILL.md", *sorted((skill_dir / "references").glob("*.md"))]
+    combined = "\n\n".join(p.read_text(encoding="utf-8") for p in files)
+    text = combined.split("```toml\n")[1].split("```")[0]
     assert control_tabs(text) == (
         config.ControlTab("Monitor", command="btop"),
         config.ControlTab(agent="opus/high"),
